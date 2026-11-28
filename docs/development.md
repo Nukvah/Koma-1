@@ -245,6 +245,17 @@ only reads it.
   the archive.
 - Stored pages are recorded in place as (book file, offset, length), so they
   can be served straight from the archive.
+- Every book's bytes are in the blob store too (M9, wave 2d;
+  `scan::store_blobs`): an archive's file is its original,
+  `<data>/blobs/ab/<hash>.<ext>` (`books.original`, `books.original_ext`),
+  and a photo folder's images are their pages' blobs (`pages.offset` NULL,
+  `pages.file` kept as the image's name). Each is a hard link to the
+  library's file, so it takes no more space (a copy where a link fails).
+  Pages, downloads and variants are read from there; a book stored before
+  this (catalogue schema 17) gets its blobs at the next scan
+  (`scan::store_missing_blobs`), and is read from the library meanwhile.
+  `tests/read.rs` reads the made-up library front to back with the
+  library's files deleted.
 - Deflated pages are inflated once, at scan time, into the blob store
   `<data>/blobs/ab/<hash>.<ext>`; identical pages share one blob. Inflating
   stops at the declared size, at 256 MiB, or if the declared ratio is over
@@ -779,8 +790,9 @@ round (`-<column>`, `aria-sort` says which).
 | `GET /p/{hash}.{width}.v{version}.{format}` | a page variant (`jpg` or `webp`; `variants::url`), cached the same way; 404 if that variant was not made, or not with this version |
 | `GET /healthz` | health check |
 
-Page bytes come from the book file at the recorded offset (stored pages) or
-from the blob store (pages that were compressed, and variants): nothing is
+Page bytes come from the book's original in the blob store at the recorded
+offset (stored pages), or from the page's own blob (pages that were
+compressed, photo folders' images, and variants): nothing is
 decompressed or resized at request time. The reader shows them through
 `<picture>` and `srcset` (see Reader). Each
 page is read with one positioned read; a true

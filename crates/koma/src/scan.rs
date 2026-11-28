@@ -108,6 +108,7 @@ impl From<catalog::Error> for ScanError {
 pub fn scan(library: &Path, data: &Path, catalog: &mut Catalog) -> Result<ScanReport, ScanError> {
     let started = (Instant::now(), cpu_time());
     let mut report = discover(library, catalog, Check::Files)?;
+    store_missing_blobs(library, data, catalog)?;
     run_jobs(library, data, catalog, &mut report, &|| false)?;
     log_report(&report, started);
     Ok(report)
@@ -585,7 +586,7 @@ fn index_job(
             // An EPUB's own metadata is the weakest layer.
             let meta = crate::meta::merge(epub.meta, crate::meta::read(&meta_files));
             let details = details(name, &meta);
-            catalog.replace_book(
+            let book = catalog.replace_book(
                 &NewBook {
                     series_path: &series_path,
                     series_name: &series_name,
@@ -601,6 +602,8 @@ fn index_job(
                 },
                 unix_now(),
             )?;
+            // Its bytes in the blob store, where pages are read from.
+            store_blobs(library, blobs, catalog, book, rel);
             report.indexed += 1;
         }
         Err(e) => {
@@ -611,6 +614,69 @@ fn index_job(
         }
     }
     Ok(())
+}
+
+/// Puts a book's bytes in the blob store (M9, wave 2d), where serving and the
+/// worker read them: an archive's file as its original (`<hash>.<ext>`), a
+/// photo folder's images each as its page's blob. A hard link where it can
+/// be, so the book takes no more space. A failure is logged: the book is
+/// read from the library meanwhile, and stored at the next scan.
+pub fn store_blobs(library: &Path, blobs: &BlobStore, catalog: &Catalog, book: i64, rel: &str) {
+    let stored = (|| -> Result<(), String> {
+        let path = library.join(rel);
+        let meta = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+        if meta.is_file() {
+            let ext = rel.rsplit_once('.').map_or("", |(_, e)| e).to_lowercase();
+            let hash = blobs.store_file(&path, &ext).map_err(|e| e.to_string())?;
+            catalog
+                .set_original(book, &hash, &ext)
+                .map_err(|e| e.to_string())?;
+        } else if meta.is_dir() {
+            for (number, hash, format, file) in
+                catalog.pages_in_files(book).map_err(|e| e.to_string())?
+            {
+                let image = library.join(&file);
+                let got = blobs
+                    .store_file(&image, &format)
+                    .map_err(|e| e.to_string())?;
+                // An image changed since it was indexed is read again, not stored.
+                if got != hash {
+                    return Err(format!("{file} changed since it was read"));
+                }
+                catalog
+                    .set_page_stored(book, number)
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        Ok(())
+    })();
+    if let Err(e) = stored {
+        log::error(
+            "scan: a book's bytes are not in the blob store yet",
+            &[("path", rel), ("error", &e)],
+        );
+    }
+}
+
+/// Stores the bytes of every present book not in the blob store yet (those
+/// indexed before wave 2d, or whose storing failed): once a scan, after it.
+pub fn store_missing_blobs(
+    library: &Path,
+    data: &Path,
+    catalog: &Catalog,
+) -> Result<usize, ScanError> {
+    let blobs = BlobStore::new(data);
+    let mut n = 0;
+    for (book, rel) in catalog.books_lacking_blobs()? {
+        // A photo folder has no original: only its pages still in files count.
+        let photos = fs::symlink_metadata(library.join(&rel)).is_ok_and(|m| m.is_dir());
+        if photos && catalog.pages_in_files(book)?.is_empty() {
+            continue;
+        }
+        store_blobs(library, &blobs, catalog, book, &rel);
+        n += 1;
+    }
+    Ok(n)
 }
 
 /// Indexes the one book at `rel` at once (an upload just filed, a book

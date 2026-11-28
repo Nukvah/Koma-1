@@ -994,11 +994,18 @@ fn read_page(
 ) -> io::Result<Vec<u8>> {
     let mut bytes = match place.offset {
         Some(offset) => {
-            let rel = Path::new(&place.book_path);
-            if !rel.components().all(|c| matches!(c, Component::Normal(_))) {
-                return Err(io::Error::other("unsafe path in catalogue"));
-            }
-            let file = File::open(library.join(rel))?;
+            // Inside its book's file: in the blob store, or, for a book not
+            // stored there yet, in the library.
+            let file = match &place.original {
+                Some((book, ext)) => File::open(blobs.path(book, ext))?,
+                None => {
+                    let rel = Path::new(&place.book_path);
+                    if !rel.components().all(|c| matches!(c, Component::Normal(_))) {
+                        return Err(io::Error::other("unsafe path in catalogue"));
+                    }
+                    File::open(library.join(rel))?
+                }
+            };
             let len = usize::try_from(place.length).map_err(io::Error::other)?;
             let mut buf = vec![0; len];
             file.read_exact_at(&mut buf, offset)?;

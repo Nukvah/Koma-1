@@ -14,7 +14,7 @@ pub use crate::archive::size::Size;
 
 pub use rusqlite::Error;
 
-const SCHEMA_VERSION: i64 = 17;
+const SCHEMA_VERSION: i64 = 18;
 
 /// A job claimed this many times without finishing is given up: the worker
 /// died on it each time (crash, out of memory), so it would only die again.
@@ -54,7 +54,9 @@ CREATE TABLE books (
     language   TEXT NOT NULL DEFAULT '',
     direction  TEXT,                 -- 'ltr' or 'rtl'; NULL: not stated
     cover_page INTEGER,              -- 0-based page to show as the cover; NULL: the first
-    trash      INTEGER               -- the trash item it is in (crate::journal); NULL: not trashed
+    trash      INTEGER,              -- the trash item it is in (crate::journal); NULL: not trashed
+    original   BLOB,                 -- BLAKE3 of an archive's file, stored as the blob
+    original_ext TEXT                --   <hash>.<ext>; NULL for a photo folder, and until stored
 );
 CREATE INDEX books_series ON books(series_id);
 CREATE INDEX books_folder ON books(folder);
@@ -346,6 +348,12 @@ const MIGRATE_15_TO_16_SETTINGS: &str =
 /// (see `variants::add_thumb`); the worker makes them again from the WebP.
 const MIGRATE_16_TO_17: &str = "DELETE FROM variants WHERE width = 240;";
 
+/// Schema 17 to 18: books' originals in the blob store (M9, wave 2d). The
+/// worker stores those of the books it knows at its next start
+/// (`scan::store_blobs`).
+const MIGRATE_17_TO_18: &str = "ALTER TABLE books ADD COLUMN original BLOB;
+ALTER TABLE books ADD COLUMN original_ext TEXT;";
+
 /// Names to keep as they are (a tidy undone).
 const NAMING: &str = "CREATE TABLE IF NOT EXISTS name_keep (
     path      TEXT PRIMARY KEY        -- relative to the library
@@ -427,7 +435,8 @@ pub struct Page {
     /// the blob store.
     pub offset: Option<u64>,
     /// The file holding the page, relative to the library, when it is not
-    /// the book file: each page of a photo folder is a file of its own.
+    /// the book file: each page of a photo folder is a file of its own. Once
+    /// the page is in the blob store (`offset` is `None`), it only names it.
     pub file: Option<String>,
     /// Width and height as displayed, read from the header at ingest;
     /// `None` if the header could not be read.
@@ -460,11 +469,34 @@ pub struct Cover {
 /// Where a page's bytes are, found by hash.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PageLocation {
-    /// The file to read at `offset`: the book file, or a photo folder's image.
+    /// The book's path in the library (or a photo folder's image there, for a
+    /// page not yet in the blob store): what logs name, and what is read if
+    /// the book has no [`PageLocation::original`] yet.
     pub book_path: String,
     pub format: String,
     pub length: u64,
+    /// Where the page starts in the book's file; `None`: it is a blob of its
+    /// own (a compressed page, a photo folder's image).
     pub offset: Option<u64>,
+    /// The book's file in the blob store, `<hash>.<ext>`: what is read at
+    /// `offset`.
+    pub original: Option<(blake3::Hash, String)>,
+}
+
+/// A book's original from columns `at` (`books.original`) and `at + 1`
+/// (`books.original_ext`).
+fn original_from_row(
+    r: &rusqlite::Row<'_>,
+    at: usize,
+) -> rusqlite::Result<Option<(blake3::Hash, String)>> {
+    let hash: Option<Vec<u8>> = r.get(at)?;
+    let ext: Option<String> = r.get(at + 1)?;
+    Ok(match (hash, ext) {
+        (Some(h), Some(e)) => <[u8; 32]>::try_from(h.as_slice())
+            .ok()
+            .map(|h| (blake3::Hash::from_bytes(h), e)),
+        _ => None,
+    })
 }
 
 /// Where a book is: its path and the series it belongs to.
@@ -594,7 +626,7 @@ impl Catalog {
         match version {
             // From 7 on the catalogue is upgraded in place, one step at a
             // time: remaking page variants is too costly to start over.
-            7..=16 => {
+            7..=17 => {
                 let mut steps = String::new();
                 if version == 7 {
                     steps.push_str(&migrate_7_to_8());
@@ -655,6 +687,14 @@ impl Catalog {
                 }
                 if version <= 16 {
                     steps.push_str(MIGRATE_16_TO_17);
+                }
+                let has_original: bool = self.conn.query_row(
+                    "SELECT count(*) > 0 FROM pragma_table_info('books') WHERE name = 'original'",
+                    [],
+                    |r| r.get(0),
+                )?;
+                if !has_original {
+                    steps.push_str(MIGRATE_17_TO_18);
                 }
                 steps.push_str(ORGANISE);
                 steps.push_str(NAMING);
@@ -1685,7 +1725,8 @@ impl Catalog {
     pub fn page_by_hash(&self, hash: &blake3::Hash) -> Result<Option<PageLocation>, Error> {
         self.conn
             .prepare_cached(
-                "SELECT COALESCE(pages.file, books.path), pages.format, pages.length, pages.offset
+                "SELECT COALESCE(pages.file, books.path), pages.format, pages.length, pages.offset,
+                        books.original, books.original_ext
                  FROM pages JOIN books ON books.id = pages.book_id AND books.gone IS NULL
                  WHERE pages.hash = ?1 ORDER BY pages.offset IS NULL LIMIT 1",
             )?
@@ -1695,6 +1736,7 @@ impl Catalog {
                     format: r.get(1)?,
                     length: r.get::<_, i64>(2)? as u64,
                     offset: r.get::<_, Option<i64>>(3)?.map(|o| o as u64),
+                    original: original_from_row(r, 4)?,
                 })
             })
             .optional()
@@ -1807,7 +1849,7 @@ impl Catalog {
     ) -> Result<Vec<(blake3::Hash, PageLocation)>, Error> {
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT pages.hash, COALESCE(pages.file, books.path), pages.format, pages.length,
-                    pages.offset, MIN(pages.number) AS first {LACKING_FORMAT}
+                    pages.offset, books.original, books.original_ext, MIN(pages.number) AS first {LACKING_FORMAT}
              AND books.path = ?4 GROUP BY pages.hash ORDER BY first"
         ))?;
         let rows = stmt.query_map(params![version, min_width, bit, path], |r| {
@@ -1818,6 +1860,7 @@ impl Catalog {
                     format: r.get(2)?,
                     length: r.get::<_, i64>(3)? as u64,
                     offset: r.get::<_, Option<i64>>(4)?.map(|o| o as u64),
+                    original: original_from_row(r, 5)?,
                 },
             ))
         })?;
@@ -1876,7 +1919,7 @@ impl Catalog {
     ) -> Result<Vec<OtherWidths>, Error> {
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT pages.hash, COALESCE(pages.file, books.path), pages.format, pages.length,
-                    pages.offset, MIN(pages.number) AS first, v.formats, v.widths, {WANTED_WIDTHS}
+                    pages.offset, books.original, books.original_ext, MIN(pages.number) AS first, v.formats, v.widths, {WANTED_WIDTHS}
              {} AND books.path = ?3 GROUP BY pages.hash ORDER BY first",
             other_widths()
         ))?;
@@ -1888,10 +1931,11 @@ impl Catalog {
                     format: r.get(2)?,
                     length: r.get::<_, i64>(3)? as u64,
                     offset: r.get::<_, Option<i64>>(4)?.map(|o| o as u64),
+                    original: original_from_row(r, 5)?,
                 },
-                r.get(6)?,
-                r.get(7)?,
-                r.get::<_, Option<u8>>(8)?
+                r.get(8)?,
+                r.get(9)?,
+                r.get::<_, Option<u8>>(10)?
                     .unwrap_or(crate::variants::ALL_WIDTHS),
             ))
         })?;
@@ -1946,7 +1990,7 @@ impl Catalog {
     ) -> Result<Vec<(blake3::Hash, PageLocation)>, Error> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT pages.hash, COALESCE(pages.file, books.path), pages.format, pages.length,
-                    pages.offset, MIN(pages.number) AS first
+                    pages.offset, books.original, books.original_ext, MIN(pages.number) AS first
              FROM books JOIN pages ON pages.book_id = books.id
              LEFT JOIN variant_pages v ON v.hash = pages.hash AND v.version = ?2
              WHERE books.path = ?1 AND books.gone IS NULL AND v.hash IS NULL
@@ -1961,8 +2005,73 @@ impl Catalog {
                     format: r.get(2)?,
                     length: r.get::<_, i64>(3)? as u64,
                     offset: r.get::<_, Option<i64>>(4)?.map(|o| o as u64),
+                    original: original_from_row(r, 5)?,
                 },
             ))
+        })?;
+        rows.collect()
+    }
+
+    /// A book's original in the blob store, `<hash>.<ext>`, if stored.
+    pub fn original(&self, book: i64) -> Result<Option<(blake3::Hash, String)>, Error> {
+        self.conn
+            .query_row(
+                "SELECT original, original_ext FROM books WHERE id = ?1",
+                [book],
+                |r| original_from_row(r, 0),
+            )
+            .optional()
+            .map(Option::flatten)
+    }
+
+    /// Records that a book's file is in the blob store, as `<hash>.<ext>`.
+    pub fn set_original(&self, book: i64, hash: &blake3::Hash, ext: &str) -> Result<(), Error> {
+        self.conn.execute(
+            "UPDATE books SET original = ?2, original_ext = ?3 WHERE id = ?1",
+            params![book, hash.as_bytes(), ext],
+        )?;
+        Ok(())
+    }
+
+    /// Records that a photo folder's page is in the blob store, as its own
+    /// blob (`<hash>.<format>`), no longer read from its image file. `file`
+    /// stays: it names the image (a download, a takeout).
+    pub fn set_page_stored(&self, book: i64, number: i64) -> Result<(), Error> {
+        self.conn.execute(
+            "UPDATE pages SET offset = NULL WHERE book_id = ?1 AND number = ?2",
+            params![book, number],
+        )?;
+        Ok(())
+    }
+
+    /// Present books that may not all be in the blob store yet: those with
+    /// no original (an archive not stored yet, or a photo folder, which has
+    /// none: the caller tells them apart on disk), and photo folders with a
+    /// page still read from its image. `(id, path)` each.
+    pub fn books_lacking_blobs(&self) -> Result<Vec<(i64, String)>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, path FROM books b WHERE gone IS NULL AND trash IS NULL AND (
+                 original IS NULL
+                 OR EXISTS (SELECT 1 FROM pages p WHERE p.book_id = b.id
+                            AND p.file IS NOT NULL AND p.offset IS NOT NULL))
+             ORDER BY id",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect()
+    }
+
+    /// A photo folder's pages still read from their image files: `(number,
+    /// hash, format, file)` each.
+    pub fn pages_in_files(
+        &self,
+        book: i64,
+    ) -> Result<Vec<(i64, blake3::Hash, String, String)>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT number, hash, format, file FROM pages
+             WHERE book_id = ?1 AND file IS NOT NULL AND offset IS NOT NULL ORDER BY number",
+        )?;
+        let rows = stmt.query_map([book], |r| {
+            Ok((r.get(0)?, hash_from_row(r, 1)?, r.get(2)?, r.get(3)?))
         })?;
         rows.collect()
     }

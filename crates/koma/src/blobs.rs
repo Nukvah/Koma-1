@@ -1,6 +1,8 @@
-//! Content-addressed blob store under the data directory: pages that could
-//! not be served from their archive in place (compressed ones) are written
-//! here once, named by their BLAKE3 hash.
+//! Content-addressed blob store under the data directory, named by BLAKE3
+//! hash: every book's bytes (M9, wave 2d), an archive's file as its original
+//! `<hash>.<ext>` and a photo folder's images as their pages, hard-linked
+//! from the library (no more space); pages that were compressed, inflated
+//! once; chapters of EPUBs; and page variants.
 //!
 //! `blobs/ab/abcdef….png`: two-character fan-out keeps directories small.
 //! A page's variants sit next to it, named by width and the
@@ -51,6 +53,45 @@ impl BlobStore {
             }
         }
         unreachable!("u32 attempts exhausted")
+    }
+
+    /// Stores the file at `from` (a book's original) by its BLAKE3 hash, as
+    /// `<hash>.<format>`, and returns the hash. A hard link where it can be
+    /// (the library and the blob store are in one data folder, so the book
+    /// takes no more space), a copy otherwise; nothing to do if that blob is
+    /// there already.
+    pub fn store_file(&self, from: &Path, format: &str) -> io::Result<blake3::Hash> {
+        let mut h = blake3::Hasher::new();
+        io::copy(&mut fs::File::open(from)?, &mut h)?;
+        let hash = h.finalize();
+        self.store_file_as(from, &hash, format)?;
+        Ok(hash)
+    }
+
+    /// As [`BlobStore::store_file`], for a file whose hash is known (a photo
+    /// folder's image: its page hash). The caller vouches for the hash.
+    pub fn store_file_as(&self, from: &Path, hash: &blake3::Hash, format: &str) -> io::Result<()> {
+        let path = self.path(hash, format);
+        if path.exists() {
+            return Ok(());
+        }
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        match fs::hard_link(from, &path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+            Err(_) => {
+                let (temp, mut file) = self.temp()?;
+                let copied =
+                    io::copy(&mut fs::File::open(from)?, &mut file).and_then(|_| file.sync_all());
+                if let Err(e) = copied {
+                    let _ = fs::remove_file(&temp);
+                    return Err(e);
+                }
+                self.commit(&temp, hash, format).map(drop)
+            }
+        }
     }
 
     /// Moves a finished temp file to its content address. If the blob is
