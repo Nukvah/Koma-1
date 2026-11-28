@@ -84,24 +84,21 @@ fn reported(log: &str, key: &str) -> usize {
 fn killing_the_worker_while_indexing_then_restarting_finishes_cleanly() {
     let root = std::env::temp_dir().join(format!("koma-kill-index-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
-    let lib = library(&root);
+    // The library in the data folder, where koma looks.
     let data = root.join("data");
+    library(&data);
     fs::create_dir_all(&data).unwrap();
     let db = data.join("koma.db");
     let total = BOOKS + 1;
     let koma = env!("CARGO_BIN_EXE_koma");
     let command = |cmd: &str| {
         let mut c = Command::new(koma);
-        c.arg(cmd)
-            .arg("--library")
-            .arg(&lib)
-            .arg("--data")
-            .arg(&data);
+        c.arg(cmd).arg("--data").arg(&data);
         c.stdout(Stdio::null()).stderr(Stdio::piped());
         c
     };
 
-    let mut worker = command("worker").arg("--rescan").arg("0").spawn().unwrap();
+    let mut worker = command("worker").spawn().unwrap();
     let started = Instant::now();
     while books_indexed(&db) < 2 {
         assert!(

@@ -527,7 +527,8 @@ fn a_page_that_kills_the_worker_each_time_is_given_up_alone() {
 #[test]
 fn killing_the_worker_mid_job_then_restarting_finishes_cleanly() {
     let root = temp_root("kill");
-    let lib = root.join("library");
+    // The library in the data folder, where koma looks.
+    let lib = root.join("data/library");
     // Pages just over 720 wide: a 720 copy and a thumbnail each, the
     // quickest to make (AVIF is slow in test builds).
     let pages: Vec<Vec<u8>> = (0..12).map(|n| png::page(780, 1100, 100 + n)).collect();
@@ -541,16 +542,12 @@ fn killing_the_worker_mid_job_then_restarting_finishes_cleanly() {
     let koma = env!("CARGO_BIN_EXE_koma");
     let args = |cmd: &str| {
         let mut c = Command::new(koma);
-        c.arg(cmd)
-            .arg("--library")
-            .arg(&lib)
-            .arg("--data")
-            .arg(&data);
+        c.arg(cmd).arg("--data").arg(&data);
         c.stdout(Stdio::null()).stderr(Stdio::piped());
         c
     };
 
-    let mut worker = args("worker").arg("--rescan").arg("0").spawn().unwrap();
+    let mut worker = args("worker").spawn().unwrap();
     let started = Instant::now();
     let done_at_kill = loop {
         let done = variant_pages_done(&db_path);
@@ -810,5 +807,84 @@ fn fewer_widths_remove_copies_and_more_make_them_again() {
     let got = catalog.variants_of(&new.hash).unwrap();
     assert!(!got.is_empty());
     assert!(got.iter().all(|(w, _, _)| *w == variants::THUMB), "{got:?}");
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// The worker does not rescan (Koma-1 keeps the library), so what a change
+/// made in the UI calls for is made as soon as the idle worker applies it:
+/// here, a library set to keep no copies loses its page's 720 one, with no
+/// restart.
+#[test]
+fn an_idle_worker_makes_what_a_change_calls_for_at_once() {
+    let root = temp_root("idle");
+    let data = root.join("data");
+    cbz(
+        &data.join("library/Starfall/Starfall v01.cbz"),
+        &[png::page(780, 1100, 7)],
+        Compression::Stored,
+    );
+    let accounts = koma::accounts::Accounts::open(&data.join("accounts.db")).unwrap();
+    let admin = accounts
+        .create("mirelle", koma::accounts::Role::Admin, None)
+        .unwrap();
+    let db_path = db(&data);
+    let mut worker = Command::new(env!("CARGO_BIN_EXE_koma"))
+        .arg("worker")
+        .arg("--data")
+        .arg(&data)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let widths_of_the_page = || -> Vec<u32> {
+        let Ok(c) = Catalog::open_read_only(&db_path) else {
+            return Vec::new();
+        };
+        let Some((_, page)) = all_pages(&c).into_iter().next() else {
+            return Vec::new();
+        };
+        let mut w: Vec<u32> = c
+            .variants_of(&page.hash)
+            .unwrap()
+            .into_iter()
+            .map(|(w, _, _)| w)
+            .collect();
+        w.dedup();
+        w
+    };
+    let until = |what: &str, done: &dyn Fn() -> bool| {
+        let started = Instant::now();
+        while !done() {
+            assert!(
+                started.elapsed() < Duration::from_secs(600),
+                "{what} within 10 minutes"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    until("the page's copies", &|| {
+        widths_of_the_page() == [variants::THUMB, 720]
+    });
+
+    accounts
+        .queue_change(
+            &koma::accounts::SettingChange {
+                id: 0,
+                folder: String::new(),
+                name: "Library".into(),
+                kind: "manga".into(),
+                direction: "rtl".into(),
+                colour: "amber".into(),
+                widths: 0,
+            },
+            admin.id,
+        )
+        .unwrap();
+    until("the 720 copy removed", &|| {
+        widths_of_the_page() == [variants::THUMB]
+    });
+    assert!(worker.try_wait().unwrap().is_none(), "worker exited");
+    worker.kill().unwrap();
+    worker.wait().unwrap();
     let _ = fs::remove_dir_all(&root);
 }

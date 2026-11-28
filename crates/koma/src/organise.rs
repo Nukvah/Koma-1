@@ -1134,10 +1134,10 @@ fn run_op(library: &Path, data: &Path, catalog: &mut Catalog, accounts: &Account
 
 /// Takes up the changes queued in accounts.db that the catalogue has not
 /// finished: paused ones that may go on, those cut short by a stop, then
-/// new ones, oldest first.
-pub fn run(library: &Path, data: &Path, catalog: &mut Catalog) {
+/// new ones, oldest first. Returns whether there were any.
+pub fn run(library: &Path, data: &Path, catalog: &mut Catalog) -> bool {
     let Ok(Some(accounts)) = Accounts::open_read_only(&data.join("accounts.db")) else {
-        return;
+        return false;
     };
     let mut todo: Vec<i64> = catalog.unfinished_ops().unwrap_or_default();
     if let Ok(last) = catalog.last_op()
@@ -1166,6 +1166,7 @@ pub fn run(library: &Path, data: &Path, catalog: &mut Catalog) {
     if ran {
         tidy(library, data, catalog);
     }
+    ran
 }
 
 /// Keeps every cosplay library in `Cosplayer / Set / variant` folders: the

@@ -139,8 +139,9 @@ Font: `ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace`.
 
 ## Libraries and collections (M3)
 
-- Every top-level folder under `/library` is a library (`/library/manga`,
-  `/library/cosplay`…), with default settings for its type until changed.
+- Every top-level folder of the library (`/data/library` since M9) is a
+  library (`manga`, `cosplay`…), with default settings for its type until
+  changed.
 - Inside a library, a folder that holds series folders is a collection, shown as
   a stack of covers that opens to its series.
 - A library's settings come from its folder: the name, capitalised; the type from
@@ -193,9 +194,9 @@ Chosen with the owner:
   can be added and used wherever the site is on HTTPS or localhost. Over plain
   HTTP on a home network only the password works and the passkey button is
   not shown.
-- **Your own folder is `/library/~name`.** A top-level folder named after an
-  account with a `~` in front holds that account's private libraries
-  (`/library/~mirelle/sketchbooks`). Nobody else sees them, the admin
+- **Your own folder is `~name` in the library.** A top-level folder named
+  after an account with a `~` in front holds that account's private
+  libraries (`~mirelle/sketchbooks`). Nobody else sees them, the admin
   included, and a private book, series or library answers 404 to anyone
   else, the same as one that does not exist. Every other top-level folder is
   shared. In the side panel the private libraries are under `// only yours`.
@@ -251,10 +252,10 @@ Chosen with the owner, and built:
   edit details, empty the trash), a user their own `~name` folder; guests
   only read, and mark their own reading (M9; before it, curators organised
   the shared libraries and everyone their own folder).
-- **The trash is `/library/.koma-trash`**, on the same drive as the books:
-  a delete or a restore is a rename, instant even for a large volume. Scans
-  never look inside it. The worker needs `/library` read-write; `koma serve`
-  keeps it read-only.
+- **The trash is `.koma-trash` in the library**, on the same drive as the
+  books: a delete or a restore is a rename, instant even for a large volume.
+  Scans never look inside it. Only the worker writes the library; `koma
+  serve` never does.
 - **`metadata.json` is written next to the book** (`Starfall v07.metadata.json`
   beside the archive; inside a photo folder), only on request. An archive's
   own bytes are never rewritten, so page hashes and variants stay valid.
@@ -337,9 +338,9 @@ Chosen with the owner where marked; the rest is proposed:
   the same way. CBR waits for M11's sandbox (chosen with the owner): it is not taken,
   with the reason.
 - **Uploads wait outside the library** (chosen with the owner): in `/data/uploads`, so
-  `koma serve` still never writes to `/library`; the worker checks each file
-  like ingest does and files it as one journaled change, with undo. Put that
-  folder on the library's drive and filing is a rename.
+  `koma serve` still never writes to the library; the worker checks each file
+  like ingest does and files it as one journaled change, with undo. The
+  library is in `/data` too (M9), so filing is a rename.
 - **Resumable.** Large files go in pieces; after a dropped connection the
   browser asks where the server got to and carries on from there.
 - **Names to the standard** (chosen with the owner), shown on each row before anything is

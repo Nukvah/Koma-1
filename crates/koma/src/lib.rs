@@ -61,13 +61,9 @@ where
             auth,
         }) => serve::run(listen, &paths, auth),
         Ok(Command::AccountLink { data, name }) => account_link(&data, &name),
-        Ok(Command::Worker {
-            paths,
-            rescan,
-            concurrency,
-        }) => {
+        Ok(Command::Worker { paths, concurrency }) => {
             variants::set_workers(concurrency);
-            worker(paths, rescan)
+            worker(paths)
         }
         Ok(Command::Scan { paths, concurrency }) => {
             variants::set_workers(concurrency);
@@ -147,7 +143,7 @@ fn account_link(data: &std::path::Path, name: &str) -> ExitCode {
 
 /// Applies the library settings changed in the UI that the catalogue has
 /// not taken yet (queued by `koma serve` in accounts.db). Errors are logged.
-fn apply_settings(data: &std::path::Path, catalog: &catalog::Catalog) {
+fn apply_settings(data: &std::path::Path, catalog: &catalog::Catalog) -> bool {
     let result = (|| -> Result<usize, rusqlite::Error> {
         let Some(a) = accounts::Accounts::open_read_only(&data.join("accounts.db"))? else {
             return Ok(0);
@@ -162,11 +158,15 @@ fn apply_settings(data: &std::path::Path, catalog: &catalog::Catalog) {
         }
         Ok(changes.len())
     })();
-    if let Err(e) = result {
-        log::error(
-            "worker: cannot apply library settings",
-            &[("error", &e.to_string())],
-        );
+    match result {
+        Ok(n) => n > 0,
+        Err(e) => {
+            log::error(
+                "worker: cannot apply library settings",
+                &[("error", &e.to_string())],
+            );
+            false
+        }
     }
 }
 
@@ -179,24 +179,28 @@ const EXPIRE_EVERY: Duration = Duration::from_secs(60);
 
 /// What the worker looks at between jobs and while idle: library settings
 /// and changes queued in the UI, and now and then the trash's keep time.
+/// Returns whether a setting or a change was applied, so that the jobs
+/// they call for (page copies of uploads, other widths) run next.
 fn tick(
     paths: &cli::Paths,
     catalog: &mut catalog::Catalog,
     expired: &std::cell::Cell<std::time::Instant>,
-) {
-    apply_settings(&paths.data, catalog);
-    organise::run(&paths.library, &paths.data, catalog);
+) -> bool {
+    let settings = apply_settings(&paths.data, catalog);
+    let changes = organise::run(&paths.library, &paths.data, catalog);
     if expired.get().elapsed() >= EXPIRE_EVERY {
         expired.set(std::time::Instant::now());
         organise::expire_trash(&paths.library, &paths.data, catalog);
     }
+    settings || changes
 }
 
 /// Opens the catalogue under `paths.data` for writing, holding the worker
 /// lock so that only one process indexes into it. Errors are logged.
 fn open_for_writing(paths: &cli::Paths) -> Result<(catalog::Catalog, std::fs::File), ()> {
     let data = paths.data.to_string_lossy();
-    if let Err(e) = std::fs::create_dir_all(&paths.data) {
+    // The library is in the data folder, and Koma-1's own.
+    if let Err(e) = std::fs::create_dir_all(&paths.library) {
         log::error(
             "scan: cannot create the data folder",
             &[("path", &data), ("error", &e.to_string())],
@@ -348,15 +352,13 @@ fn yield_to_serve() {
     }
 }
 
-/// Known books are checked one by one at most this often; between those
-/// checks a rescan only looks at folder modification times.
-const FILE_CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
-
-/// The worker: scans the library when it starts, works through the job
-/// queue, then rescans every `rescan` until stopped (SIGTERM or Ctrl-C).
-/// A stop is honoured between jobs; a job cut short by a kill runs again on
+/// The worker: scans the library once when it starts (Koma-1 keeps it, and
+/// nothing else writes there, so there is nothing to look for after), works
+/// through the job queue, then carries out the settings and changes made in
+/// the UI, and the jobs they call for, until stopped (SIGTERM or Ctrl-C). A
+/// stop is honoured between jobs; a job cut short by a kill runs again on
 /// the next start.
-fn worker(paths: cli::Paths, rescan: Option<Duration>) -> ExitCode {
+fn worker(paths: cli::Paths) -> ExitCode {
     yield_to_serve();
     let Ok((mut catalog, lock)) = open_for_writing(&paths) else {
         return ExitCode::FAILURE;
@@ -387,12 +389,18 @@ fn worker(paths: cli::Paths, rescan: Option<Duration>) -> ExitCode {
                 .checked_sub(EXPIRE_EVERY)
                 .unwrap_or_else(std::time::Instant::now),
         );
+        // A setting or change applied between jobs (on the second
+        // connection) may call for jobs after the queue was last looked at:
+        // they run once the worker is idle.
+        let applied_meanwhile = std::cell::Cell::new(false);
         let should_stop = || {
             if checked.get().elapsed() >= TICK
                 && let Some(c) = side.borrow_mut().as_mut()
             {
                 checked.set(std::time::Instant::now());
-                tick(&paths, c, &expired);
+                if tick(&paths, c, &expired) {
+                    applied_meanwhile.set(true);
+                }
             }
             if !stop_seen.get() {
                 stop_seen.set(!matches!(
@@ -402,39 +410,45 @@ fn worker(paths: cli::Paths, rescan: Option<Duration>) -> ExitCode {
             }
             stop_seen.get()
         };
-        let mut last_file_check: Option<std::time::Instant> = None;
+        // A failed scan is logged; the worker still carries out changes.
+        let _ = pass(&paths, &mut catalog, scan::Check::Files, &should_stop);
+        if should_stop() {
+            return;
+        }
+        log::info("worker: idle", &[]);
+        // A look for settings and changes from the UI every quarter second;
+        // what they call for (an upload's page copies, a library's new
+        // widths) is made at once.
         loop {
-            let check = match last_file_check {
-                Some(t) if t.elapsed() < FILE_CHECK_EVERY => scan::Check::Folders,
-                _ => {
-                    last_file_check = Some(std::time::Instant::now());
-                    scan::Check::Files
-                }
-            };
-            // A failed pass (library not mounted, say) is logged and tried
-            // again at the next rescan.
-            let _ = pass(&paths, &mut catalog, check, &should_stop);
-            if should_stop() {
-                return;
-            }
-            log::info("worker: idle", &[]);
-            // Until the next rescan, a look for settings and changes from
-            // the UI every quarter second.
-            let idle_since = std::time::Instant::now();
-            loop {
-                let wait = match rescan {
-                    Some(every) => every.saturating_sub(idle_since.elapsed()),
-                    None => TICK,
-                };
-                if wait.is_zero() {
-                    break;
-                }
-                match stopped.recv_timeout(wait.min(TICK)) {
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                        tick(&paths, &mut catalog, &expired);
+            match stopped.recv_timeout(TICK) {
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    let applied = tick(&paths, &mut catalog, &expired);
+                    if applied | applied_meanwhile.replace(false) {
+                        let mut report = scan::ScanReport::default();
+                        let ran = scan::run_jobs(
+                            &paths.library,
+                            &paths.data,
+                            &mut catalog,
+                            &mut report,
+                            &should_stop,
+                        );
+                        if let Err(e) = ran {
+                            log::error("worker: jobs failed", &[("error", &e.to_string())]);
+                        } else if report.variant_pages > 0 || report.indexed > 0 {
+                            log::info(
+                                "worker: jobs done",
+                                &[
+                                    ("indexed", &report.indexed.to_string()),
+                                    ("variant_pages", &report.variant_pages.to_string()),
+                                ],
+                            );
+                        }
+                        if should_stop() {
+                            return;
+                        }
                     }
-                    _ => return,
                 }
+                _ => return,
             }
         }
     };

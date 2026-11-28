@@ -1,26 +1,37 @@
 # Running Koma-1
 
-Koma-1 is one image with two long-running modes that share two folders:
+Koma-1 is one image with two long-running modes that share one folder,
+`/data`:
 
-| Folder | Mount | Holds |
-|---|---|---|
-| `/library` | read-write for the worker, read-only for serve | your books: CBZ, ZIP, CB7 (7z) and EPUB files, and folders of images. Only the worker writes here, and only the changes you make in the UI (moves, renames, the trash, `metadata.json`), each journaled and undoable. |
-| `/data` | read-write | the catalogue (`koma.db`), the blob store (`blobs/`), the accounts (`accounts.db`), uploads waiting to be filed (`uploads/`) and the monthly upload log (`logs/uploads-YYYY-MM.log`) |
+| In `/data` | Holds |
+|---|---|
+| `library/` | your books: CBZ, ZIP, CB7 (7z) and EPUB files, and folders of images. Koma-1 keeps them (manifesto, principle 9): books come in by upload, and only the worker writes here, carrying out the changes you make in the UI (moves, renames, the trash, `metadata.json`), each journaled and undoable. |
+| `koma.db`, `blobs/` | the catalogue and the blob store (page copies, pages that were compressed) |
+| `accounts.db` | the accounts |
+| `uploads/`, `logs/` | uploads waiting to be filed, and the monthly upload log (`uploads-YYYY-MM.log`) |
 
-`koma worker` scans `/library` into `/data`. `koma serve` reads both and
-answers HTTP on port 8080; the only things it writes are `accounts.db` and uploads in `/data/uploads`.
-Mount a folder on the library's drive at `/data/uploads` and filing an upload is a rename instead of a copy. Run them as two containers on the same volumes,
-or run `koma scan` once and then only `serve`.
+`koma worker` indexes `/data/library` and makes its page copies. `koma serve`
+reads all of it and answers HTTP on port 8080; the only things it writes are
+`accounts.db` and uploads in `/data/uploads`. Uploads and the library are on
+the same volume, so filing an upload is a rename. Run them as two containers
+on the same volume, or run `koma scan` once and then only `serve`.
 
-## Laying out /library
+Nothing else should write in `/data/library`: Koma-1 does not follow changes
+made there from outside (see [Scanning](#scanning)). Until the import job
+comes (M9, wave 2b), to bring in books you already have, stop the worker,
+copy them into `/data/library` in the layout below, and start it again: it
+indexes them when it starts.
 
-Each top-level folder that holds series folders is a **library**; a folder of
-series folders inside a library is a **collection**. Series folders, loose
-books and photo folders straight in `/library` go in the default library,
+## Laying out the library
+
+Each top-level folder of `/data/library` that holds series folders is a
+**library**; a folder of series folders inside a library is a
+**collection**. Series folders, loose books and photo folders straight in
+`/data/library` go in the default library,
 "Library", so a flat layout works as it is.
 
 ```text
-/library/
+/data/library/
   Starfall/Starfall v01.cbz               series Starfall, in "Library"
   Lone Comet.cbz                          a loose book, in "Library"
   manga/Moonforge/Moonforge v01.cbz       series Moonforge, in library "Manga"
@@ -38,7 +49,7 @@ and the admin can change them there: Koma-1 keeps the change in its catalogue
 A top-level folder named `~` and an account's name is that account's own:
 
 ```text
-/library/
+/data/library/
   ~mirelle/sketchbooks/Moonforge/…        library "Sketchbooks", seen by mirelle alone
   ~mirelle/Quiet Orbit/…                  a series straight in it: library "~mirelle"
 ```
@@ -56,7 +67,6 @@ services:
     command: serve
     ports: ["8080:8080"]
     volumes:
-      - /path/to/library:/library:ro
       - koma-data:/data
     read_only: true
     cap_drop: [ALL]
@@ -69,8 +79,7 @@ services:
     healthcheck:
       disable: true   # the image's check probes HTTP, which only serve answers
     volumes:
-      - /path/to/library:/library   # read-write: moves, renames and the trash
-      - koma-data:/data
+      - koma-data:/data             # the books are in it, in /data/library
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -89,10 +98,9 @@ Build the image first with `docker build -t koma .`, then run
 
 ```sh
 docker build -t koma .
-docker run --rm --read-only --cap-drop ALL \
-    -v /path/to/library:/library:ro -v koma-data:/data koma scan
+docker run --rm --read-only --cap-drop ALL -v koma-data:/data koma scan
 docker run -d --name koma --read-only --cap-drop ALL \
-    -v /path/to/library:/library:ro -v koma-data:/data -p 8080:8080 koma serve
+    -v koma-data:/data -p 8080:8080 koma serve
 ```
 
 `koma scan` exits 0 when every book was read and 3 when some could not be;
@@ -176,14 +184,14 @@ series.
   “(2)” where a name is taken (or skip that one). Nothing changes until it
   is applied.
 - `koma serve` only queues the change; `koma worker` carries it out within
-  a moment, so it needs `/library` read-write. A short change shows at once;
+  a moment. A short change shows at once;
   a long one runs on `/jobs`, live, with pause, resume and cancel, and goes
   on after a restart. Without a running worker, nothing is changed.
 - Books and series keep their ids, reading positions, edits and dates
   through every move. Every file touched is written in an append-only
   journal; **undo** puts it all back, as long as the files are as the change
   left them.
-- **Delete** moves the files to `/library/.koma-trash` (same drive, so it
+- **Delete** moves the files to `/data/library/.koma-trash` (same drive, so it
   is instant), and the books leave the library at once. `/trash` restores
   them (making any folder that has gone since, and adding “(2)” if the name
   is taken) or deletes them for good. The worker erases what is older than
@@ -210,20 +218,21 @@ with no cosplayer in its name is left where it is, in the fix-up queue. A tidy u
 
 ## Scanning
 
-The worker scans when it starts and then every 15 minutes (`--rescan`), so
-books you add, change or remove show up on their own. `serve` picks up the
-new catalogue on the next request; it does not need a restart.
+The worker indexes the library once, when it starts, and then only carries
+out what you ask for in the UI: uploads, moves, renames, the trash, settings,
+and the page copies they call for, at once. It does not rescan: Koma-1 keeps
+the library and nothing else writes there, so there is nothing to look for.
+`serve` picks up the new catalogue on the next request; it does not need a
+restart.
 
-Rescans are cheap. A folder whose modification time hasn't changed is not
-read again, and a book whose size and modification time haven't changed is
-never re-indexed, so a restart re-reads nothing. A book overwritten in place
-doesn't change its folder's time; the worker looks at every known book once
-a day and on each start, and `koma scan` always does, so those are found too.
-
-Books and series keep their ids, and the date they were added, when you move
-or rename them, also with a file manager. A book that disappears is kept out
-of sight for 30 days, so a drive mounted late or a folder put back brings its
-books back as they were, without reading them again.
+The scan at start is cheap: a folder whose modification time hasn't changed
+is not read again, and a book whose size and modification time haven't
+changed is never re-indexed, so a restart re-reads nothing. Books and series
+keep their ids, progress and dates through every move Koma-1 makes, since
+each is journaled. A change made from outside is not followed until the
+worker restarts, and then as it is found: a book renamed or moved outside is
+a new book there, without the old one's progress, and a book that vanished
+is forgotten.
 
 The worker makes page copies on every CPU it may use (`--concurrency`), as
 many pages at once as fit in half its memory, and at the lowest priority
@@ -257,9 +266,7 @@ Until the first scan has finished, `/` answers 503.
 | Flag | Variable | Default |
 |---|---|---|
 | `--listen <ip:port>` | `KOMA_LISTEN` | `0.0.0.0:8080` |
-| `--library <dir>` | `KOMA_LIBRARY` | `/library` |
 | `--data <dir>` | `KOMA_DATA` | `/data` |
-| `--rescan <minutes>` (worker) | `KOMA_RESCAN` | `15`; `0` scans only at start |
 | `--concurrency <pages>` (worker, scan) | `KOMA_CONCURRENCY` | `auto`: one page per CPU koma may use |
 | `--trust-header <name>` (serve) | `KOMA_TRUST_HEADER` | off |
 | `--trust-proxy <addresses>` (serve) | `KOMA_TRUST_PROXY` | none |

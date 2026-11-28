@@ -15,7 +15,8 @@ Each wave is a few small pull requests, each green before the next starts.
 | 1d | The worker in parallel: `--concurrency`, low priority, pages on every core with the same bytes (see [Threading](#threading)) | done |
 | 1e | A worker throughput budget: pages a minute at 2 CPUs and at all of them | done |
 | 2a | Roles: admin, user, guest (see [Libraries](#managed-storage)) | done |
-| 2b | Koma-1 owns the library folder: under `/data`, nothing else writes there; the import job (dry run; hard links or copies); no more following outside changes | to do |
+| 2b | Koma-1 owns the library folder: `<data>/library`, nothing else writes there; no rescans, nothing guessed about outside changes | done |
+| 2b′ | The import job: a folder brought in once, dry run first; hard links or copies; journaled, undoable | next |
 | 2c | Explicit libraries: catalogue rows, setup's second step, library pages; taking libraries away (trash, notice) | to do |
 | 2d | Originals by hash: names and folders only in the catalogue, organising moves no bytes, duplicates stored once and never reported | to do |
 | 2e | Takeout: stored ZIPs under 4 GiB, checksum manifest, byte ranges; the takeout offers of 2c; the exit check | to do |
@@ -231,7 +232,7 @@ periodic scan becomes `scrub`: rehash and repair.
   book row points at it, the old blob is the kept original; Undo points back.
 - Identical books, uploaded twice or in two libraries, are stored once.
 
-**Import (2b).** A job the admin starts (CLI or the jobs page) reads a
+**Import (2b′).** A job the admin starts (CLI or the jobs page) reads a
 mounted folder once, with today's reading of folders and names. Its dry run
 says how many books, whether hard links will work or why not ("the folder and
 /data are separate mounts"), and the space a copy would take. Then it stores
@@ -343,14 +344,23 @@ before build").
    `~name` folder, read-only, until 2c takes private libraries from guests.
    The organising pages' script keeps its name, `curator.js`, and its budget
    "Curator pages JS".
-3. **2b, Koma-1 owns the library folder.** The library moves under the data
-   (`<data>/library`) and only the worker writes it; `/library` is no longer
-   mounted. Books arrive by upload (as now) or by the import job (dry run:
-   books, whether hard links work and why not, the space a copy takes).
-   Rescans that follow outside changes go: `scan.rs`'s matching of moved and
-   renamed books, the grace period, `tests/stable_ids.rs`; the periodic scan
-   becomes `scrub`. Everything else works as before, on a tree Koma-1 owns:
-   organising and renames still move files, through the journal.
+3. **2b, Koma-1 owns the library folder (done).** The library is
+   `<data>/library` (`cli::Paths::in_data`); `--library`, `KOMA_LIBRARY`
+   and `--rescan` are gone, and one volume holds everything. The worker
+   indexes once at start, then carries out settings and changes, and runs
+   the jobs they call for at once (page copies of an upload, a library's
+   new widths), where it used to wait for the next rescan. Nothing is
+   guessed about outside changes: `Catalog::gone_match` and the 30-day
+   grace period went, with `tests/stable_ids.rs`; a book found at a new path
+   is a new book, one that vanished is forgotten when the scan ends.
+   Koma-1's own moves keep ids through the journal (`Catalog::relink`).
+   **2b′, the import job (next):** `koma import <folder>` (and the jobs
+   page) plans a folder: books, whether hard links work and why not, the
+   space a copy takes; applied, it is queued as a change the worker carries
+   out like an upload (hard links or copies into the library, indexed,
+   journaled; undo sends the books to the trash, the source is never
+   touched). Until then, books already on disk are copied into
+   `<data>/library` while the worker is stopped.
 4. **2c, explicit libraries.** A `libraries` table (name, kind, owner
    account or shared, the settings now in `library_settings`); series point
    at a library id, and `libraries.rs`' folder rules go. Setup's second

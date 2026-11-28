@@ -36,8 +36,7 @@ use crate::archive::zip::{self, Limits, Method};
 use crate::archive::{self};
 use crate::blobs::BlobStore;
 use crate::catalog::{
-    self, Catalog, Chapter, Details, GONE_GRACE_SECS, JobKind, MAX_ATTEMPTS, NewBook, Page, Place,
-    Stamp, TocRow,
+    self, Catalog, Chapter, Details, JobKind, MAX_ATTEMPTS, NewBook, Page, Place, Stamp, TocRow,
 };
 use crate::epub;
 use crate::log;
@@ -151,7 +150,9 @@ pub fn log_report(report: &ScanReport, (started, cpu_started): (Instant, std::ti
 }
 
 /// Walks the library and queues an index job for every new or changed book.
-/// Books and folders that are gone are forgotten at once.
+/// Books and folders that are gone are forgotten at once: Koma-1 keeps the
+/// library and nothing else writes there, so a book that vanished is not
+/// coming back from a drive mounted late or a move made outside.
 pub fn discover(
     library: &Path,
     catalog: &mut Catalog,
@@ -175,7 +176,7 @@ pub fn discover(
         now,
     };
     walker.visit("", None, &meta)?;
-    walker.catalog.purge_gone(now - GONE_GRACE_SECS)?;
+    walker.catalog.purge_gone(now + 1)?;
     Ok(walker.report)
 }
 
@@ -549,12 +550,12 @@ fn index_job(
         series_path: &series_path,
         series_name: &series_name,
     };
-    // A book already known by its stamp is placed without being read again:
-    // the same file back at its path, or one moved or renamed outside Koma-1.
+    // A book already known at its path, unchanged, is not read again. A file
+    // at a new path is a new book: Koma-1 moves books itself, through the
+    // journal, so it has nothing to guess.
     let known = match catalog.book_at(rel)? {
         Some((id, old, gone)) if old == stamp => Some((id, gone)),
-        Some(_) => None,
-        None => catalog.gone_match(rel, stamp)?.map(|id| (id, true)),
+        _ => None,
     };
     if let Some((id, gone)) = known {
         catalog.relink(id, &place)?;
