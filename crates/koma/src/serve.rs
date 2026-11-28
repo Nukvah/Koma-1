@@ -335,7 +335,8 @@ async fn library(
     Extension(me): Extension<Viewer>,
     RawQuery(query): RawQuery,
 ) -> Result<Html<String>, Failure> {
-    state
+    let notice = guest_notice(&state, &me).await?;
+    let page = state
         .query(move |c| {
             let libraries = libraries_for(c, &me)?;
             if libraries.is_empty() {
@@ -343,7 +344,22 @@ async fn library(
             }
             shelf(c, &me, &libraries, 0, query.as_deref())
         })
-        .await
+        .await?;
+    Ok(match notice {
+        Some(n) => Html(html::with_notice(page.0, &n)),
+        None => page,
+    })
+}
+
+/// For a guest whose private libraries went to the trash when it was made
+/// one: what it is told on `/` and `/account` (see [`crate::pages::demotion_notice`]).
+pub(crate) async fn guest_notice(state: &AppState, me: &Viewer) -> Result<Option<String>, Failure> {
+    if me.role != crate::accounts::Role::Guest {
+        return Ok(None);
+    }
+    let id = me.id;
+    let d = state.accounts(move |a| Ok(a.demotion(id)?)).await?;
+    Ok(d.and_then(|d| crate::pages::demotion_notice(&d, crate::accounts::now())))
 }
 
 /// `GET /l/<folder>`: one library: its collections as stacks, then its

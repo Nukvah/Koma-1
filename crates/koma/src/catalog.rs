@@ -2076,6 +2076,28 @@ impl Catalog {
         rows.collect()
     }
 
+    /// The series in the account `name`'s private libraries (its folder,
+    /// `~name`), with a present book outside the trash: their ids, how many
+    /// libraries they are in, and their books' bytes.
+    pub fn owned_series(&self, name: &str) -> Result<(Vec<i64>, usize, u64), Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT s.id, s.library, SUM(b.size) FROM series s
+             JOIN books b ON b.series_id = s.id AND b.gone IS NULL AND b.trash IS NULL
+             WHERE s.library = '~' || ?1 OR substr(s.library, 1, length(?1) + 2) = '~' || ?1 || '/'
+             GROUP BY s.id ORDER BY s.id",
+        )?;
+        let rows: Vec<(i64, String, i64)> = stmt
+            .query_map([name], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<Result<_, _>>()?;
+        let mut libraries: Vec<&str> = rows.iter().map(|(_, l, _)| l.as_str()).collect();
+        libraries.dedup();
+        Ok((
+            rows.iter().map(|(id, ..)| *id).collect(),
+            libraries.len(),
+            rows.iter().map(|(.., size)| *size.max(&0) as u64).sum(),
+        ))
+    }
+
     /// A page's pixels (width times height), if its size is known: what
     /// decoding it will take (`variants::run_job`).
     pub fn page_pixels(&self, hash: &blake3::Hash) -> Result<Option<u64>, Error> {

@@ -564,3 +564,133 @@ async fn a_sign_in_proxy_is_believed_only_from_its_address() {
     server.await.unwrap().unwrap();
     let _ = fs::remove_dir_all(&root);
 }
+
+/// Taking private libraries away (M9, wave 2c): a user made a guest, then a
+/// user again, then removed. The admin is warned first, how many and how big
+/// (never what is in them); the libraries go to the trash, the guest is told,
+/// and made a user again in time it has them back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_user_made_a_guest_loses_and_gets_back_its_libraries() {
+    let root = temp_root("demote");
+    let paths = Paths {
+        library: library(&root),
+        data: root.join("data"),
+    };
+    let db = paths.data.join("koma.db");
+    {
+        let mut c = Catalog::open(&db).unwrap();
+        koma::scan::scan(&paths.library, &paths.data, &mut c).unwrap();
+    }
+    let state = AppState::with_auth(
+        &paths,
+        koma::auth::Config::parse(Some("Remote-User"), Some("127.0.0.0/8")).unwrap(),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (stop, stopped) = oneshot::channel::<()>();
+    let server = tokio::spawn(serve(listener, state, async {
+        let _ = stopped.await;
+    }));
+    let (library, data) = (paths.library.clone(), paths.data.clone());
+    tokio::task::spawn_blocking(move || {
+        let as_ = |who: &str| format!("Remote-User: {who}\r\nOrigin: http://koma.local:8080\r\n");
+        let get = |who: &str, path: &str| request(addr, "GET", path, "", &as_(who), "");
+        let post =
+            |who: &str, path: &str, body: &str| request(addr, "POST", path, "", &as_(who), body);
+        // What the worker does with queued changes.
+        let work = || {
+            let mut c = Catalog::open(&db).unwrap();
+            koma::organise::run(&library, &data, &mut c);
+        };
+        let owned = || Catalog::open(&db).unwrap().owned_series("bram").unwrap();
+        assert_eq!(get("mirelle", "/").status, 200); // the admin
+        assert_eq!(get("bram", "/").status, 200); // a guest
+        assert_eq!(
+            post("mirelle", "/users/role", "name=bram&role=user").status,
+            303
+        );
+        let (series, libraries, size) = owned();
+        assert_eq!((series.len(), libraries), (2, 2));
+
+        // Made a guest: first the warning, and nothing changed yet.
+        let r = post("mirelle", "/users/role", "name=bram&role=guest");
+        assert_eq!(r.status, 200);
+        assert!(r.body.contains("Make bram a guest?"), "{}", r.body);
+        assert!(
+            r.body.contains("2 private libraries (2 series,"),
+            "{}",
+            r.body
+        );
+        assert!(r.body.contains("for 30 days"));
+        assert!(!r.body.contains("Harbor Lights") && !r.body.contains("Quiet Orbit"));
+        assert!(
+            get("bram", "/")
+                .body
+                .contains("<span class=\"role\">user</span>")
+        );
+        // Confirmed: a guest, its libraries to the trash.
+        let r = post("mirelle", "/users/role", "name=bram&role=guest&confirm=yes");
+        assert_eq!(r.status, 303);
+        work();
+        assert!(owned().0.is_empty());
+        assert!(size > 0);
+        let home = get("bram", "/").body;
+        assert!(home.contains("<span class=\"role\">guest</span>"));
+        assert!(home.contains("mirelle made you a guest on"), "{home}");
+        assert!(
+            home.contains("your 2 private libraries (2 series,"),
+            "{home}"
+        );
+        assert!(home.contains("are in the trash until"), "{home}");
+        assert!(
+            get("bram", "/account")
+                .body
+                .contains("mirelle made you a guest on")
+        );
+        assert!(!home.contains("Harbor Lights"));
+
+        // A user again: they come back, and the notice goes.
+        assert_eq!(
+            post("mirelle", "/users/role", "name=bram&role=user").status,
+            303
+        );
+        work();
+        assert_eq!(owned().0.len(), 2);
+        let home = get("bram", "/").body;
+        assert!(!home.contains("made you a guest"), "{home}");
+        assert!(home.contains("Harbor Lights") || home.contains("Notes"));
+
+        // Removed: the warning, then its libraries to the trash and the
+        // account gone.
+        let r = post("mirelle", "/users/remove", "name=bram");
+        assert_eq!(r.status, 200);
+        assert!(
+            r.body.contains("Remove bram?") && r.body.contains("then erased"),
+            "{}",
+            r.body
+        );
+        assert_eq!(
+            post("mirelle", "/users/remove", "name=bram&confirm=yes").status,
+            303
+        );
+        work();
+        assert!(owned().0.is_empty());
+        assert!(!get("mirelle", "/users").body.contains("name=bram"));
+        // A guest with nothing private is made one, or removed, at once.
+        assert_eq!(get("orrin", "/").status, 200);
+        assert_eq!(
+            post("mirelle", "/users/role", "name=orrin&role=user").status,
+            303
+        );
+        assert_eq!(
+            post("mirelle", "/users/role", "name=orrin&role=guest").status,
+            303
+        );
+        assert_eq!(post("mirelle", "/users/remove", "name=orrin").status, 303);
+    })
+    .await
+    .unwrap();
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+    let _ = fs::remove_dir_all(&root);
+}

@@ -71,6 +71,13 @@
 </nav>
 </div>
 
+<!-- Shown instead, when the admin makes a user with private libraries a guest
+     (or removes an account that has some): how many and how big, never what is in them. -->
+<section class="box" role="alert"><h2>Make tamsin a guest?</h2>
+<p class="note err">tamsin keeps 2 private libraries (14 series, 3.2 GB). A guest keeps none: they go to the trash for 30 days, where nobody sees them, you included.</p>
+<p>tamsin is told the next time they sign in. Make them a user again before then and the libraries come back.</p>
+<form method="post" class="row"><button class="btn danger" type="button">make tamsin a guest</button> <a class="btn" href="#">cancel</a></form></section>
+
 <p class="note">Made an account for <b>orrin</b>. Give them this link; it works once, for 24 hours, and lets them choose a password:<br><code>http://koma.local:8080/join/7Q4M-XR2K-9DLA-P0WE</code></p>
 
 <table class="tbl">
@@ -106,7 +113,7 @@
 <p><span class="role">guest</span> reads and downloads the shared libraries, keeps its own progress and reader settings. Every new account starts as one.</p>
 <p><span class="role">user</span> also keeps private libraries of its own and does anything in them: uploads, moves, trash, details, renames.</p>
 <p><span class="role admin">admin</span> keeps the shared libraries (uploads, organising, settings) and the accounts: adds and removes them, makes guests users and users guests.</p>
-<p>A private library is in the account's folder, <code>/library/~name</code>, and is seen by that account alone. Removing an account leaves its folder on disk, unseen, until an account of that name exists again.</p>
+<p>A private library is in the account's folder, <code>~name</code> in the library, and is seen by that account alone. Making a user a guest, or removing an account, sends its private libraries to the trash for the keep time, where nobody sees them; you are told how many and how big first. A guest made a user again in time has them back.</p>
 <p>Sign-in through a proxy: <b>on</b>, header <code>Remote-User</code>, trusted from <code>10.0.0.2</code> only (set with <code>--trust-header</code> and <code>--trust-proxy</code>). A name the proxy sends that has no account gets one, as a guest.</p>
 </div>
 </section>
