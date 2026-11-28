@@ -117,6 +117,19 @@ pub fn scan(library: &Path, data: &Path, catalog: &mut Catalog) -> Result<ScanRe
     Ok(report)
 }
 
+/// The intake's walk of `library`, whatever the catalogue says of it, and
+/// every queued job: what an intake cut short by a stop does again (a
+/// folder whose time has not changed is not read twice), and how tests
+/// follow a folder they change.
+pub fn walk(library: &Path, data: &Path, catalog: &mut Catalog) -> Result<ScanReport, ScanError> {
+    let started = (Instant::now(), cpu_time());
+    let mut report = discover(library, catalog, Check::Files)?;
+    store_missing_blobs(library, data, catalog)?;
+    run_jobs(library, data, catalog, &mut report, &|| false)?;
+    log_report(&report, started);
+    Ok(report)
+}
+
 /// The library folder's one-time intake (M9, wave 2d): its books found and
 /// queued (their index jobs kept through a stop), and the catalogue told
 /// it is done. After that the catalogue is the library and the folder is

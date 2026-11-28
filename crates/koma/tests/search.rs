@@ -97,7 +97,7 @@ fn every_kind_of_query() {
     let lib = library(&root);
     let data = root.join("data");
     let mut c = Catalog::open(&data.join("koma.db")).unwrap();
-    koma::scan::scan(&lib, &data, &mut c).unwrap();
+    koma::scan::walk(&lib, &data, &mut c).unwrap();
 
     // Names, and series by their books' tags (Tidecaller); books by title.
     let (series, books) = find(&c, "harbor", None);
@@ -145,7 +145,7 @@ fn the_index_follows_the_library() {
     let lib = library(&root);
     let data = root.join("data");
     let mut c = Catalog::open(&data.join("koma.db")).unwrap();
-    koma::scan::scan(&lib, &data, &mut c).unwrap();
+    koma::scan::walk(&lib, &data, &mut c).unwrap();
 
     fs::remove_dir_all(lib.join("Tidecaller")).unwrap();
     book(
@@ -153,7 +153,7 @@ fn the_index_follows_the_library() {
         9,
         None,
     );
-    koma::scan::scan(&lib, &data, &mut c).unwrap();
+    koma::scan::walk(&lib, &data, &mut c).unwrap();
     assert_eq!(
         find(&c, "harbor", None).0,
         strs(&["Glass Harbor", "Harbor Ghosts", "Harbor Lights"])
@@ -170,7 +170,7 @@ fn schema_8_is_upgraded_and_filled() {
     let data = root.join("data");
     let db = data.join("koma.db");
     let mut c = Catalog::open(&db).unwrap();
-    koma::scan::scan(&lib, &data, &mut c).unwrap();
+    koma::scan::walk(&lib, &data, &mut c).unwrap();
     drop(c);
     let conn = rusqlite::Connection::open(&db).unwrap();
     conn.execute_batch(
@@ -188,7 +188,7 @@ fn schema_8_is_upgraded_and_filled() {
     let mut c = Catalog::open(&db).unwrap();
     assert!(c.search_needs_filling().unwrap());
     assert_eq!(find(&c, "harbor", None), (vec![], vec![]));
-    let report = koma::scan::scan(&lib, &data, &mut c).unwrap();
+    let report = koma::scan::walk(&lib, &data, &mut c).unwrap();
     assert_eq!(report.indexed, 0);
     assert!(!c.search_needs_filling().unwrap());
     assert_eq!(find(&c, "harbor", None).0.len(), 3);
@@ -219,7 +219,7 @@ async fn the_results_page() {
         data: root.join("data"),
     };
     let mut c = Catalog::open(&paths.data.join("koma.db")).unwrap();
-    koma::scan::scan(&paths.library, &paths.data, &mut c).unwrap();
+    koma::scan::walk(&paths.library, &paths.data, &mut c).unwrap();
     drop(c);
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
