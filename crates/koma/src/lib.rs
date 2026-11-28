@@ -389,12 +389,18 @@ fn worker(paths: cli::Paths) -> ExitCode {
                 .checked_sub(EXPIRE_EVERY)
                 .unwrap_or_else(std::time::Instant::now),
         );
+        // A setting or change applied between jobs (on the second
+        // connection) may call for jobs after the queue was last looked at:
+        // they run once the worker is idle.
+        let applied_meanwhile = std::cell::Cell::new(false);
         let should_stop = || {
             if checked.get().elapsed() >= TICK
                 && let Some(c) = side.borrow_mut().as_mut()
             {
                 checked.set(std::time::Instant::now());
-                tick(&paths, c, &expired);
+                if tick(&paths, c, &expired) {
+                    applied_meanwhile.set(true);
+                }
             }
             if !stop_seen.get() {
                 stop_seen.set(!matches!(
@@ -416,7 +422,8 @@ fn worker(paths: cli::Paths) -> ExitCode {
         loop {
             match stopped.recv_timeout(TICK) {
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                    if tick(&paths, &mut catalog, &expired) {
+                    let applied = tick(&paths, &mut catalog, &expired);
+                    if applied | applied_meanwhile.replace(false) {
                         let mut report = scan::ScanReport::default();
                         let ran = scan::run_jobs(
                             &paths.library,
