@@ -16,7 +16,7 @@ Each wave is a few small pull requests, each green before the next starts.
 | 1e | A worker throughput budget: pages a minute at 2 CPUs and at all of them | done |
 | 2a | Roles: admin, user, guest (see [Libraries](#managed-storage)) | done |
 | 2b | Koma-1 owns the library folder: `<data>/library`, nothing else writes there; no rescans, nothing guessed about outside changes | done |
-| 2b′ | The import job: a folder brought in once, dry run first; hard links or copies; journaled, undoable | next |
+| 2b′ | The import job: a folder brought in once, dry run first; hard links or copies; journaled, undoable | done |
 | 2c | Explicit libraries: catalogue rows, setup's second step, library pages; taking libraries away (trash, notice) | to do |
 | 2d | Originals by hash: names and folders only in the catalogue, organising moves no bytes, duplicates stored once and never reported | to do |
 | 2e | Takeout: stored ZIPs under 4 GiB, checksum manifest, byte ranges; the takeout offers of 2c; the exit check | to do |
@@ -232,7 +232,7 @@ periodic scan becomes `scrub`: rehash and repair.
   book row points at it, the old blob is the kept original; Undo points back.
 - Identical books, uploaded twice or in two libraries, are stored once.
 
-**Import (2b′).** A job the admin starts (CLI or the jobs page) reads a
+**Import (2b′).** A job the admin starts (from the server's shell) reads a
 mounted folder once, with today's reading of folders and names. Its dry run
 says how many books, whether hard links will work or why not ("the folder and
 /data are separate mounts"), and the space a copy would take. Then it stores
@@ -354,13 +354,17 @@ before build").
    grace period went, with `tests/stable_ids.rs`; a book found at a new path
    is a new book, one that vanished is forgotten when the scan ends.
    Koma-1's own moves keep ids through the journal (`Catalog::relink`).
-   **2b′, the import job (next):** `koma import <folder>` (and the jobs
-   page) plans a folder: books, whether hard links work and why not, the
-   space a copy takes; applied, it is queued as a change the worker carries
-   out like an upload (hard links or copies into the library, indexed,
-   journaled; undo sends the books to the trash, the source is never
-   touched). Until then, books already on disk are copied into
-   `<data>/library` while the worker is stopped.
+   **2b′, the import job (done):** `koma import <folder>` prints the plan:
+   each book new, already there (by its bytes) or with its place taken (a
+   “(2)”), whether hard links work and why not (two mounts; another user's
+   files under `fs.protected_hardlinks`), and the space copies take.
+   `--apply` queues it under the admin's name; the worker places each book
+   (a hard link, else a copy), indexes and journals it, and undo sends the
+   books to the trash. The folder is only read. Started from the server's
+   shell only (`docker compose exec worker /koma import …`): a page to start
+   one from the browser would take a server path from a form, so it waits
+   for a reason. The folder's layout is kept, top-level folders being
+   libraries, until 2c lets an import go into a library chosen first.
 4. **2c, explicit libraries.** A `libraries` table (name, kind, owner
    account or shared, the settings now in `library_settings`); series point
    at a library id, and `libraries.rs`' folder rules go. Setup's second

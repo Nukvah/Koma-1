@@ -331,17 +331,18 @@ impl Walker<'_> {
 }
 
 /// Entries found in a folder: paths relative to the library, with metadata.
-type Found = Vec<(String, Metadata)>;
+pub(crate) type Found = Vec<(String, Metadata)>;
 
-/// What is directly in a folder that matters to the scan.
-struct Listing {
-    dirs: Found,
+/// What is directly in a folder that matters to the scan (and to an import,
+/// [`crate::import`], which finds books by the same rules).
+pub(crate) struct Listing {
+    pub(crate) dirs: Found,
     /// Book archives: CBZ and ZIP.
-    archives: Found,
+    pub(crate) archives: Found,
     /// Page images.
-    images: Found,
+    pub(crate) images: Found,
     /// Metadata files (`ComicInfo.xml`, `metadata.json`).
-    meta: Found,
+    pub(crate) meta: Found,
 }
 
 impl Listing {
@@ -352,7 +353,7 @@ impl Listing {
     /// Its stamp is the total size of its images and metadata files and the
     /// latest time of the folder and those files, so adding, removing or
     /// overwriting one changes it.
-    fn photo_stamp(&self, folder: &Metadata) -> Option<Stamp> {
+    pub(crate) fn photo_stamp(&self, folder: &Metadata) -> Option<Stamp> {
         if self.images.is_empty() || !self.archives.is_empty() || !self.dirs.is_empty() {
             return None;
         }
@@ -367,7 +368,7 @@ impl Listing {
 
 /// Lists a folder. Paths are relative to the library; hidden entries and
 /// symbolic links are skipped.
-fn list_folder(library: &Path, rel: &str) -> io::Result<Listing> {
+pub(crate) fn list_folder(library: &Path, rel: &str) -> io::Result<Listing> {
     let mut listing = Listing {
         dirs: Vec::new(),
         archives: Vec::new(),
@@ -612,8 +613,9 @@ fn index_job(
     Ok(())
 }
 
-/// Indexes the one book at `rel` at once (an upload just filed), without
-/// waiting for the next scan; its page variants follow at the next pass.
+/// Indexes the one book at `rel` at once (an upload just filed, a book
+/// imported), without a scan; its page variants follow as soon as the
+/// change that placed it is done.
 /// Returns its id, or why it could not be read.
 pub fn index_now(
     library: &Path,

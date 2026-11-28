@@ -670,6 +670,16 @@ from the disk, so the plan the browser shows is the one the worker carries out.
   (`scan::index_now`) and journaled as `add`. Undo sends each added book to the trash. A damaged archive
   says what is wrong: an index that points to the wrong places, a page cut off, or a page whose bytes
   differ from its checksum.
+- **Importing a folder** (`koma::import`, M9): `import::plan` finds the books of a folder by the
+  scan's rules (`scan::list_folder`), at the same places in the library, each new, already there
+  (`filing::same_file_in`) or with its place taken (a `(2)`), and tries one real hard link from the
+  folder into the library to say whether links work (`EXDEV`: two mounts; `EPERM`: another user's
+  files under `fs.protected_hardlinks`). `koma import <folder>` prints it; `--apply` queues an
+  `import` change under the admin's name. The worker plans it again and places each book
+  (`import::place`: a hard link, else a copy synced before it gets its name), indexes it at once and
+  journals it as `add` with the book's place in the folder, so a change taken up again after a stop
+  skips what it placed; undo sends the books to the trash. The folder is only read.
+  `tests/import.rs`: the plan, the links (same inode), the folder untouched, the undo.
 - `koma::uplog` writes the upload log, `<data>/logs/uploads-YYYY-MM.log`: one entry per drop, files that
   went in fine only counted, every failure (the worker's and the browser's) on a line with its reason.
   The change's message on `/jobs` is the same summary.

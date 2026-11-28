@@ -17,10 +17,38 @@ the same volume, so filing an upload is a rename. Run them as two containers
 on the same volume, or run `koma scan` once and then only `serve`.
 
 Nothing else should write in `/data/library`: Koma-1 does not follow changes
-made there from outside (see [Scanning](#scanning)). Until the import job
-comes (M9, wave 2b), to bring in books you already have, stop the worker,
-copy them into `/data/library` in the layout below, and start it again: it
-indexes them when it starts.
+made there from outside (see [Scanning](#scanning)). Books come in by upload,
+or, for books you already have, by an import, once.
+
+## Importing books you already have
+
+`koma import <folder>` plans bringing a folder of books into the library and
+prints the plan: each book, new, already in the library (the same bytes,
+left out) or with its name taken (it goes in with a “(2)”), and whether hard
+links work, or why not and how much space the copies take. Nothing changes.
+`koma import <folder> --apply` then hands it to the running worker as one
+change, under the admin's name: it shows on `/jobs`, and **undo** sends the
+books it brought to the trash. The folder is only read, never changed; the
+folder's layout is kept (its top-level folders are libraries, as below).
+
+```sh
+docker compose exec worker /koma import /data/import           # the plan
+docker compose exec worker /koma import /data/import --apply   # do it
+```
+
+A hard link makes the library's file the folder's own: the books take no
+more space. It needs two things, or each book is copied instead:
+
+- **One mount.** The folder must be inside the `/data` mount: give `/data` a
+  host folder (`/srv/koma:/data`) and put the books in `/srv/koma/import`.
+  Two volumes or bind mounts are two mounts, even on one disk.
+- **The books' owner.** Most systems allow a hard link only to one's own
+  files (`fs.protected_hardlinks`): run the containers as the user who owns
+  the books (Compose: `user: "1000:1000"`), not as the image's `65532`.
+
+A book hard-linked is still the folder's file too: leave it alone, or delete
+the folder's copy once the import is done. A book changed in place there
+changes in the library, which `koma scrub` will find (M11).
 
 ## Laying out the library
 

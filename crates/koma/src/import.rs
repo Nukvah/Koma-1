@@ -1,0 +1,240 @@
+//! Importing a folder of books once (manifesto, "Managed storage"): Koma-1
+//! keeps the library and follows no folder, so books already on disk come
+//! in this way. [`plan`] is the dry run (`koma import <folder>`); applied
+//! (`--apply`), the import is a change the worker carries out like an
+//! upload ([`crate::organise`]): each book hard-linked into the library
+//! when the folder is on the same mount, copied otherwise, indexed and
+//! journaled, so undo sends the books to the trash. The folder itself is
+//! only read, never changed.
+
+use std::fs::{self, File};
+use std::io;
+use std::path::{Path, PathBuf};
+
+use crate::scan::{Listing, list_folder};
+
+/// A book found in the folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Book {
+    /// Its path in the folder, and so in the library: the layout is kept.
+    pub rel: String,
+    /// A photo folder, its images and metadata files `files`; else an archive.
+    pub photos: bool,
+    /// A photo folder's files, relative to the folder imported.
+    pub files: Vec<String>,
+    /// Its bytes, all files together.
+    pub size: u64,
+    pub state: State,
+}
+
+/// What becomes of a book.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum State {
+    /// It goes in at its place.
+    New,
+    /// The same bytes are already in the library, in its folder, as this
+    /// file: it is left out.
+    Already(String),
+    /// Its place in the library is taken by something else: it goes in with
+    /// a “(2)”.
+    Clash,
+}
+
+/// What importing a folder would do.
+#[derive(Debug)]
+pub struct Plan {
+    pub books: Vec<Book>,
+    /// Whether a book's file can be hard-linked into the library, or why not
+    /// (then each is copied). Tried with a real link, from the folder.
+    pub links: Result<(), String>,
+}
+
+impl Plan {
+    /// The books that would go in.
+    pub fn new_books(&self) -> impl Iterator<Item = &Book> {
+        self.books
+            .iter()
+            .filter(|b| !matches!(b.state, State::Already(_)))
+    }
+
+    /// The disk a copy of the books that go in would take; nothing if they
+    /// are hard-linked.
+    pub fn copy_bytes(&self) -> u64 {
+        match self.links {
+            Ok(()) => 0,
+            Err(_) => self.new_books().map(|b| b.size).sum(),
+        }
+    }
+}
+
+/// Plans the import of `source` into `library`: every book in it, by the
+/// rules a scan finds books by, at the same place in the library.
+pub fn plan(source: &Path, library: &Path) -> Result<Plan, String> {
+    let source = source
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", source.display()))?;
+    if !source.is_dir() {
+        return Err(format!("{} is not a folder", source.display()));
+    }
+    if let Ok(library) = library.canonicalize()
+        && (source.starts_with(&library) || library.starts_with(&source))
+    {
+        return Err(format!(
+            "{} is the library, or in it, or holds it: import a folder outside it",
+            source.display()
+        ));
+    }
+    let mut books = Vec::new();
+    visit(&source, "", &mut books).map_err(|e| format!("{}: {e}", source.display()))?;
+    // In reading order, whatever order the folder lists them in.
+    books.sort_by(|a, b| crate::natsort::compare_paths(&a.rel, &b.rel));
+    for b in &mut books {
+        b.state = state(&source, library, b);
+    }
+    let first = books
+        .iter()
+        .find(|b| !matches!(b.state, State::Already(_)))
+        .map(|b| {
+            if b.photos {
+                b.files.first().cloned().unwrap_or_default()
+            } else {
+                b.rel.clone()
+            }
+        });
+    let links = match first {
+        Some(rel) => can_link(&source.join(rel), library),
+        None => Ok(()),
+    };
+    Ok(Plan { books, links })
+}
+
+fn visit(source: &Path, rel: &str, books: &mut Vec<Book>) -> io::Result<()> {
+    let listing: Listing = list_folder(source, rel)?;
+    let meta = fs::metadata(if rel.is_empty() {
+        source.to_path_buf()
+    } else {
+        source.join(rel)
+    })?;
+    if !rel.is_empty() && listing.photo_stamp(&meta).is_some() {
+        let files: Vec<&(String, fs::Metadata)> =
+            listing.images.iter().chain(&listing.meta).collect();
+        books.push(Book {
+            rel: rel.to_owned(),
+            photos: true,
+            size: files.iter().map(|(_, m)| m.len()).sum(),
+            files: files.into_iter().map(|(p, _)| p.clone()).collect(),
+            state: State::New,
+        });
+        return Ok(());
+    }
+    for (path, m) in &listing.archives {
+        books.push(Book {
+            rel: path.clone(),
+            photos: false,
+            files: Vec::new(),
+            size: m.len(),
+            state: State::New,
+        });
+    }
+    for (dir, _) in &listing.dirs {
+        visit(source, dir, books)?;
+    }
+    Ok(())
+}
+
+/// A book already in the library by its bytes, at its place taken, or new.
+fn state(source: &Path, library: &Path, b: &Book) -> State {
+    let at = library.join(&b.rel);
+    if !b.photos {
+        let folder = at.parent().unwrap_or(library);
+        if let Some(name) = crate::filing::same_file_in(folder, &source.join(&b.rel)) {
+            return State::Already(name);
+        }
+    }
+    if fs::symlink_metadata(&at).is_ok() {
+        State::Clash
+    } else {
+        State::New
+    }
+}
+
+/// Tries a hard link from `file` into the library, and takes it away again.
+fn can_link(file: &Path, library: &Path) -> Result<(), String> {
+    // The library may not exist yet (no worker has started): its folder,
+    // the data folder, is on the same mount.
+    let dir = if library.is_dir() {
+        library
+    } else {
+        library.parent().unwrap_or(library)
+    };
+    let probe = dir.join(format!(".koma-import-probe-{}", std::process::id()));
+    let _ = fs::remove_file(&probe);
+    match fs::hard_link(file, &probe) {
+        Ok(()) => {
+            let _ = fs::remove_file(&probe);
+            Ok(())
+        }
+        Err(e) => Err(why_no_link(&e)),
+    }
+}
+
+/// Why a hard link failed, in words, with what happens instead.
+pub fn why_no_link(e: &io::Error) -> String {
+    match e.raw_os_error() {
+        // EXDEV
+        Some(18) => "the folder and the library are on different mounts (a hard link works only \
+                     within one: in Docker, two volumes or bind mounts are two)"
+            .into(),
+        // EPERM: fs.protected_hardlinks, files owned by someone else.
+        Some(1) => "the books belong to another user, and the system allows hard links only to \
+                    one's own files (fs.protected_hardlinks)"
+            .into(),
+        _ => e.to_string(),
+    }
+}
+
+/// Puts `from` at `to` (a free path): a hard link, else a copy made safe on
+/// disk first. Returns whether it is a link.
+pub fn place(from: &Path, to: &Path) -> io::Result<bool> {
+    match fs::hard_link(from, to) {
+        Ok(()) => Ok(true),
+        Err(_) => {
+            copy(from, to)?;
+            Ok(false)
+        }
+    }
+}
+
+/// Copies `from` to `to` through a temporary file, synced before it gets
+/// its name: a stop half-way leaves nothing at `to`.
+pub fn copy(from: &Path, to: &Path) -> io::Result<()> {
+    let tmp: PathBuf = to.with_extension("koma-part");
+    let copied = (|| {
+        let mut out = File::create(&tmp)?;
+        io::copy(&mut File::open(from)?, &mut out)?;
+        out.sync_all()?;
+        fs::rename(&tmp, to)
+    })();
+    if copied.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    copied
+}
+
+/// A size in words: "1.4 GiB".
+pub fn human(bytes: u64) -> String {
+    crate::html::human_size(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn link_failures_say_why() {
+        let exdev = why_no_link(&io::Error::from_raw_os_error(18));
+        assert!(exdev.contains("different mounts"), "{exdev}");
+        let eperm = why_no_link(&io::Error::from_raw_os_error(1));
+        assert!(eperm.contains("protected_hardlinks"), "{eperm}");
+    }
+}
