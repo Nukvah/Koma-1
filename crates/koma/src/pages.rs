@@ -133,8 +133,8 @@ pub fn setup(error: Option<&str>, name: &str) -> String {
 /// `/join/<token>`: a sign-in link.
 pub fn join(account: &Account, error: Option<&str>) -> String {
     let what = match account.role {
-        Role::Reader => "a <b>reader</b>: you can read and download",
-        Role::Curator => "a <b>curator</b>: you can read, download and organise the library",
+        Role::Guest => "a <b>guest</b>: you can read and download the shared libraries",
+        Role::User => "a <b>user</b>: you can read the shared libraries and keep your own",
         Role::Admin => "the <b>admin</b>",
     };
     let (title, lead) = if account.password.is_some() {
@@ -423,7 +423,7 @@ pub fn users(
                 "<form method=post action=/users/role class=row><input type=hidden name=name value=\"{name}\">\
                  <select name=role aria-label=\"role of {name}\">"
             );
-            for role in [Role::Reader, Role::Curator] {
+            for role in [Role::Guest, Role::User] {
                 let _ = write!(
                     sel,
                     "<option{}>{}</option>",
@@ -482,7 +482,7 @@ pub fn users(
          <label>name<input name=name required autocapitalize=none pattern=\"[a-z0-9][a-z0-9._\\-]{0,31}\">\
          <small>Lower-case letters, digits, . _ -; also the name of its folder, \
          <code>/library/~name</code>.</small></label>\
-         <label>role<select name=role><option>reader</option><option>curator</option></select></label>\
+         <p class=hint>It starts as a guest; make it a user in the table to let it keep libraries.</p>\
          <button class=\"btn primary\" type=submit>add and make a sign-in link</button></form>",
     );
     let others: Vec<&UserRow> = rows
@@ -492,7 +492,8 @@ pub fn users(
     if !others.is_empty() {
         m.push_str(
             "<form class=\"box form\" method=post action=/users/handover><h2>hand over the admin role</h2>\
-             <p class=hint>There is one admin. The account you choose becomes it, and you become a curator.</p>\
+             <p class=hint>There is one admin. The account you choose, a guest too, becomes it, \
+             and you become a user.</p>\
              <label>new admin<select name=to>",
         );
         for r in others {
@@ -505,12 +506,13 @@ pub fn users(
         );
     }
     m.push_str("</div><section class=box><h2>roles</h2><div class=status>\
-        <p><span class=role>reader</span> reads and downloads, keeps its own progress and reader settings.</p>\
-        <p><span class=role>curator</span> also organises the library: moves, trash, details, renames, \
-        uploads, conversions, as they arrive.</p>\
-        <p><span class=\"role admin\">admin</span> also adds and removes accounts, sets roles and edits \
-        library settings.</p>\
-        <p>Everyone has a private folder, <code>/library/~name</code>: the libraries in it are seen by \
+        <p><span class=role>guest</span> reads and downloads the shared libraries, keeps its own \
+        progress and reader settings. Every new account starts as one.</p>\
+        <p><span class=role>user</span> also keeps private libraries of its own and does anything in \
+        them: uploads, moves, trash, details, renames.</p>\
+        <p><span class=\"role admin\">admin</span> keeps the shared libraries (uploads, organising, \
+        settings) and the accounts: adds and removes them, makes guests users and users guests.</p>\
+        <p>A private library is in the account's folder, <code>/library/~name</code>, and is seen by \
         that account alone. Removing an account leaves its folder on disk, unseen, until an account of \
         that name exists again.</p>");
     match (&proxy.header, proxy.proxies.is_empty()) {
@@ -519,7 +521,7 @@ pub fn users(
                 m,
                 "<p>Sign-in through a proxy: <b>on</b>, header <code>{}</code>, believed only from the \
                  proxy's addresses (<code>--trust-header</code>, <code>--trust-proxy</code>). A name \
-                 the proxy sends that has no account gets one, as a reader.</p>",
+                 the proxy sends that has no account gets one, as a guest.</p>",
                 escape(h)
             );
         }
@@ -724,7 +726,7 @@ mod tests {
         assert!(html.contains("href=/users"));
         let html = user_menu(&Me {
             name: "bram",
-            role: Role::Reader,
+            role: Role::Guest,
         });
         assert!(!html.contains("href=/users"));
         assert!(html.contains("action=/signout"));

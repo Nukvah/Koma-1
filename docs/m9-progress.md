@@ -14,7 +14,7 @@ Each wave is a few small pull requests, each green before the next starts.
 | 1c | jpegli (`koma-jpegli`) against `jpeg-encoder`, measured on made-up pages; switch only if it wins | done: switched (variants version 2) |
 | 1d | The worker in parallel: `--concurrency`, low priority, pages on every core with the same bytes (see [Threading](#threading)) | done |
 | 1e | A worker throughput budget: pages a minute at 2 CPUs and at all of them | done |
-| 2a | Roles: admin, user, guest (see [Libraries](#managed-storage)) | to do |
+| 2a | Roles: admin, user, guest (see [Libraries](#managed-storage)) | done |
 | 2b | Koma-1 owns the library folder: under `/data`, nothing else writes there; the import job (dry run; hard links or copies); no more following outside changes | to do |
 | 2c | Explicit libraries: catalogue rows, setup's second step, library pages; taking libraries away (trash, notice) | to do |
 | 2d | Originals by hash: names and folders only in the catalogue, organising moves no bytes, duplicates stored once and never reported | to do |
@@ -279,8 +279,9 @@ of `libraries.rs` go: the default `""` library for books loose at the top,
     library or the admin's own; users add books by upload.
   - `curate::may_organise` becomes: the library is the viewer's own private
     one, or it is shared and the viewer is the admin.
-  - accounts.db can start over like the catalogue (no installs), so the role
-    names change without a migration.
+  - accounts.db schema 5 renames the roles in place (a reader becomes a
+    guest, a curator a user): one statement, and test accounts and passkeys
+    are kept, where starting over would have lost them.
 - Taking libraries away (owner's decision). Nothing is deleted outright:
   - Making a user a guest: if they have private libraries, the admin is
     warned first, with how many and their size (never what is in them):
@@ -333,11 +334,15 @@ before build").
    are 2 cores with hyperthreads: the share of CPUs kept busy does not
    depend on that. `scan: done` now logs `cpu_ms`. Books still run one after another, so small books scale less well:
    to look at if photo sets of a few images (M10) turn out slow.
-2. **2a, roles.** `Role` becomes admin, user, guest; a new account is a
-   guest; the admin hands the role to any account and becomes a user;
-   `may_organise`: shared is the admin's, private its owner's (while
-   private libraries are still `~name` folders, a guest owns none).
-   accounts.db starts over. Pages: users and setup. Independent of storage.
+2. **2a, roles (done).** `Role` is admin, user, guest; a new account (added
+   by the admin, made by a sign-in proxy or by `koma account link`) is a
+   guest; the admin hands the role to any account and becomes a user. One
+   rule, `curate::may_organise`, also used for library settings: a shared
+   library is the admin's, a private one (still a `~name` folder until 2c)
+   its owner's if a user or the admin. A guest still sees what is in its
+   `~name` folder, read-only, until 2c takes private libraries from guests.
+   The organising pages' script keeps its name, `curator.js`, and its budget
+   "Curator pages JS".
 3. **2b, Koma-1 owns the library folder.** The library moves under the data
    (`<data>/library`) and only the worker writes it; `/library` is no longer
    mounted. Books arrive by upload (as now) or by the import job (dry run:

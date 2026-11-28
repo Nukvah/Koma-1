@@ -123,10 +123,12 @@ Every page needs an account; only page images, stylesheets and scripts, and
   the server first. `koma account link <name>` (below) works too.
 - **Adding people.** The admin adds an account on `/users` and gets a sign-in
   link to pass on; it works once, for 24 hours, and lets the person choose
-  their password. A forgotten password: a new link. Roles: **reader** (read,
-  download), **curator** (also organise the library, as M6 and later bring it),
-  **admin** (also accounts and library settings). There is one admin, who can
-  hand the role over and becomes a curator.
+  their password. A forgotten password: a new link. Roles: **guest** (read and
+  download the shared libraries; every new account starts as one), **user**
+  (also keep private libraries in their own folder, and do anything there),
+  **admin** (the shared libraries, their uploads, organising and settings, and
+  the accounts). There is one admin, who can hand the role to any account and
+  becomes a user.
 - **Passkeys** can be added on `/account` and used to sign in, where the site
   is on HTTPS (or `localhost`): browsers allow them nowhere else. Over plain
   HTTP on a home network, passwords work and the passkey buttons are hidden.
@@ -151,7 +153,7 @@ Every page needs an account; only page images, stylesheets and scripts, and
   The header names the account and is believed only from those addresses
   (comma-separated; networks as `10.0.0.0/8`): list only the proxy's own,
   and let nothing else reach `koma serve` from them. A name the proxy
-  sends that has no account gets one, as a reader (the very first, the
+  sends that has no account gets one, as a guest (the very first, the
   admin). Variables: `KOMA_TRUST_HEADER`, `KOMA_TRUST_PROXY`.
 - **HTTPS.** Run Koma-1 behind a proxy that terminates TLS (Caddy, say) and
   sends `X-Forwarded-Proto: https`; the session cookie is then `Secure`.
@@ -163,8 +165,8 @@ account has nothing for that book or series, then cleared from the browser.
 
 ## Organising and the trash
 
-Curators and the admin organise the shared libraries; everyone organises
-their own `~name` folder. On a series page, **select** picks books to mark
+The admin organises the shared libraries, and a user their own `~name`
+folder; a guest only reads. On a series page, **select** picks books to mark
 read or unread (anyone, for their own reading), move to another series or
 a new one, edit, or delete; **move or rename** moves the series' folder to
 another library or collection, renames it, or merges it into another

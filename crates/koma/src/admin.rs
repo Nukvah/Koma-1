@@ -250,7 +250,8 @@ async fn users_with(
     Ok((status, Html(html)).into_response())
 }
 
-/// `POST /users/add`: name, role.
+/// `POST /users/add`: name. Every account after the admin starts as a guest;
+/// the admin makes it a user afterwards if it should keep libraries.
 pub async fn users_add(
     State(state): State<AppState>,
     Extension(me): Extension<Viewer>,
@@ -260,12 +261,9 @@ pub async fn users_add(
     admin_only(&me, "add accounts")?;
     let f = form(&body);
     let name = field(&f, "name").trim().to_lowercase();
-    let role = Role::parse(field(&f, "role"))
-        .filter(|r| *r != Role::Admin)
-        .unwrap_or(Role::Reader);
     let n = name.clone();
     let made = state
-        .accounts(move |a| match a.create(&n, role, None) {
+        .accounts(move |a| match a.create(&n, Role::Guest, None) {
             Ok(account) => Ok(Ok(a.new_link(account.id)?)),
             Err(crate::accounts::CreateError::Taken) => Ok(Err("There is already an account of that name.")),
             Err(crate::accounts::CreateError::BadName) => Ok(Err(
@@ -288,7 +286,7 @@ pub async fn users_add(
     }
 }
 
-/// `POST /users/role`: name, role (reader or curator).
+/// `POST /users/role`: name, role (guest or user).
 pub async fn users_role(
     State(state): State<AppState>,
     Extension(me): Extension<Viewer>,
@@ -404,13 +402,11 @@ pub async fn users_handover(
 
 // Library settings.
 
-/// Whether `me` may change `library`'s settings: the admin the shared
-/// ones, each account those in its own folder.
+/// Whether `me` may change `library`'s settings: as for organising it
+/// ([`crate::curate::may_organise`]), the admin the shared ones, a user (or
+/// the admin) those in their own folder.
 fn may_edit(me: &Viewer, library: &Library) -> bool {
-    match library.owner() {
-        None => me.is_admin(),
-        Some(owner) => owner == me.name,
-    }
+    crate::curate::may_organise(me, &library.folder)
 }
 
 /// `GET /settings`.
@@ -473,6 +469,9 @@ pub async fn settings_save(
         .find(|l| l.folder == folder && l.visible_to(&me.name))
         .ok_or(Failure::NotFound)?;
     if !may_edit(&me, library) {
+        if library.owner().is_some() {
+            return Err(crate::curate::refuse(&me));
+        }
         return Err(Failure::Forbidden(format!(
             "Only the admin can change a shared library's settings. You are signed in as {}, a {}.",
             me.name,

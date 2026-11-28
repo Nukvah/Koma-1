@@ -100,7 +100,7 @@
 <p>Every top-level folder in <code>/library</code> is a library, found at the next scan. A folder named <code>~name</code> is that account's own: the libraries in it are seen by that account alone, which also edits their settings.</p>
 <p>Until changed here, a library's settings come from its folder: <b>name</b> capitalised; <b>type</b> from the name (manga if it says nothing); <b>direction</b> right to left for manga, left to right otherwise; <b>colour</b> the next in a fixed list. A book's own metadata still wins over the direction.</p>
 <p>Changes are kept in the catalogue, not in <code>/library</code>: no file or folder is renamed. <code>koma serve</code> queues them and the worker writes them, so the worker stays the catalogue's only writer.</p>
-<p>Only the admin edits the shared libraries; readers and curators see this page read-only, as it is today.</p>
+<p>Only the admin edits the shared libraries; users and guests see them read-only here. A user edits the libraries in their own folder.</p>
 </div>
 </main>
 </div>

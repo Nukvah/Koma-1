@@ -8,7 +8,7 @@
 //!   stored only as a hash.
 //! - Behind a sign-in proxy (`--trust-header`, `--trust-proxy`), the header
 //!   names the account, believed only from the proxy's addresses; a name
-//!   with no account gets one, as a reader.
+//!   with no account gets one, as a guest.
 //! - With no account yet, every page leads to `/setup`.
 //! - A request that changes something must come from Koma-1's own pages:
 //!   its `Origin` (or `Sec-Fetch-Site`) is checked.
@@ -314,7 +314,7 @@ pub async fn gate(State(state): State<AppState>, mut req: Request, next: Next) -
                 }
                 let account = match a.by_name(&name)? {
                     Some(account) => account,
-                    None => match a.create(&name, Role::Reader, None) {
+                    None => match a.create(&name, Role::Guest, None) {
                         Ok(account) => {
                             log::info(
                                 "auth: account made for the proxy's user",

@@ -16,10 +16,16 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 pub use rusqlite::Error;
 
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
 
 /// Schema 3 to 4: variant widths in library settings.
 const WIDTHS: &str = "ALTER TABLE setting_changes ADD COLUMN widths INTEGER NOT NULL DEFAULT 7;";
+
+/// Schema 4 to 5: the roles are admin, user and guest (M9). A curator, who
+/// organised the shared libraries, is a user, who organises only their own;
+/// a reader is a guest.
+const ROLES: &str = "UPDATE accounts SET role = CASE role
+    WHEN 'reader' THEN 'guest' WHEN 'curator' THEN 'user' ELSE role END;";
 
 const SCHEMA: &str = "
 CREATE TABLE meta (
@@ -29,7 +35,7 @@ CREATE TABLE meta (
 CREATE TABLE accounts (
     id        INTEGER PRIMARY KEY AUTOINCREMENT,  -- never reused
     name      TEXT NOT NULL UNIQUE,  -- [a-z0-9._-], also its folder /library/~name
-    role      TEXT NOT NULL,         -- 'reader', 'curator' or 'admin' (one admin)
+    role      TEXT NOT NULL,         -- 'guest', 'user' or 'admin' (one admin)
     password  TEXT,                  -- argon2id; NULL until set (a sign-in link, or the proxy)
     created   INTEGER NOT NULL,      -- unix seconds
     seen      INTEGER                -- last request, to the nearest few minutes
@@ -136,26 +142,32 @@ pub const SEEN_EVERY: i64 = 5 * 60;
 /// Most keys one account may keep.
 pub const MAX_KEPT: i64 = 200_000;
 
+/// What an account may do (manifesto, "Managed storage"). One rule under
+/// them: a shared library is the admin's to keep, a private one its owner's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Role {
-    Reader,
-    Curator,
+    /// Reads and downloads the shared libraries. Every account after the
+    /// admin starts as one.
+    Guest,
+    /// A guest who also keeps private libraries of their own, as they please.
+    User,
+    /// The one admin: the shared libraries and the accounts.
     Admin,
 }
 
 impl Role {
     pub fn as_str(self) -> &'static str {
         match self {
-            Role::Reader => "reader",
-            Role::Curator => "curator",
+            Role::Guest => "guest",
+            Role::User => "user",
             Role::Admin => "admin",
         }
     }
 
     pub fn parse(s: &str) -> Option<Role> {
         Some(match s {
-            "reader" => Role::Reader,
-            "curator" => Role::Curator,
+            "guest" => Role::Guest,
+            "user" => Role::User,
             "admin" => Role::Admin,
             _ => return None,
         })
@@ -283,13 +295,16 @@ impl Accounts {
                 "BEGIN; {SCHEMA} {OPS} {KEPT_NAMES} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))?,
             1 => conn.execute_batch(&format!(
-                "BEGIN; {OPS} {KEPT_NAMES} {WIDTHS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN; {OPS} {KEPT_NAMES} {WIDTHS} {ROLES} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))?,
             2 => conn.execute_batch(&format!(
-                "BEGIN; {KEPT_NAMES} {WIDTHS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN; {KEPT_NAMES} {WIDTHS} {ROLES} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))?,
             3 => conn.execute_batch(&format!(
-                "BEGIN; {WIDTHS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN; {WIDTHS} {ROLES} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+            ))?,
+            4 => conn.execute_batch(&format!(
+                "BEGIN; {ROLES} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))?,
             SCHEMA_VERSION => {}
             _ => return Err(Error::InvalidQuery),
@@ -347,7 +362,7 @@ impl Accounts {
     }
 
     /// Makes an account. The first account is the admin, whatever `role`
-    /// says; there is never a second admin.
+    /// says; there is never a second admin (asking for one makes a user).
     pub fn create(
         &self,
         name: &str,
@@ -362,7 +377,7 @@ impl Accounts {
         let role = if first == 1 {
             Role::Admin
         } else if role == Role::Admin {
-            Role::Curator
+            Role::User
         } else {
             role
         };
@@ -383,7 +398,7 @@ impl Accounts {
         Ok(Account {
             id: r.get(0)?,
             name: r.get(1)?,
-            role: Role::parse(&role).unwrap_or(Role::Reader),
+            role: Role::parse(&role).unwrap_or(Role::Guest),
             password: r.get(3)?,
             created: r.get(4)?,
             seen: r.get(5)?,
@@ -439,8 +454,8 @@ impl Accounts {
         tx.commit()
     }
 
-    /// Sets a reader's or curator's role. The admin's role is changed only
-    /// by handing it over. Returns whether it changed.
+    /// Makes a guest a user or a user a guest. The admin's role is changed
+    /// only by handing it over. Returns whether it changed.
     pub fn set_role(&self, account: i64, role: Role) -> Result<bool, Error> {
         if role == Role::Admin {
             return Ok(false);
@@ -451,11 +466,12 @@ impl Accounts {
         )? == 1)
     }
 
-    /// Makes `to` the admin and the admin `from` a curator.
+    /// Makes `to`, a user or a guest, the admin, and the admin `from` a
+    /// user, in one step: there is always exactly one admin.
     pub fn hand_over(&self, from: i64, to: i64) -> Result<bool, Error> {
         let tx = self.conn.unchecked_transaction()?;
         let ok = tx.execute(
-            "UPDATE accounts SET role = 'curator' WHERE id = ?1 AND role = 'admin'",
+            "UPDATE accounts SET role = 'user' WHERE id = ?1 AND role = 'admin'",
             [from],
         )? == 1
             && tx.execute(
@@ -1032,32 +1048,67 @@ mod tests {
     #[test]
     fn the_first_account_is_the_only_admin() {
         let (a, dir) = db();
-        let first = a.create("mirelle", Role::Reader, None).unwrap();
+        let first = a.create("mirelle", Role::Guest, None).unwrap();
         assert_eq!(first.role, Role::Admin);
         let second = a.create("tamsin", Role::Admin, None).unwrap();
-        assert_eq!(second.role, Role::Curator);
+        assert_eq!(second.role, Role::User);
+        let third = a.create("bram", Role::Guest, None).unwrap();
+        assert_eq!(third.role, Role::Guest);
         assert_eq!(
-            a.create("tamsin", Role::Reader, None),
+            a.create("tamsin", Role::Guest, None),
             Err(CreateError::Taken)
         );
         assert_eq!(
-            a.create("Nope", Role::Reader, None),
+            a.create("Nope", Role::Guest, None),
             Err(CreateError::BadName)
         );
-        assert!(!a.set_role(first.id, Role::Reader).unwrap());
+        assert!(!a.set_role(first.id, Role::Guest).unwrap());
+        assert!(!a.set_role(third.id, Role::Admin).unwrap());
         assert!(!a.remove(first.id).unwrap());
-        assert!(a.hand_over(first.id, second.id).unwrap());
-        assert_eq!(a.by_id(first.id).unwrap().unwrap().role, Role::Curator);
-        assert_eq!(a.by_id(second.id).unwrap().unwrap().role, Role::Admin);
+        // Straight to a guest: the old admin becomes a user.
+        assert!(a.hand_over(first.id, third.id).unwrap());
+        assert_eq!(a.by_id(first.id).unwrap().unwrap().role, Role::User);
+        assert_eq!(a.by_id(third.id).unwrap().unwrap().role, Role::Admin);
         assert!(!a.hand_over(first.id, second.id).unwrap());
         assert!(a.remove(first.id).unwrap());
         let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
+    fn schema_4_roles_become_users_and_guests() {
+        let dir = std::env::temp_dir().join(format!("koma-roles-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("accounts.db");
+        {
+            let a = Accounts::open(&path).unwrap();
+            for (name, role) in [
+                ("mirelle", "admin"),
+                ("tamsin", "curator"),
+                ("bram", "reader"),
+            ] {
+                a.conn
+                    .execute(
+                        "INSERT INTO accounts (name, role, created) VALUES (?1, ?2, 0)",
+                        [name, role],
+                    )
+                    .unwrap();
+            }
+            a.conn.pragma_update(None, "user_version", 4).unwrap();
+        }
+        let a = Accounts::open(&path).unwrap();
+        let role = |n: &str| a.by_name(n).unwrap().unwrap().role;
+        assert_eq!(
+            (role("mirelle"), role("tamsin"), role("bram")),
+            (Role::Admin, Role::User, Role::Guest)
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn sessions_and_links() {
         let (a, dir) = db();
-        let m = a.create("mirelle", Role::Reader, Some("x")).unwrap();
+        let m = a.create("mirelle", Role::Guest, Some("x")).unwrap();
         let t1 = a
             .new_session(m.id, true, "Firefox on Linux", "10.0.0.1")
             .unwrap();
@@ -1105,7 +1156,7 @@ mod tests {
     #[test]
     fn kept_values() {
         let (a, dir) = db();
-        let m = a.create("mirelle", Role::Reader, None).unwrap();
+        let m = a.create("mirelle", Role::Guest, None).unwrap();
         let kv = |k: &str, v: &str| (k.to_owned(), v.to_owned());
         a.keep(m.id, &[kv("pos:1", "4"), kv("seen", "1")], false)
             .unwrap();
