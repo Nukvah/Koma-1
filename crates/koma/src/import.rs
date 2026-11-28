@@ -2,15 +2,17 @@
 //! keeps the library and follows no folder, so books already on disk come
 //! in this way. [`plan`] is the dry run (`koma import <folder>`); applied
 //! (`--apply`), the import is a change the worker carries out like an
-//! upload ([`crate::organise`]): each book hard-linked into the library
-//! when the folder is on the same mount, copied otherwise, indexed and
+//! upload ([`crate::organise`]): each book read from the folder, its bytes
+//! hard-linked into the blob store when the folder is on the data mount,
+//! copied otherwise, and its place in the library a catalogue row,
 //! journaled, so undo sends the books to the trash. The folder itself is
-//! only read, never changed.
+//! only read, never changed, and can go once the import is done.
 
 use std::fs::{self, File};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
+use crate::catalog::Catalog;
 use crate::scan::{Listing, list_folder};
 
 /// A book found in the folder.
@@ -33,7 +35,7 @@ pub enum State {
     /// It goes in at its place.
     New,
     /// The same bytes are already in the library, in its folder, as this
-    /// file: it is left out.
+    /// book: it is left out.
     Already(String),
     /// Its place in the library is taken by something else: it goes in with
     /// a “(2)”.
@@ -44,8 +46,8 @@ pub enum State {
 #[derive(Debug)]
 pub struct Plan {
     pub books: Vec<Book>,
-    /// Whether a book's file can be hard-linked into the library, or why not
-    /// (then each is copied). Tried with a real link, from the folder.
+    /// Whether a book's file can be hard-linked into the blob store, or why
+    /// not (then each is copied). Tried with a real link, from the folder.
     pub links: Result<(), String>,
 }
 
@@ -67,9 +69,10 @@ impl Plan {
     }
 }
 
-/// Plans the import of `source` into `library`: every book in it, by the
-/// rules a scan finds books by, at the same place in the library.
-pub fn plan(source: &Path, library: &Path) -> Result<Plan, String> {
+/// Plans the import of `source` into the library `catalog` keeps (its
+/// intake folder `library`, never imported from): every book in it, by
+/// the rules a scan finds books by, at the same place in the library.
+pub fn plan(source: &Path, library: &Path, catalog: &Catalog) -> Result<Plan, String> {
     let source = source
         .canonicalize()
         .map_err(|e| format!("{}: {e}", source.display()))?;
@@ -89,7 +92,7 @@ pub fn plan(source: &Path, library: &Path) -> Result<Plan, String> {
     // In reading order, whatever order the folder lists them in.
     books.sort_by(|a, b| crate::natsort::compare_paths(&a.rel, &b.rel));
     for b in &mut books {
-        b.state = state(&source, library, b);
+        b.state = state(&source, catalog, b);
     }
     let first = books
         .iter()
@@ -142,31 +145,26 @@ fn visit(source: &Path, rel: &str, books: &mut Vec<Book>) -> io::Result<()> {
     Ok(())
 }
 
-/// A book already in the library by its bytes, at its place taken, or new.
-fn state(source: &Path, library: &Path, b: &Book) -> State {
-    let at = library.join(&b.rel);
-    if !b.photos {
-        let folder = at.parent().unwrap_or(library);
-        if let Some(name) = crate::filing::same_file_in(folder, &source.join(&b.rel)) {
-            return State::Already(name);
-        }
+/// A book already in the library by its bytes, at its place taken, or new:
+/// the catalogue says.
+fn state(source: &Path, catalog: &Catalog, b: &Book) -> State {
+    if !b.photos
+        && let Ok(hash) = crate::filing::hash(&source.join(&b.rel))
+        && let Ok(Some(name)) = catalog.same_original_in(crate::scan::folder_of_path(&b.rel), &hash)
+    {
+        return State::Already(name);
     }
-    if fs::symlink_metadata(&at).is_ok() {
+    if catalog.path_taken(&b.rel).unwrap_or(true) {
         State::Clash
     } else {
         State::New
     }
 }
 
-/// Tries a hard link from `file` into the library, and takes it away again.
+/// Tries a hard link from `file` into the data folder, where the blob
+/// store is (the library's parent), and takes it away again.
 fn can_link(file: &Path, library: &Path) -> Result<(), String> {
-    // The library may not exist yet (no worker has started): its folder,
-    // the data folder, is on the same mount.
-    let dir = if library.is_dir() {
-        library
-    } else {
-        library.parent().unwrap_or(library)
-    };
+    let dir = library.parent().unwrap_or(library);
     let probe = dir.join(format!(".koma-import-probe-{}", std::process::id()));
     let _ = fs::remove_file(&probe);
     match fs::hard_link(file, &probe) {
@@ -208,7 +206,7 @@ pub fn place(from: &Path, to: &Path) -> io::Result<bool> {
 /// Copies `from` to `to` through a temporary file, synced before it gets
 /// its name: a stop half-way leaves nothing at `to`.
 pub fn copy(from: &Path, to: &Path) -> io::Result<()> {
-    let tmp: PathBuf = to.with_extension("koma-part");
+    let tmp = to.with_extension("koma-part");
     let copied = (|| {
         let mut out = File::create(&tmp)?;
         io::copy(&mut File::open(from)?, &mut out)?;

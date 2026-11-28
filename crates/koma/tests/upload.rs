@@ -24,6 +24,15 @@ struct Response {
     json: Value,
 }
 
+/// Whether a present book is at `path` in the catalogue `db`: the library's
+/// only layout (M9, wave 2d).
+fn taken(db: &Path, path: &str) -> bool {
+    Catalog::open_read_only(db)
+        .unwrap()
+        .path_taken(path)
+        .unwrap()
+}
+
 fn connect(addr: SocketAddr) -> TcpStream {
     let s = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(120))).unwrap();
@@ -532,16 +541,13 @@ async fn a_drop_is_planned_filed_logged_and_undone() {
             "manga/Starfall Academy/Starfall Academy - Ch. 2.cbz",
             "manga/Starfall/Starfall - 2.cbz",
         ] {
-            assert!(lib.join(p).is_file(), "{p}");
+            assert!(taken(&db, p), "{p}");
         }
         assert!(
-            !lib.join("manga/Starfall/Starfall - 1.cbz").exists(),
+            !taken(&db, "manga/Starfall/Starfall - 1.cbz"),
             "already there"
         );
-        assert!(
-            !lib.join("manga/Starfall/Starfall - 3.cbz").exists(),
-            "damaged"
-        );
+        assert!(!taken(&db, "manga/Starfall/Starfall - 3.cbz"), "damaged");
         let c = Catalog::open_read_only(&db).unwrap();
         let academy = c
             .series_with_counts()
@@ -604,18 +610,18 @@ async fn a_drop_is_planned_filed_logged_and_undone() {
         let r = request(addr, "mirelle", "POST", &format!("/jobs/{op}/undo"), b"");
         assert_eq!(r.status, 303);
         for _ in 0..200 {
-            if !lib.join("manga/Starfall/Starfall - 2.cbz").exists() {
+            if !taken(&db, "manga/Starfall/Starfall - 2.cbz") {
                 break;
             }
             std::thread::sleep(Duration::from_millis(50));
         }
-        assert!(!lib.join("manga/Starfall/Starfall - 2.cbz").exists());
+        assert!(!taken(&db, "manga/Starfall/Starfall - 2.cbz"));
+        assert!(!taken(
+            &db,
+            "manga/Starfall Academy/Starfall Academy - Ch. 1.cbz"
+        ));
         assert!(
-            !lib.join("manga/Starfall Academy/Starfall Academy - Ch. 1.cbz")
-                .exists()
-        );
-        assert!(
-            lib.join("manga/Starfall/Starfall 01.cbz").exists(),
+            taken(&db, "manga/Starfall/Starfall 01.cbz"),
             "the old book stays"
         );
     })

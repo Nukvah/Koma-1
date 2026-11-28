@@ -1,7 +1,8 @@
 //! M6's exit check: moving and renaming a series keeps its id, progress and
 //! edits; a deleted series comes back with its progress after its folder
-//! was removed. Also: moving books, clashes, undo, details written to
-//! metadata.json, erasing, and readers refused.
+//! was removed. Also: moving books, clashes, undo, erasing, and readers
+//! refused. Since M9 wave 2d all of it is in the catalogue: no file moves,
+//! and the library folder can go.
 
 use std::fs;
 use std::io::{Read, Write};
@@ -75,6 +76,14 @@ fn get(addr: SocketAddr, user: &str, path: &str) -> Response {
 
 fn post(addr: SocketAddr, user: &str, path: &str, body: &str) -> Response {
     request(addr, user, "POST", path, body)
+}
+
+/// Whether a present book is at `path`, or under it, in the catalogue.
+fn taken(db: &Path, path: &str) -> bool {
+    Catalog::open_read_only(db)
+        .unwrap()
+        .path_taken(path)
+        .unwrap()
 }
 
 fn enc(s: &str) -> String {
@@ -213,12 +222,12 @@ async fn series_keep_ids_progress_and_edits_through_moves_and_the_trash() {
         let ask = format!("s={starfall}&l=manga&c={}&name={}", enc("Starfall Saga"), enc("Starfall Prime"));
         let plan = get(addr, "mirelle", &format!("/move?{ask}")).body;
         assert!(plan.contains("<div class=from>manga/Starfall</div><div class=to>manga/Starfall Saga/Starfall Prime</div>"), "{plan}");
-        assert!(lib.join("manga/Starfall").exists(), "a plan changes nothing");
+        assert!(taken(&db, "manga/Starfall"), "a plan changes nothing");
         let r = post(addr, "mirelle", "/move", &ask);
         assert_eq!(r.status, 303);
         assert!(r.location().starts_with(&format!("/s/{starfall}?done=")), "{}", r.location());
-        assert!(lib.join("manga/Starfall Saga/Starfall Prime/Starfall v02.cbz").exists());
-        assert!(!lib.join("manga/Starfall").exists());
+        assert!(taken(&db, "manga/Starfall Saga/Starfall Prime/Starfall v02.cbz"));
+        assert!(!taken(&db, "manga/Starfall"));
         // Same id, same progress, same edits, the new name.
         let page = get(addr, "mirelle", &r.location()).body;
         assert!(page.contains("<h1>Starfall Prime</h1>"));
@@ -239,24 +248,15 @@ async fn series_keep_ids_progress_and_edits_through_moves_and_the_trash() {
         assert!(plan.contains("Starfall v03 (2).cbz") && plan.contains("class=warn"), "{plan}");
         let r = post(addr, "mirelle", "/move", &format!("b={v03}&to={moonforge}"));
         let moved = r.op();
-        assert!(lib.join("manga/Moonforge/Starfall v03 (2).cbz").exists());
+        assert!(taken(&db, "manga/Moonforge/Starfall v03 (2).cbz"));
         assert_eq!(book_id(&db, moonforge, "Starfall v03 (2)"), v03, "same id");
         let r = post(addr, "mirelle", &format!("/jobs/{moved}/undo"), "");
         assert_eq!(r.status, 303);
-        assert!(lib.join("manga/Starfall Saga/Starfall Prime/Starfall v03.cbz").exists());
-        assert!(!lib.join("manga/Moonforge/Starfall v03 (2).cbz").exists());
+        assert!(taken(&db, "manga/Starfall Saga/Starfall Prime/Starfall v03.cbz"));
+        assert!(!taken(&db, "manga/Moonforge/Starfall v03 (2).cbz"));
         assert_eq!(book_id(&db, starfall, "Starfall v03"), v03);
         let jobs = get(addr, "mirelle", "/jobs").body;
         assert!(jobs.contains("Undo: Move Starfall v03 to Moonforge"), "{jobs}");
-
-        // metadata.json written next to the book; undo takes it away.
-        let r = post(addr, "mirelle", "/details", &format!("b={v02}&write=1"));
-        let wrote = r.op();
-        let side = lib.join("manga/Starfall Saga/Starfall Prime/Starfall v02.metadata.json");
-        let json = fs::read_to_string(&side).unwrap();
-        assert!(json.contains("\"title\": \"The Quiet Satellite\"") && json.contains("Sela Marr"), "{json}");
-        post(addr, "mirelle", &format!("/jobs/{wrote}/undo"), "");
-        assert!(!side.exists());
 
         // Deleting the series: gone from the library at once, in the trash.
         let r = post(addr, "mirelle", "/organise", &format!("action=trash-series&s={starfall}"));
@@ -270,9 +270,9 @@ async fn series_keep_ids_progress_and_edits_through_moves_and_the_trash() {
             let at = trash.find("name=t value=").unwrap() + "name=t value=".len();
             trash[at..].split(|c: char| !c.is_ascii_digit()).next().unwrap().parse().unwrap()
         };
-        assert!(lib.join(".koma-trash").exists());
-        // Its folder's parent is removed by hand, and a scan runs.
-        fs::remove_dir(lib.join("manga/Starfall Saga")).unwrap();
+        // The library folder is removed, and a scan runs: nothing changes,
+        // the folder was taken in once and the books are in the blob store.
+        fs::remove_dir_all(lib).unwrap();
         {
             let mut c = Catalog::open(&db).unwrap();
             koma::scan::scan(lib, &paths.data, &mut c).unwrap();
@@ -282,23 +282,21 @@ async fn series_keep_ids_progress_and_edits_through_moves_and_the_trash() {
         // Restored: the folder made again, the same id, the progress back.
         let r = post(addr, "mirelle", "/trash", &format!("action=restore&t={item}"));
         assert_eq!(r.status, 303);
-        assert!(lib.join("manga/Starfall Saga/Starfall Prime/Starfall v02.cbz").exists());
+        assert!(taken(&db, "manga/Starfall Saga/Starfall Prime/Starfall v02.cbz"));
         let page = get(addr, "mirelle", &format!("/s/{starfall}")).body;
         assert!(page.contains("<h1>Starfall Prime</h1>"), "{page}");
         assert!(page.contains("<span class=tag>66%</span>"));
         assert_eq!(book_id(&db, starfall, "Starfall v02"), v02);
-        assert!(!lib.join(".koma-trash").read_dir().unwrap().any(|_| true), "trash left tidy");
 
         // A book deleted, then erased for good.
         let r = post(addr, "mirelle", "/organise", &format!("action=trash&s={moonforge}&b={}", book_id(&db, moonforge, "Starfall v03")));
         assert_eq!(r.status, 303);
-        assert!(!lib.join("manga/Moonforge/Starfall v03.cbz").exists());
+        assert!(!taken(&db, "manga/Moonforge/Starfall v03.cbz"));
         let trash = get(addr, "mirelle", "/trash").body;
         let at = trash.find("name=t value=").unwrap() + "name=t value=".len();
         let item: i64 = trash[at..].split(|c: char| !c.is_ascii_digit()).next().unwrap().parse().unwrap();
         post(addr, "mirelle", "/trash", &format!("action=erase&t={item}"));
         assert!(get(addr, "mirelle", "/trash").body.contains("The trash is empty"));
-        assert!(!lib.join(".koma-trash").read_dir().unwrap().any(|_| true));
     })
     .await
     .unwrap();

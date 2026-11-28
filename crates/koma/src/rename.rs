@@ -67,7 +67,6 @@ struct Plan {
 async fn plan(state: &AppState, me: &Viewer, scope: Scope) -> Result<Plan, Failure> {
     let kept = kept(state).await?;
     let viewer = me.clone();
-    let root = state.library_root();
     state
         .query(move |c| {
             let libraries = libraries(c, &viewer)?;
@@ -100,7 +99,7 @@ async fn plan(state: &AppState, me: &Viewer, scope: Scope) -> Result<Plan, Failu
             let cosplay = lib.is_some_and(|l| l.kind == LibraryKind::Cosplay)
                 || naming::cosplay_libraries(c)?.contains(&top);
             let rows = if cosplay {
-                naming::tidy_rows(c, &root, &top, &kept)?
+                naming::tidy_rows(c, &top, &kept)?
                     .into_iter()
                     .filter(|r| {
                         matches!(&scope, Scope::Library(_))
@@ -111,10 +110,10 @@ async fn plan(state: &AppState, me: &Viewer, scope: Scope) -> Result<Plan, Failu
                 match &scope {
                     Scope::Series(id) => {
                         let mut rows = naming::series_rows(c, *id, &kept)?;
-                        naming::mark_clashes(&mut rows, &root);
+                        naming::mark_clashes(&mut rows, c);
                         rows
                     }
-                    Scope::Library(l) => naming::library_rows(c, &root, l, &kept)?,
+                    Scope::Library(l) => naming::library_rows(c, l, &kept)?,
                 }
             };
             Ok(Plan {
@@ -291,7 +290,6 @@ pub async fn fixup_page(
     let scope = Scope::from(&get);
     let kept = kept(&state).await?;
     let viewer = me.clone();
-    let root = state.library_root();
     let (libraries, rows) = state
         .query(move |c| {
             let libraries = libraries(c, &viewer)?;
@@ -310,10 +308,10 @@ pub async fn fixup_page(
                 let top = l.folder.split('/').next().unwrap_or_default().to_owned();
                 if l.kind == LibraryKind::Cosplay || cosplay.contains(&top) {
                     if seen_cosplay.insert(top.clone()) {
-                        rows.extend(naming::tidy_rows(c, &root, &top, &kept)?);
+                        rows.extend(naming::tidy_rows(c, &top, &kept)?);
                     }
                 } else {
-                    rows.extend(naming::library_rows(c, &root, &l.folder, &kept)?);
+                    rows.extend(naming::library_rows(c, &l.folder, &kept)?);
                 }
             }
             // A cosplay library folder whose sets are not in a library of
@@ -323,7 +321,7 @@ pub async fn fixup_page(
                     && viewer.sees(&format!("{top}/x"))
                     && seen_cosplay.insert(top.clone())
                 {
-                    rows.extend(naming::tidy_rows(c, &root, &top, &kept)?);
+                    rows.extend(naming::tidy_rows(c, &top, &kept)?);
                 }
             }
             rows.retain(|r| matches!(r.status, Status::Fixup(_)));

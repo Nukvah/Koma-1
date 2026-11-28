@@ -102,11 +102,6 @@ impl AppState {
         }
     }
 
-    /// The library folder, for plans that look at the disk.
-    pub(crate) fn library_root(&self) -> PathBuf {
-        self.inner.library.clone()
-    }
-
     /// The data folder: the upload log is in it.
     pub(crate) fn data_dir(&self) -> &Path {
         &self.inner.data

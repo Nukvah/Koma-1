@@ -19,8 +19,8 @@ Each wave is a few small pull requests, each green before the next starts.
 | 2b′ | The import job: a folder brought in once, dry run first; hard links or copies; journaled, undoable | done |
 | 2d | Originals by hash, in three pull requests (owner's choice: before 2c, so the path-based library code is replaced once) | doing |
 | 2d-1 | Every book's bytes in the blob store, hard-linked (an archive's file as its original, photo images as page blobs); pages, downloads and variants read from there | done |
-| 2d-2 | Names and folders only in the catalogue: organising, renames, the trash and naming change rows, not files; uploads and imports store blobs; no library folder to scan | next |
-| 2d-3 | Duplicates stored once and never reported across libraries; erased trash frees blobs nothing else needs | to do |
+| 2d-2 | Names and folders only in the catalogue: organising, renames, the trash and naming change rows, not files; uploads and imports store blobs; the library folder taken in once, then never read; writing `metadata.json` dropped | done |
+| 2d-3 | Duplicates stored once and never reported across libraries; erased trash frees blobs nothing else needs | next |
 | 2c-1 | Taking private libraries away: a user made a guest, an account removed (the warning, the trash, the guest's notice, back if made a user again) | done |
 | 2c-2 | Explicit libraries: catalogue rows, setup's second step, library pages, owners by account id (after 2d-2) | to do |
 | 2e | Takeout: stored ZIPs under 4 GiB, checksum manifest, byte ranges; the takeout offers of 2c; the exit check | to do |

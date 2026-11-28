@@ -5,20 +5,23 @@ Koma-1 is one image with two long-running modes that share one folder,
 
 | In `/data` | Holds |
 |---|---|
-| `library/` | your books: CBZ, ZIP, CB7 (7z) and EPUB files, and folders of images. Koma-1 keeps them (manifesto, principle 9): books come in by upload, and only the worker writes here, carrying out the changes you make in the UI (moves, renames, the trash, `metadata.json`), each journaled and undoable. |
-| `koma.db`, `blobs/` | the catalogue and the blob store (page copies, pages that were compressed) |
+| `library/` | taken in once: books found here (CBZ, ZIP, CB7 (7z) and EPUB files, and folders of images) when the worker first starts are added, and the folder is not read again. It is never changed: delete it once the first scan is done, if you like. |
+| `koma.db`, `blobs/` | the catalogue, which is the library (every book's name, folder and series), and the blob store, which holds its bytes: every book's file (`<hash>.<ext>`, a hard link to where it came from where it can be), and the page copies |
 | `accounts.db` | the accounts |
 | `uploads/`, `logs/` | uploads waiting to be filed, and the monthly upload log (`uploads-YYYY-MM.log`) |
 
-`koma worker` indexes `/data/library` and makes its page copies. `koma serve`
-reads all of it and answers HTTP on port 8080; the only things it writes are
-`accounts.db` and uploads in `/data/uploads`. Uploads and the library are on
-the same volume, so filing an upload is a rename. Run them as two containers
-on the same volume, or run `koma scan` once and then only `serve`.
+`koma worker` files uploads, carries out changes and makes the page copies.
+`koma serve` reads all of it and answers HTTP on port 8080; the only things
+it writes are `accounts.db` and uploads in `/data/uploads`. Uploads and the
+blob store are on the same volume, so filing an upload takes no copy. Run
+them as two containers on the same volume, or run `koma scan` once and then
+only `serve`.
 
-Nothing else should write in `/data/library`: Koma-1 does not follow changes
-made there from outside (see [Scanning](#scanning)). Books come in by upload,
-or, for books you already have, by an import, once.
+Koma-1 keeps the library (manifesto, "Managed storage"): books come in by
+upload, or, for books you already have, by an import, once. Moving,
+renaming and deleting books change the catalogue, never a file: a book's
+bytes stay where they are in the blob store. `/data/library` is read only
+at the very first start (see [Scanning](#scanning)).
 
 ## Importing books you already have
 
@@ -36,8 +39,8 @@ docker compose exec worker /koma import /data/import           # the plan
 docker compose exec worker /koma import /data/import --apply   # do it
 ```
 
-A hard link makes the library's file the folder's own: the books take no
-more space. It needs two things, or each book is copied instead:
+A hard link makes the blob store's file the folder's own: the books take
+no more space. It needs two things, or each book is copied instead:
 
 - **One mount.** The folder must be inside the `/data` mount: give `/data` a
   host folder (`/srv/koma:/data`) and put the books in `/srv/koma/import`.
@@ -51,6 +54,9 @@ the folder's copy once the import is done. A book changed in place there
 changes in the library, which `koma scrub` will find (M11).
 
 ## Laying out the library
+
+The layout below is the catalogue's: the paths books have in the library,
+as uploads, imports and the intake give them, and as moves change them.
 
 Each top-level folder of `/data/library` that holds series folders is a
 **library**; a folder of series folders inside a library is a
@@ -225,18 +231,16 @@ series.
   through every move. Every file touched is written in an append-only
   journal; **undo** puts it all back, as long as the files are as the change
   left them.
-- **Delete** moves the files to `/data/library/.koma-trash` (same drive, so it
-  is instant), and the books leave the library at once. `/trash` restores
+- **Delete** sends the books to the trash, and they leave the library at
+  once (nothing is moved on disk: their bytes stay in the blob store). `/trash` restores
   them (making any folder that has gone since, and adding “(2)” if the name
   is taken) or deletes them for good. The worker erases what is older than
   the keep time: 30 days unless the admin chooses 7, 14, 90 or “until
-  emptied”. Moving between two drives (a `~name` folder mounted apart, say)
-  is refused.
+  emptied”.
 - **Details** (title, number, year, people, genres, tags, summary,
-  direction, cover) are kept in the catalogue and win over the files at
-  every scan. On request they are written as `metadata.json` next to the
-  book (`Starfall v07.metadata.json`; inside a photo folder), which Koma-1
-  reads at the next index too; an archive's own bytes are never rewritten.
+  direction, cover) are kept in the catalogue and win over what the files
+  say; a book's own bytes are never rewritten. (Takeout, M9 wave 2e, will
+  write them out with the books.)
 
 ## Naming
 
@@ -252,10 +256,14 @@ with no cosplayer in its name is left where it is, in the fix-up queue. A tidy u
 
 ## Scanning
 
-The worker indexes the library once, when it starts, and then only carries
-out what you ask for in the UI: uploads, moves, renames, the trash, settings,
-and the page copies they call for, at once. It does not rescan: Koma-1 keeps
-the library and nothing else writes there, so there is nothing to look for.
+The worker takes `/data/library` in once, at its very first start (or the
+first `koma scan`): every book there is indexed and stored, and the
+catalogue remembers the intake is done (its `meta` table). After that the
+folder is not read again, whatever is put in it, and the worker only
+carries out what you ask for in the UI: uploads, imports, moves, renames,
+the trash, settings, and the page copies they call for, at once. A stop
+during the intake is fine: what was found is queued, and indexed at the
+next start.
 `serve` picks up the new catalogue on the next request; it does not need a
 restart.
 

@@ -5,16 +5,16 @@
 //! `koma serve` checks who may make a change, shows its plan (a dry run:
 //! [`plan`]) and queues it in accounts.db. The worker takes each change in
 //! order ([`run`]), carries it out a step at a time, appending one journal
-//! line per file it touched ([`crate::journal`]), and records its progress
+//! line per book or folder it touched ([`crate::journal`]), and records its progress
 //! in the catalogue; between steps it looks whether the change was paused
 //! or cancelled. A change cut short by a stop or a crash is taken up again
 //! where it was: every step checks whether it is already done.
 //!
-//! Every file stays inside `/library`: a delete moves it into
-//! `/library/.koma-trash/<change>/…` (hidden, so scans never look there),
-//! where it stays until the trash's keep time, so a delete is a rename,
-//! instant on the same drive. Undo replays a change's journal backwards,
-//! and only if every file is still as the change left it.
+//! Since M9 wave 2d a change touches rows only: a book's bytes are in the
+//! blob store, and its name and folder are the catalogue's. A delete gives
+//! the book a path under `.koma-trash/<change>/…`, where it stays until
+//! the trash's keep time. Undo replays a change's journal backwards, and
+//! only if every book is still as the change left it.
 
 use std::fs;
 use std::io;
@@ -27,13 +27,13 @@ use crate::catalog::Catalog;
 use crate::journal::{Entry, TrashItem, rebase};
 use crate::log;
 
-/// The trash folder, in the library.
+/// Where the trash's books are, as paths in the catalogue.
 pub const TRASH: &str = ".koma-trash";
 
 /// Kinds of change.
-pub const KINDS: [&str; 14] = [
-    "move", "series", "merge", "trash", "restore", "erase", "empty", "details", "write", "undo",
-    "rename", "tidy", "upload", "import",
+pub const KINDS: [&str; 13] = [
+    "move", "series", "merge", "trash", "restore", "erase", "empty", "details", "undo", "rename",
+    "tidy", "upload", "import",
 ];
 
 /// Changes that can be undone.
@@ -46,7 +46,6 @@ pub fn undoable(kind: &str) -> bool {
             | "trash"
             | "restore"
             | "details"
-            | "write"
             | "rename"
             | "tidy"
             | "upload"
@@ -120,13 +119,16 @@ pub fn numbered(path: &str, n: u32, folder: bool) -> String {
     join(&[dir, &file])
 }
 
-fn exists(library: &Path, rel: &str) -> bool {
-    fs::symlink_metadata(library.join(rel)).is_ok()
+/// Whether `rel` is taken in the library: by a book, a series, or as the
+/// folder of some (the trash's included). The catalogue alone says (M9,
+/// wave 2d): no file is moved or looked at.
+fn exists(c: &Catalog, rel: &str) -> bool {
+    c.path_taken(rel).unwrap_or(true)
 }
 
-/// `to`, or a numbered one if it is taken on disk or by an earlier step.
-fn free(library: &Path, to: &str, folder: bool, taken: &[String]) -> (String, bool) {
-    let busy = |p: &str| exists(library, p) || taken.iter().any(|t| t == p);
+/// `to`, or a numbered one if it is taken in the catalogue or by an earlier step.
+fn free(c: &Catalog, to: &str, folder: bool, taken: &[String]) -> (String, bool) {
+    let busy = |p: &str| exists(c, p) || taken.iter().any(|t| t == p);
     if !busy(to) {
         return (to.to_owned(), false);
     }
@@ -177,10 +179,10 @@ fn ids(v: &Value, key: &str) -> Vec<i64> {
         .unwrap_or_default()
 }
 
-/// The plan of a `move`, `series` or `merge` change: every file or folder
-/// it moves, with clashes numbered. Read-only: the catalogue and the disk
-/// are only looked at.
-pub fn plan(c: &Catalog, library: &Path, kind: &str, p: &Value) -> Result<Plan, String> {
+/// The plan of a `move`, `series` or `merge` change: every book or folder
+/// it moves, with clashes numbered. Read-only: the catalogue is only looked
+/// at.
+pub fn plan(c: &Catalog, kind: &str, p: &Value) -> Result<Plan, String> {
     let err = |e: crate::catalog::Error| e.to_string();
     let skip = ids(p, "skip");
     let mut out = Plan::default();
@@ -193,7 +195,7 @@ pub fn plan(c: &Catalog, library: &Path, kind: &str, p: &Value) -> Result<Plan, 
             if to == book.path {
                 return Ok(());
             }
-            let (to, clash) = free(library, &to, book.photos, taken);
+            let (to, clash) = free(c, &to, book.photos, taken);
             taken.push(to.clone());
             out.steps.push(Step {
                 book: Some(id),
@@ -227,7 +229,7 @@ pub fn plan(c: &Catalog, library: &Path, kind: &str, p: &Value) -> Result<Plan, 
                 if to == book.path {
                     continue;
                 }
-                let (to, clash) = free(library, &to, book.photos, &taken);
+                let (to, clash) = free(c, &to, book.photos, &taken);
                 taken.push(to.clone());
                 out.steps.push(Step {
                     book: Some(id),
@@ -296,7 +298,7 @@ pub fn plan(c: &Catalog, library: &Path, kind: &str, p: &Value) -> Result<Plan, 
             if rebase(&to, &s.path, "").is_some() {
                 return Err("a folder can't move into itself".into());
             }
-            let (to, clash) = free(library, &to, true, &taken);
+            let (to, clash) = free(c, &to, true, &taken);
             out.steps.push(Step {
                 book: None,
                 series: Some(s.id),
@@ -378,10 +380,8 @@ impl Run<'_> {
         to: &str,
         data: Option<String>,
     ) -> Result<(), Stop> {
-        let (size, mtime) = match fs::symlink_metadata(self.abs(to)) {
-            Ok(m) if m.is_file() => (Some(m.len() as i64), Some(crate::scan::mtime_ns(&m))),
-            _ => (None, None),
-        };
+        // No file to measure: the catalogue is what a change changes.
+        let (size, mtime) = (None, None);
         self.catalog.journal_add(&Entry {
             seq: 0,
             op: self.op.id,
@@ -398,37 +398,14 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// Makes `rel`'s missing folders, journaling each, so undo can remove
-    /// them again.
-    fn make_dirs(&self, rel: &str) -> Result<(), Stop> {
-        let mut path = String::new();
-        for part in rel.split('/').filter(|p| !p.is_empty()) {
-            path = join(&[&path, part]);
-            if !exists(self.library, &path) {
-                fs::create_dir(self.abs(&path))?;
-                self.journal("mkdir", None, None, "", &path, None)?;
-            }
-        }
-        Ok(())
-    }
-
-    /// Renames `from` to `to` (both relative), making `to`'s folder.
-    fn rename(&self, from: &str, to: &str) -> Result<(), Stop> {
-        if let Some((dir, _)) = to.rsplit_once('/') {
-            self.make_dirs(dir)?;
-        }
-        if exists(self.library, to) {
+    /// Checks `to` is free for what is at `from` to go there. Folders are
+    /// the catalogue's (M9, wave 2d): the change itself is the catalogue's
+    /// update that follows.
+    fn rename(&self, _from: &str, to: &str) -> Result<(), Stop> {
+        if exists(self.catalog, to) {
             return Err(Stop::Failed(format!("{to} is taken")));
         }
-        fs::rename(self.abs(from), self.abs(to)).map_err(|e| {
-            if e.raw_os_error() == Some(18) {
-                Stop::Failed(format!(
-                    "{from} and {to} are on different drives: moving between them is not supported"
-                ))
-            } else {
-                Stop::Failed(format!("{from} → {to}: {e}"))
-            }
-        })
+        Ok(())
     }
 
     fn moves(&mut self, plan: &Plan) -> Result<(), Stop> {
@@ -436,8 +413,8 @@ impl Run<'_> {
         for s in &plan.steps {
             self.step(&format!("{} → {}", s.from, s.to))?;
             if !s.skip {
-                let there = exists(self.library, &s.to);
-                if exists(self.library, &s.from) {
+                let there = exists(self.catalog, &s.to);
+                if exists(self.catalog, &s.from) {
                     self.rename(&s.from, &s.to)?;
                 } else if !there {
                     return Err(Stop::Failed(format!("{} is gone", s.from)));
@@ -452,12 +429,6 @@ impl Run<'_> {
                 }
             }
             self.done += 1;
-        }
-        if let Some(dir) = &plan.remove_after {
-            // Only if nothing is left in it.
-            if fs::remove_dir(self.abs(dir)).is_ok() {
-                self.journal("rmdir", None, None, dir, "", None)?;
-            }
         }
         Ok(())
     }
@@ -489,9 +460,6 @@ impl Run<'_> {
                 .map(|b| b.size as i64)
                 .sum();
             let to = format!("{TRASH}/{}/{}", self.op.id, s.path);
-            if exists(self.library, &s.path) {
-                self.rename(&s.path, &to)?;
-            }
             let item = TrashItem {
                 id: 0,
                 op: self.op.id,
@@ -529,9 +497,6 @@ impl Run<'_> {
             return Ok(());
         };
         let to = format!("{TRASH}/{}/{}", self.op.id, book.path);
-        if exists(self.library, &book.path) {
-            self.rename(&book.path, &to)?;
-        }
         let item = TrashItem {
             id: 0,
             op: self.op.id,
@@ -575,7 +540,7 @@ impl Run<'_> {
             Some(t) => t.to_owned(),
             None => {
                 free(
-                    self.library,
+                    self.catalog,
                     &item.from,
                     item.kind == "series" || books.first().is_some_and(|b| b.2),
                     &[],
@@ -583,13 +548,8 @@ impl Run<'_> {
                 .0
             }
         };
-        if exists(self.library, &item.to) {
-            self.rename(&item.to, &target)?;
-        } else if !exists(self.library, &target) {
-            return Err(Stop::Failed(format!(
-                "{} is no longer in the trash",
-                item.name
-            )));
+        if exact.is_some() && exists(self.catalog, &target) {
+            return Err(Stop::Failed(format!("{target} is taken")));
         }
         self.catalog.trash_restored(item, &target)?;
         let data = json!({
@@ -605,7 +565,6 @@ impl Run<'_> {
             &target,
             Some(data.to_string()),
         )?;
-        tidy_trash(self.library, &item.to);
         Ok(target)
     }
 
@@ -614,7 +573,7 @@ impl Run<'_> {
         for &id in items {
             self.step("erasing")?;
             if let Some(item) = self.catalog.trash_item(id)? {
-                erase_item(self.library, self.catalog, &item)?;
+                erase_item(self.catalog, &item)?;
                 self.journal("erase", None, Some(item.series), &item.to, "", None)?;
             }
             self.done += 1;
@@ -649,48 +608,19 @@ impl Run<'_> {
             self.journal("edit", Some(b), None, "", "", Some(data.to_string()))?;
             self.done += 1;
         }
-        if p.get("write").and_then(Value::as_bool) == Some(true) {
-            self.done = 0;
-            self.write(&books)?;
-        }
         // Search shows the new names and tags.
         self.catalog.rebuild_search()?;
         Ok(())
     }
 
-    /// Writes each book's details as `metadata.json` next to it; one that
-    /// was there is kept in the trash folder for undo.
-    fn write(&mut self, books: &[i64]) -> Result<(), Stop> {
-        self.total = books.len() as i64;
-        for &b in books {
-            self.step("writing metadata.json")?;
-            let Some(book) = self.catalog.book(b)? else {
-                continue;
-            };
-            let side = crate::scan::sidecar_of(&book.path, book.photos);
-            if exists(self.library, &side) {
-                let backup = format!("{TRASH}/{}/{side}", self.op.id);
-                self.rename(&side, &backup)?;
-                self.journal("backup", Some(b), None, &side, &backup, None)?;
-            }
-            let json = metadata_json(self.catalog, &book)?;
-            let tmp = format!("{side}.koma-tmp");
-            fs::write(self.abs(&tmp), json)?;
-            fs::rename(self.abs(&tmp), self.abs(&side))?;
-            self.journal("write", Some(b), None, "", &side, None)?;
-            self.done += 1;
-        }
-        Ok(())
-    }
-
-    /// Undoes change `of`: its journal backwards, once every file is checked.
+    /// Undoes change `of`: its journal backwards, once every entry is checked.
     fn undo(&mut self, of: i64) -> Result<(), Stop> {
         let entries = self.catalog.journal_of(of)?;
         if entries.is_empty() {
             return Err(Stop::Failed("that change did nothing to undo".into()));
         }
         for e in &entries {
-            if let Err(why) = can_undo(self.library, self.catalog, e) {
+            if let Err(why) = can_undo(self.catalog, e) {
                 return Err(Stop::Failed(format!("undo not possible: {why}")));
             }
         }
@@ -722,9 +652,9 @@ impl Run<'_> {
             .unwrap_or_default();
         match e.action.as_str() {
             "move" => {
-                let photos = fs::symlink_metadata(self.abs(&e.to)).is_ok_and(|m| m.is_dir());
                 self.rename(&e.to, &e.from)?;
                 if let Some(b) = e.book {
+                    let photos = self.catalog.book(b)?.is_some_and(|x| x.photos);
                     self.catalog.move_book(b, &e.from, photos)?;
                 }
                 self.journal("move", e.book, e.series, &e.to, &e.from, None)?;
@@ -733,12 +663,6 @@ impl Run<'_> {
                 self.rename(&e.to, &e.from)?;
                 self.catalog.move_folder(&e.to, &e.from)?;
                 self.journal("folder", None, e.series, &e.to, &e.from, None)?;
-            }
-            "mkdir" => {
-                let _ = fs::remove_dir(self.abs(&e.to));
-            }
-            "rmdir" => {
-                let _ = fs::create_dir_all(self.abs(&e.from));
             }
             "trash" => {
                 if let Some(item) = data
@@ -788,12 +712,6 @@ impl Run<'_> {
                     self.catalog.set_edits(b, &edits)?;
                 }
             }
-            "write" => {
-                fs::remove_file(self.abs(&e.to))?;
-            }
-            "backup" => {
-                self.rename(&e.to, &e.from)?;
-            }
             "add" => match e.book {
                 // An uploaded book goes to the trash, where it can be had back.
                 Some(b) => self.trash_book(b, crate::accounts::now())?,
@@ -807,14 +725,16 @@ impl Run<'_> {
     }
 
     /// Imports a folder ([`crate::import`]): planned again, as it is now,
-    /// then each book hard-linked (or copied) to its place in the library,
-    /// indexed and journaled, so undo sends it to the trash. The folder is
-    /// only read. A book already in the library by its bytes is left out;
-    /// one whose place is taken gets a “(2)”. Taken up again after a stop,
-    /// the books placed already are not placed twice.
+    /// then each book read from the folder, its bytes kept in the blob store
+    /// (hard-linked, or copied), its place in the library a catalogue row,
+    /// journaled, so undo sends it to the trash. The folder is only read. A
+    /// book already in the library by its bytes is left out; one whose
+    /// place is taken gets a “(2)”. Taken up again after a stop, the books
+    /// added already are not added twice.
     fn import(&mut self, p: &Value) -> Result<(), Stop> {
         let source = PathBuf::from(p.get("source").and_then(Value::as_str).unwrap_or_default());
-        let plan = crate::import::plan(&source, self.library).map_err(Stop::Failed)?;
+        let plan =
+            crate::import::plan(&source, self.library, self.catalog).map_err(Stop::Failed)?;
         let source = source.canonicalize()?;
         let placed: Vec<String> = self
             .catalog
@@ -827,7 +747,7 @@ impl Run<'_> {
             })
             .collect();
         self.total = plan.books.len() as i64;
-        let (mut added, mut already, mut linked, mut copied) = (0, 0, 0, 0);
+        let (mut added, mut already) = (0, 0);
         let mut failed: Vec<(String, String)> = Vec::new();
         for b in &plan.books {
             self.step(&format!("adding {}", b.rel))?;
@@ -844,51 +764,15 @@ impl Run<'_> {
                 failed.push((b.rel.clone(), "not a place in the library".into()));
                 continue;
             }
-            let folder = crate::scan::folder_of_path(&b.rel).to_owned();
-            self.make_dirs(&folder)?;
-            let (to, _) = free(self.library, &b.rel, b.photos, &[]);
-            let files: Vec<(PathBuf, PathBuf)> = if b.photos {
-                fs::create_dir(self.abs(&to))?;
-                b.files
-                    .iter()
-                    .map(|f| {
-                        let name = f.rsplit('/').next().unwrap_or(f);
-                        (source.join(f), self.abs(&to).join(name))
-                    })
-                    .collect()
-            } else {
-                vec![(source.join(&b.rel), self.abs(&to))]
-            };
-            let mut put = Ok(());
-            for (from, at) in &files {
-                match crate::import::place(from, at) {
-                    Ok(true) => linked += 1,
-                    Ok(false) => copied += 1,
-                    Err(e) => {
-                        put = Err(e.to_string());
-                        break;
-                    }
-                }
-            }
-            let indexed = put
-                .and_then(|()| crate::scan::index_now(self.library, self.data, self.catalog, &to));
-            match indexed {
+            let (to, _) = free(self.catalog, &b.rel, b.photos, &[]);
+            match crate::scan::index_now(&source, &b.rel, self.data, self.catalog, &to) {
                 Ok(book) => {
                     let series = self.catalog.book(book)?.map(|x| x.series_id);
                     let data = Some(json!({ "import": b.rel }).to_string());
                     self.journal("add", Some(book), series, "", &to, data)?;
                     added += 1;
                 }
-                Err(why) => {
-                    // Not left behind: what was placed of it goes again.
-                    let at = self.abs(&to);
-                    let _ = if b.photos {
-                        fs::remove_dir_all(at)
-                    } else {
-                        fs::remove_file(at)
-                    };
-                    failed.push((b.rel.clone(), why));
-                }
+                Err(why) => failed.push((b.rel.clone(), why)),
             }
         }
         self.catalog.rebuild_search()?;
@@ -896,8 +780,8 @@ impl Run<'_> {
         if already > 0 {
             note.push_str(&format!(", {already} already in the library"));
         }
-        if copied > 0 {
-            note.push_str(&format!(" ({linked} files hard-linked, {copied} copied)"));
+        if let Err(why) = &plan.links {
+            note.push_str(&format!(" (copied, not hard-linked: {why})"));
         }
         if !failed.is_empty() {
             note.push_str(&format!(", {} not:", failed.len()));
@@ -1031,8 +915,11 @@ impl Run<'_> {
                     continue;
                 }
             };
-            self.make_dirs(&folder)?;
-            if crate::filing::same_file_in(&self.abs(&folder), &ready).is_some() {
+            // Not ready (unreadable), never mind: then it is not the same.
+            let same = crate::filing::hash(&ready)
+                .ok()
+                .and_then(|h| self.catalog.same_original_in(&folder, &h).ok().flatten());
+            if !video && same.is_some() {
                 if ready != staged {
                     let _ = fs::remove_file(&ready);
                 }
@@ -1040,26 +927,40 @@ impl Run<'_> {
                 outcome.already += 1;
                 continue;
             }
-            let (to, _) = free(self.library, &join(&[&folder, &name]), false, &[]);
-            crate::filing::put(&ready, &self.abs(&to))?;
-            staging.remove(&u);
+            let (to, _) = free(self.catalog, &join(&[&folder, &name]), false, &[]);
             let data = Some(json!({ "upload": id, "name": u.name }).to_string());
             if video {
+                // A cosplay set's video is not a book: a file next to its
+                // set, in the library folder (M9, wave 3 takes it in too).
+                fs::create_dir_all(self.abs(&folder))?;
+                crate::filing::put(&ready, &self.abs(&to))?;
+                staging.remove(&u);
                 self.journal("add", None, None, "", &to, data)?;
                 outcome.added += 1;
                 continue;
             }
-            match crate::scan::index_now(self.library, self.data, self.catalog, &to) {
+            // Read where it was staged, under its name in the library (its
+            // kind is told by it); its bytes go to the blob store.
+            let file = to.rsplit('/').next().unwrap_or(&to).to_owned();
+            let dir = staged.with_extension("koma-in");
+            let _ = fs::remove_dir_all(&dir);
+            let indexed = fs::create_dir(&dir)
+                .and_then(|()| crate::import::place(&ready, &dir.join(&file)))
+                .map_err(|e| e.to_string())
+                .and_then(|_| crate::scan::index_now(&dir, &file, self.data, self.catalog, &to));
+            let _ = fs::remove_dir_all(&dir);
+            if ready != staged {
+                let _ = fs::remove_file(&ready);
+            }
+            staging.remove(&u);
+            match indexed {
                 Ok(book) => {
                     let series = self.catalog.book(book)?.map(|b| b.series_id);
                     self.journal("add", Some(book), series, "", &to, data)?;
                     outcome.added += 1;
                 }
-                Err(why) => {
-                    // It passed the checks but cannot be read: not left behind.
-                    let _ = fs::remove_file(self.abs(&to));
-                    outcome.failed.push((shown, why));
-                }
+                // It passed the checks but cannot be read: not kept.
+                Err(why) => outcome.failed.push((shown, why)),
             }
         }
         self.catalog.rebuild_search()?;
@@ -1074,26 +975,24 @@ impl Run<'_> {
     }
 }
 
-/// Whether a journal line can be undone: what it left is still there,
-/// unchanged, and its old place is free.
-fn can_undo(library: &Path, c: &Catalog, e: &Entry) -> Result<(), String> {
-    let unchanged = |rel: &str| -> Result<(), String> {
-        let m = fs::symlink_metadata(library.join(rel)).map_err(|_| format!("{rel} is gone"))?;
-        if let (Some(size), Some(mtime)) = (e.size, e.mtime)
-            && (m.len() as i64 != size || crate::scan::mtime_ns(&m) != mtime)
-        {
-            return Err(format!("{rel} changed since"));
+/// Whether a journal line can be undone: what it left is still where it put
+/// it, and its old place is free. The catalogue alone says (M9, wave 2d).
+fn can_undo(c: &Catalog, e: &Entry) -> Result<(), String> {
+    let still = |rel: &str| -> Result<(), String> {
+        if exists(c, rel) {
+            Ok(())
+        } else {
+            Err(format!("{rel} is gone"))
         }
-        Ok(())
     };
     match e.action.as_str() {
         "move" | "folder" => {
-            unchanged(&e.to)?;
-            if exists(library, &e.from) {
+            still(&e.to)?;
+            if exists(c, &e.from) {
                 return Err(format!("{} is taken now", e.from));
             }
         }
-        "write" | "backup" | "add" => unchanged(&e.to)?,
+        "add" | "restore" => still(&e.to)?,
         "trash" => {
             let item = e
                 .data
@@ -1104,72 +1003,21 @@ fn can_undo(library: &Path, c: &Catalog, e: &Entry) -> Result<(), String> {
                 Some(Ok(Some(_))) => {}
                 _ => return Err("it was restored or erased since".into()),
             }
-            if exists(library, &e.from) {
+            if exists(c, &e.from) {
                 return Err(format!("{} is taken now", e.from));
             }
         }
-        "restore" => unchanged(&e.to)?,
         "erase" => return Err("it was erased for good".into()),
         _ => {}
     }
     Ok(())
 }
 
-/// Removes a trash item's files and forgets its books.
-fn erase_item(library: &Path, c: &mut Catalog, item: &TrashItem) -> Result<(), Stop> {
-    let path = library.join(&item.to);
-    match fs::symlink_metadata(&path) {
-        Ok(m) if m.is_dir() => fs::remove_dir_all(&path)?,
-        Ok(_) => fs::remove_file(&path)?,
-        Err(_) => {}
-    }
+/// Forgets a trash item's books for good. Their bytes stay in the blob
+/// store for now (freed in M9, wave 2d-3).
+fn erase_item(c: &mut Catalog, item: &TrashItem) -> Result<(), Stop> {
     c.trash_erased(item.id)?;
-    tidy_trash(library, &item.to);
     Ok(())
-}
-
-/// Removes the trash's folders left empty above `rel`.
-fn tidy_trash(library: &Path, rel: &str) {
-    let mut dir = rel;
-    while let Some((parent, _)) = dir.rsplit_once('/') {
-        if parent == TRASH || fs::remove_dir(library.join(parent)).is_err() {
-            break;
-        }
-        dir = parent;
-    }
-}
-
-/// A book's details as the `metadata.json` Koma-1 reads (see
-/// [`crate::meta::metadata_json`]).
-fn metadata_json(c: &Catalog, book: &crate::catalog::Book) -> Result<String, Stop> {
-    let d = c.details(&book.path)?.unwrap_or_default();
-    let series = c
-        .series_by_id(book.series_id)?
-        .map(|s| s.name)
-        .unwrap_or_default();
-    let mut o = serde_json::Map::new();
-    let mut put = |k: &str, v: Value| {
-        let empty =
-            v.is_null() || v.as_str() == Some("") || v.as_array().is_some_and(Vec::is_empty);
-        if !empty {
-            o.insert(k.into(), v);
-        }
-    };
-    put("title", json!(d.title));
-    put("series", json!(series));
-    if let Some(n) = d.number {
-        put("number", json!(n));
-    }
-    put("summary", json!(d.summary));
-    put("artists", json!(d.authors));
-    put("groups", json!(d.publishers));
-    put("genres", json!(d.genres));
-    put("tags", json!(d.tags));
-    put("year", d.year.map_or(Value::Null, |y| json!(y)));
-    put("language", json!(d.language));
-    put("direction", d.direction.map_or(Value::Null, |x| json!(x)));
-    put("thumbnail", d.cover_page.map_or(Value::Null, |x| json!(x)));
-    serde_json::to_string_pretty(&Value::Object(o)).map_err(|e| Stop::Failed(e.to_string()))
 }
 
 /// Carries out one change, recording how it went.
@@ -1195,7 +1043,7 @@ fn run_op(library: &Path, data: &Path, catalog: &mut Catalog, accounts: &Account
         run.step("starting")?;
         match op.kind.as_str() {
             "move" | "series" | "merge" | "rename" => {
-                let plan = plan(run.catalog, library, &op.kind, &p).map_err(Stop::Failed)?;
+                let plan = plan(run.catalog, &op.kind, &p).map_err(Stop::Failed)?;
                 run.moves(&plan)
             }
             "trash" => run.trash(&p),
@@ -1206,7 +1054,6 @@ fn run_op(library: &Path, data: &Path, catalog: &mut Catalog, accounts: &Account
                 run.erase(&all)
             }
             "details" => run.details(&p),
-            "write" => run.write(&ids(&p, "books")),
             "undo" => run.undo(p.get("op").and_then(Value::as_i64).unwrap_or(0)),
             "upload" => run.upload(&p),
             "import" => run.import(&p),
@@ -1296,7 +1143,7 @@ pub fn tidy(library: &Path, data: &Path, catalog: &mut Catalog) {
         kept.extend(a.kept_names().unwrap_or_default());
     }
     for folder in folders {
-        let Ok(rows) = crate::naming::tidy_rows(catalog, library, &folder, &kept) else {
+        let Ok(rows) = crate::naming::tidy_rows(catalog, &folder, &kept) else {
             continue;
         };
         let steps: Vec<Step> = rows
@@ -1370,7 +1217,7 @@ pub fn tidy(library: &Path, data: &Path, catalog: &mut Catalog) {
 }
 
 /// Erases what the trash has kept past its keep time.
-pub fn expire_trash(library: &Path, data: &Path, catalog: &mut Catalog) {
+pub fn expire_trash(data: &Path, catalog: &mut Catalog) {
     let days = Accounts::open_read_only(&data.join("accounts.db"))
         .ok()
         .flatten()
@@ -1384,7 +1231,7 @@ pub fn expire_trash(library: &Path, data: &Path, catalog: &mut Catalog) {
         return;
     };
     for item in items.into_iter().filter(|i| i.at < before) {
-        match erase_item(library, catalog, &item) {
+        match erase_item(catalog, &item) {
             Ok(()) => log::info("worker: erased from the trash", &[("name", &item.name)]),
             Err(Stop::Failed(e)) => log::error(
                 "worker: cannot erase from the trash",
