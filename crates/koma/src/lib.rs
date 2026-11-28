@@ -20,6 +20,7 @@ pub mod epub;
 pub mod filing;
 pub mod health;
 pub mod html;
+pub mod import;
 pub mod journal;
 pub mod kept;
 pub mod libraries;
@@ -61,6 +62,11 @@ where
             auth,
         }) => serve::run(listen, &paths, auth),
         Ok(Command::AccountLink { data, name }) => account_link(&data, &name),
+        Ok(Command::Import {
+            paths,
+            folder,
+            apply,
+        }) => import(&paths, &folder, apply),
         Ok(Command::Worker { paths, concurrency }) => {
             variants::set_workers(concurrency);
             worker(paths)
@@ -106,6 +112,124 @@ where
 /// shell (a lost admin password, or the first account without the setup
 /// code). An account of that name is made if there is none: the admin if
 /// it is the first.
+/// `koma import <folder> [--apply]`: the plan, printed; applied, queued
+/// for the worker as a change of the admin's (the server's shell is the
+/// admin's), shown on `/jobs` and undoable there.
+fn import(paths: &cli::Paths, folder: &std::path::Path, apply: bool) -> ExitCode {
+    let plan = match crate::import::plan(folder, &paths.library) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("koma import: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    print!("{}", import_text(folder, &plan));
+    if !apply {
+        println!(
+            "\nNothing has changed. To import, run again with --apply: the worker does it, \
+             shown on /jobs, and it can be undone there."
+        );
+        return ExitCode::SUCCESS;
+    }
+    if plan.new_books().next().is_none() {
+        println!("\nNothing to import.");
+        return ExitCode::SUCCESS;
+    }
+    let source = folder
+        .canonicalize()
+        .unwrap_or_else(|_| folder.to_path_buf());
+    let queued = auth::open(&paths.data)
+        .map_err(|e| e.to_string())
+        .and_then(|a| {
+            let admin = a
+                .all()
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .find(|x| x.role == accounts::Role::Admin)
+                .ok_or("there is no admin yet: make the first account first")?;
+            let name = source
+                .file_name()
+                .map_or_else(|| source.to_string_lossy(), |n| n.to_string_lossy());
+            let payload = serde_json::json!({ "source": source.to_string_lossy() }).to_string();
+            a.queue_op(
+                admin.id,
+                &admin.name,
+                "import",
+                &payload,
+                &format!("import of {name}"),
+            )
+            .map_err(|e| e.to_string())
+        });
+    match queued {
+        Ok(id) => {
+            println!(
+                "\nQueued for the worker, as change {id}: follow it on /jobs, where it can be undone."
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("koma import: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// An import's plan in words: what goes in, and how.
+fn import_text(folder: &std::path::Path, plan: &crate::import::Plan) -> String {
+    use crate::import::{State, human};
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    let (mut new, mut already, mut taken, mut size) = (0, 0, 0, 0);
+    for b in &plan.books {
+        let what = match &b.state {
+            State::New => {
+                new += 1;
+                size += b.size;
+                "new".to_owned()
+            }
+            State::Already(name) => {
+                already += 1;
+                format!("already in the library, as {name}")
+            }
+            State::Clash => {
+                taken += 1;
+                size += b.size;
+                "its place is taken: it goes in with a “(2)”".to_owned()
+            }
+        };
+        let _ = writeln!(
+            out,
+            "  {}{}  {what}",
+            b.rel,
+            if b.photos { "/" } else { "" }
+        );
+    }
+    let mut head = format!(
+        "Import of {} into the library: {} book{}",
+        folder.display(),
+        plan.books.len(),
+        if plan.books.len() == 1 { "" } else { "s" }
+    );
+    let _ = write!(head, ", {new} new");
+    if taken > 0 {
+        let _ = write!(head, ", {taken} with a name taken");
+    }
+    if already > 0 {
+        let _ = write!(head, ", {already} already in the library");
+    }
+    let _ = writeln!(head, " ({})", human(size));
+    let how = match &plan.links {
+        Ok(()) => {
+            "Hard links: yes. The books stay where they are and take no more space.\n".to_owned()
+        }
+        Err(why) => format!(
+            "Hard links: no, {why}. Each book is copied: {} more.\n",
+            human(plan.copy_bytes())
+        ),
+    };
+    format!("{head}{how}{out}")
+}
+
 fn account_link(data: &std::path::Path, name: &str) -> ExitCode {
     let made = auth::open(data).map_err(|e| e.to_string()).and_then(|a| {
         let account = match a.by_name(name).map_err(|e| e.to_string())? {

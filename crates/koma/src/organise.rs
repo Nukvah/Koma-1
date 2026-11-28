@@ -18,7 +18,7 @@
 
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
@@ -31,9 +31,9 @@ use crate::log;
 pub const TRASH: &str = ".koma-trash";
 
 /// Kinds of change.
-pub const KINDS: [&str; 13] = [
+pub const KINDS: [&str; 14] = [
     "move", "series", "merge", "trash", "restore", "erase", "empty", "details", "write", "undo",
-    "rename", "tidy", "upload",
+    "rename", "tidy", "upload", "import",
 ];
 
 /// Changes that can be undone.
@@ -50,6 +50,7 @@ pub fn undoable(kind: &str) -> bool {
             | "rename"
             | "tidy"
             | "upload"
+            | "import"
     )
 }
 
@@ -805,6 +806,114 @@ impl Run<'_> {
         Ok(())
     }
 
+    /// Imports a folder ([`crate::import`]): planned again, as it is now,
+    /// then each book hard-linked (or copied) to its place in the library,
+    /// indexed and journaled, so undo sends it to the trash. The folder is
+    /// only read. A book already in the library by its bytes is left out;
+    /// one whose place is taken gets a “(2)”. Taken up again after a stop,
+    /// the books placed already are not placed twice.
+    fn import(&mut self, p: &Value) -> Result<(), Stop> {
+        let source = PathBuf::from(p.get("source").and_then(Value::as_str).unwrap_or_default());
+        let plan = crate::import::plan(&source, self.library).map_err(Stop::Failed)?;
+        let source = source.canonicalize()?;
+        let placed: Vec<String> = self
+            .catalog
+            .journal_of(self.op.id)?
+            .iter()
+            .filter(|e| e.action == "add")
+            .filter_map(|e| {
+                let d: Value = serde_json::from_str(e.data.as_deref()?).ok()?;
+                d.get("import")?.as_str().map(str::to_owned)
+            })
+            .collect();
+        self.total = plan.books.len() as i64;
+        let (mut added, mut already, mut linked, mut copied) = (0, 0, 0, 0);
+        let mut failed: Vec<(String, String)> = Vec::new();
+        for b in &plan.books {
+            self.step(&format!("adding {}", b.rel))?;
+            self.done += 1;
+            if placed.contains(&b.rel) {
+                added += 1;
+                continue;
+            }
+            if matches!(b.state, crate::import::State::Already(_)) {
+                already += 1;
+                continue;
+            }
+            if !safe_path(&b.rel) {
+                failed.push((b.rel.clone(), "not a place in the library".into()));
+                continue;
+            }
+            let folder = crate::scan::folder_of_path(&b.rel).to_owned();
+            self.make_dirs(&folder)?;
+            let (to, _) = free(self.library, &b.rel, b.photos, &[]);
+            let files: Vec<(PathBuf, PathBuf)> = if b.photos {
+                fs::create_dir(self.abs(&to))?;
+                b.files
+                    .iter()
+                    .map(|f| {
+                        let name = f.rsplit('/').next().unwrap_or(f);
+                        (source.join(f), self.abs(&to).join(name))
+                    })
+                    .collect()
+            } else {
+                vec![(source.join(&b.rel), self.abs(&to))]
+            };
+            let mut put = Ok(());
+            for (from, at) in &files {
+                match crate::import::place(from, at) {
+                    Ok(true) => linked += 1,
+                    Ok(false) => copied += 1,
+                    Err(e) => {
+                        put = Err(e.to_string());
+                        break;
+                    }
+                }
+            }
+            let indexed = put
+                .and_then(|()| crate::scan::index_now(self.library, self.data, self.catalog, &to));
+            match indexed {
+                Ok(book) => {
+                    let series = self.catalog.book(book)?.map(|x| x.series_id);
+                    let data = Some(json!({ "import": b.rel }).to_string());
+                    self.journal("add", Some(book), series, "", &to, data)?;
+                    added += 1;
+                }
+                Err(why) => {
+                    // Not left behind: what was placed of it goes again.
+                    let at = self.abs(&to);
+                    let _ = if b.photos {
+                        fs::remove_dir_all(at)
+                    } else {
+                        fs::remove_file(at)
+                    };
+                    failed.push((b.rel.clone(), why));
+                }
+            }
+        }
+        self.catalog.rebuild_search()?;
+        let mut note = format!("{added} added");
+        if already > 0 {
+            note.push_str(&format!(", {already} already in the library"));
+        }
+        if copied > 0 {
+            note.push_str(&format!(" ({linked} files hard-linked, {copied} copied)"));
+        }
+        if !failed.is_empty() {
+            note.push_str(&format!(", {} not:", failed.len()));
+            for (rel, why) in &failed {
+                note.push_str(&format!(" {rel}: {why};"));
+            }
+            note.pop();
+        }
+        log::info(
+            "worker: import done",
+            &[("source", &source.to_string_lossy()), ("note", &note)],
+        );
+        self.note = note;
+        Ok(())
+    }
+
     /// Files a drop: each finished upload checked, converted, skipped if
     /// already there, then moved into place, indexed and journaled.
     fn upload(&mut self, p: &Value) -> Result<(), Stop> {
@@ -1100,6 +1209,7 @@ fn run_op(library: &Path, data: &Path, catalog: &mut Catalog, accounts: &Account
             "write" => run.write(&ids(&p, "books")),
             "undo" => run.undo(p.get("op").and_then(Value::as_i64).unwrap_or(0)),
             "upload" => run.upload(&p),
+            "import" => run.import(&p),
             other => Err(Stop::Failed(format!("unknown change: {other}"))),
         }
     })();

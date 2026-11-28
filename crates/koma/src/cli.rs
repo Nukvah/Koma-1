@@ -17,6 +17,11 @@ Commands:
   worker       Index the library once at start, then make page copies and
                carry out the changes made in the UI, until stopped
   scan         Index the library and make its page copies once, then exit
+  import <folder> [--apply]
+               Plan bringing the books in a folder into the library, once:
+               prints what goes in, and whether hard links work or a copy is
+               made. --apply hands it to the running worker (on /jobs,
+               undoable); the folder is only read
   scrub        Check stored data for corruption (nothing to check yet)
   account link <name>
                Print a sign-in link for an account, made if there is none
@@ -62,6 +67,13 @@ pub enum Command {
         paths: Paths,
         /// As for the worker.
         concurrency: usize,
+    },
+    /// `koma import <folder> [--apply]`.
+    Import {
+        paths: Paths,
+        folder: PathBuf,
+        /// Queue it for the worker; otherwise only the plan is printed.
+        apply: bool,
     },
     Scrub,
     Healthcheck {
@@ -192,6 +204,20 @@ where
             Ok(Command::Scan {
                 paths: paths_from(&opts, env)?,
                 concurrency,
+            })
+        }
+        "import" => {
+            let apply = rest.iter().any(|a| a == "--apply");
+            let rest: Vec<String> = rest.iter().filter(|a| *a != "--apply").cloned().collect();
+            let (folder, rest) = rest
+                .split_first()
+                .filter(|(f, _)| !f.starts_with("--"))
+                .ok_or("import needs a folder: koma import <folder> [--apply]")?;
+            let opts = options(rest, &["--data"])?;
+            Ok(Command::Import {
+                paths: paths_from(&opts, env)?,
+                folder: folder.into(),
+                apply,
             })
         }
         "scrub" => options(rest, &[]).map(|_| Command::Scrub),
@@ -379,6 +405,32 @@ mod tests {
         assert!(p(&["worker", "--library", "/x"], None).is_err());
         assert!(p(&["serve", "--library", "/x"], None).is_err());
         assert!(p(&["worker", "--rescan", "5"], None).is_err());
+    }
+
+    #[test]
+    fn import_a_folder() {
+        assert_eq!(
+            p(&["import", "/data/import"], None),
+            Ok(Command::Import {
+                paths: Paths::in_data(DEFAULT_DATA.into()),
+                folder: "/data/import".into(),
+                apply: false,
+            })
+        );
+        match p(&["import", "--apply", "/srv/books", "--data", "/d"], None) {
+            Ok(Command::Import {
+                folder,
+                apply,
+                paths,
+            }) => {
+                assert_eq!(folder, std::path::Path::new("/srv/books"));
+                assert!(apply);
+                assert_eq!(paths.data, std::path::Path::new("/d"));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(p(&["import"], None).is_err());
+        assert!(p(&["import", "--data", "/d"], None).is_err());
     }
 
     #[test]
