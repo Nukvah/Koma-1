@@ -688,7 +688,12 @@ impl Catalog {
                 if version <= 16 {
                     steps.push_str(MIGRATE_16_TO_17);
                 }
-                if version <= 17 {
+                let has_original: bool = self.conn.query_row(
+                    "SELECT count(*) > 0 FROM pragma_table_info('books') WHERE name = 'original'",
+                    [],
+                    |r| r.get(0),
+                )?;
+                if !has_original {
                     steps.push_str(MIGRATE_17_TO_18);
                 }
                 steps.push_str(ORGANISE);

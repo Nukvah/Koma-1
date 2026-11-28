@@ -574,9 +574,10 @@ fn photo_folders_are_books_with_the_cover_first() {
         assert_eq!((size.width, size.height), (20, 30));
         assert_eq!(s.read_page(&books[0].path, p), page(seed));
         let at = s.catalog.page_by_hash(&p.hash).unwrap().unwrap();
+        // In the blob store, as its own blob (M9, wave 2d), named by its file.
         assert_eq!(
-            (at.book_path.as_str(), at.offset),
-            (p.file.as_deref().unwrap(), Some(0))
+            (at.book_path.as_str(), at.offset, &at.original),
+            (p.file.as_deref().unwrap(), None, &None)
         );
     }
 
