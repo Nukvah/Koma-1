@@ -116,7 +116,10 @@ where
 /// for the worker as a change of the admin's (the server's shell is the
 /// admin's), shown on `/jobs` and undoable there.
 fn import(paths: &cli::Paths, folder: &std::path::Path, apply: bool) -> ExitCode {
-    let plan = match crate::import::plan(folder, &paths.library) {
+    let plan = match catalog::Catalog::open(&paths.data.join("koma.db"))
+        .map_err(|e| e.to_string())
+        .and_then(|c| crate::import::plan(folder, &paths.library, &c))
+    {
         Ok(p) => p,
         Err(e) => {
             eprintln!("koma import: {e}");
@@ -314,7 +317,7 @@ fn tick(
     let changes = organise::run(&paths.library, &paths.data, catalog);
     if expired.get().elapsed() >= EXPIRE_EVERY {
         expired.set(std::time::Instant::now());
-        organise::expire_trash(&paths.library, &paths.data, catalog);
+        organise::expire_trash(&paths.data, catalog);
     }
     settings || changes
 }
@@ -433,12 +436,9 @@ fn pass(
             ),
         ],
     );
-    let mut report = scan::discover(&paths.library, catalog, check).map_err(|e| {
+    let mut report = scan::intake(&paths.library, &paths.data, catalog, check).map_err(|e| {
         log::error("scan: failed", &[("error", &e.to_string())]);
     })?;
-    if let Err(e) = scan::store_missing_blobs(&paths.library, &paths.data, catalog) {
-        log::error("scan: failed", &[("error", &e.to_string())]);
-    }
     scan::run_jobs(
         &paths.library,
         &paths.data,

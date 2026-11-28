@@ -9,11 +9,10 @@
 //! (through [`crate::names::book_name`]) as the series, kind, number, author
 //! and circle it was made from, so a rename loses nothing.
 //!
-//! Plans only look at the catalogue and the disk; the worker carries them
+//! Plans only look at the catalogue; the worker carries them
 //! out as ordinary journaled changes ([`crate::organise`]).
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 
 use crate::catalog::{Catalog, Error};
 use crate::libraries::{Kind as LibraryKind, Library};
@@ -283,8 +282,8 @@ pub fn series_rows(c: &Catalog, series: i64, kept: &HashSet<String>) -> Result<V
 }
 
 /// Sends to the fix-up queue every rename whose new name another book in
-/// the plan also gets, or a file not being renamed already has.
-pub fn mark_clashes(rows: &mut [Row], library: &Path) {
+/// the plan also gets, or a book not being renamed already has.
+pub fn mark_clashes(rows: &mut [Row], c: &Catalog) {
     let mut count: HashMap<String, usize> = HashMap::new();
     for r in rows.iter() {
         if r.status != Status::Same || r.to == r.from {
@@ -306,10 +305,10 @@ pub fn mark_clashes(rows: &mut [Row], library: &Path) {
             continue;
         }
         let key = r.to.to_lowercase();
-        let taken_on_disk = std::fs::symlink_metadata(library.join(&r.to)).is_ok()
+        let taken = c.path_taken(&r.to).unwrap_or(true)
             && !moving.contains(&key)
             && key != r.from.to_lowercase();
-        if count.get(&key).copied().unwrap_or(0) > 1 || staying.contains(&key) || taken_on_disk {
+        if count.get(&key).copied().unwrap_or(0) > 1 || staying.contains(&key) || taken {
             let file = r.to.rsplit('/').next().unwrap_or(&r.to);
             r.status = Status::Fixup(format!("another file would also be {file}"));
         }
@@ -317,17 +316,12 @@ pub fn mark_clashes(rows: &mut [Row], library: &Path) {
 }
 
 /// The rename plan of every series of a manga or comics library.
-pub fn library_rows(
-    c: &Catalog,
-    library: &Path,
-    folder: &str,
-    kept: &HashSet<String>,
-) -> Result<Vec<Row>, Error> {
+pub fn library_rows(c: &Catalog, folder: &str, kept: &HashSet<String>) -> Result<Vec<Row>, Error> {
     let mut rows = Vec::new();
     for (s, _) in c.series_in_library(folder)? {
         rows.extend(series_rows(c, s.id, kept)?);
     }
-    mark_clashes(&mut rows, library);
+    mark_clashes(&mut rows, c);
     Ok(rows)
 }
 
@@ -356,12 +350,7 @@ pub fn cosplay_libraries(c: &Catalog) -> Result<Vec<String>, Error> {
 /// The tidy of a cosplay library: every set moved into
 /// `<library>/<Cosplayer>/<Set>/`, keeping its own name. Sets with no
 /// cosplayer in their name are left, for the fix-up queue.
-pub fn tidy_rows(
-    c: &Catalog,
-    library: &Path,
-    folder: &str,
-    kept: &HashSet<String>,
-) -> Result<Vec<Row>, Error> {
+pub fn tidy_rows(c: &Catalog, folder: &str, kept: &HashSet<String>) -> Result<Vec<Row>, Error> {
     let mut rows = Vec::new();
     for (id, path, photos, series) in c.books_under(folder)? {
         let rest = &path[folder.len() + 1..];
@@ -401,7 +390,7 @@ pub fn tidy_rows(
             cosplay: true,
         });
     }
-    mark_clashes(&mut rows, library);
+    mark_clashes(&mut rows, c);
     Ok(rows)
 }
 

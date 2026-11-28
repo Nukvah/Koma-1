@@ -272,9 +272,9 @@ only reads it.
   books itself, through the journal, which keeps each book's id and date
   added (`books.added`); a series whose last book moves goes with it and
   keeps its id. Nothing is guessed about changes made from outside: the
-  worker does not rescan, and at its next start a book found at a new path
-  is a new book, and one whose file vanished is forgotten when the scan
-  ends. Ids are never reused (`AUTOINCREMENT`). (Before M9 a book renamed
+  library folder is taken in once (`scan::intake`, the catalogue's `meta`
+  `intake` row, schema 19) and never read again: the catalogue is the
+  library. Ids are never reused (`AUTOINCREMENT`). (Before M9 a book renamed
   outside Koma-1 was matched to its old self by size and time, and a
   vanished one kept for 30 days.)
 - The scan only queues an index job per changed book (`jobs` table);
@@ -572,35 +572,34 @@ docs/design (select, move, jobs, trash, details).
   with `?done=<change>` for the undo note.
 - **Kinds**: `move` (books to a series, or a new series folder), `series`
   (move or rename a series folder), `merge`, `trash`, `restore`, `erase`,
-  `details` (with `write`), `write` (`metadata.json`) and `undo`.
+  `details` and `undo`, and `rename`, `tidy`, `upload`, `import`.
 - **Plans** (`organise::plan`) only look: every step's old and new path,
-  numbered “(2)” where the disk or an earlier step has the name. The worker
+  numbered “(2)” where the catalogue (`Catalog::path_taken`) or an earlier
+  step has the name. The worker
   makes the plan again when it applies it, and each step first checks
   whether it is already done, so a change cut short by a stop or a kill is
   finished on the next start.
-- **The catalogue follows the disk.** After each rename the worker moves
-  the book (`Catalog::move_book`, through `relink`, so its id, progress,
-  edits and date added stay) or the folder (`Catalog::move_folder`: every
-  series and book under it), marks the folders involved to be read again,
-  and appends a journal line (`journal`: change, action, book, series,
-  from, to, and the size and time left at `to`). Folders it makes are
-  journaled too.
-- **Undo** (`undo` change) checks every line first: each file still at
-  `to` with the same size and time, each old place free, each trash item
-  still there; then replays the journal backwards. An erase cannot be
-  undone.
-- **The trash** is `<data>/library/.koma-trash/<change>/<old path>`, hidden
-  from scans. A trashed book stays in the catalogue, gone and marked with its
-  trash item (`books.trash`), so it is not forgotten with vanished books;
-  restoring moves it back keeping its id. The worker erases items past the keep time
+- **Only rows move** (M9, wave 2d). A book's bytes are in the blob store
+  (its original, or its photo pages), so a move or rename changes the
+  catalogue alone: the book (`Catalog::move_book`, through `relink`, so its
+  id, progress, edits and date added stay) or the folder
+  (`Catalog::move_folder`: every series and book under it), and a journal
+  line (`journal`: change, action, book, series, from, to).
+- **Undo** (`undo` change) checks every line first, in the catalogue: each
+  book or folder still at `to`, each old place free, each trash item still
+  there; then replays the journal backwards. An erase cannot be undone.
+- **The trash** is the paths `.koma-trash/<change>/<old path>` in the
+  catalogue. A trashed book stays there, gone and marked with its trash
+  item (`books.trash`), so it is not forgotten; restoring puts its path
+  back keeping its id. Erasing forgets its rows; its blobs stay until wave
+  2d-3 frees what nothing else needs. The worker erases items past the keep time
   (accounts.db `meta` `trash-days`, 30 by default, 0 for never) once a
   minute.
 - **Edits** are `edits (book, field, JSON value)`, written over the
   details after every index (`journal::apply_edits`), so a rescan keeps
-  them. `metadata.json` is written next to an archive as
-  `<name>.metadata.json` (a temporary file, then a rename; one already
-  there is kept in the trash folder for undo) and read at index as the
-  strongest layer.
+  them. A `<name>.metadata.json` next to an archive taken in or imported
+  is read at index as the strongest layer; Koma-1 no longer writes one
+  (takeout, wave 2e, will).
 - **Jobs**: `/jobs` lists changes (the admin sees everyone's, others their
   own), and `GET /jobs/events` streams their state as server-sent events
   every half second; `assets/curator/curator.js` (budget "Curator pages
@@ -625,7 +624,7 @@ docs/design (select, move, jobs, trash, details).
   the series' most common; the event is kept from its old name; the language from its details or its old
   name's last brackets.
 - `naming::series_rows` / `library_rows` give every book's status: `Same`, `Rename`, or `Fixup(why)` (no
-  number in a series of several, or a clash: two targets alike, or one taken on disk by a file not moving,
+  number in a series of several, or a clash: two targets alike, or one taken in the catalogue by a book not moving,
   without case). Names kept as they are (accounts.db `kept_names`, from the fix-up queue; catalogue
   `name_keep`, from an undone tidy) are left out.
 - A rename is an ordinary change (`rename`: book ids and new file names), carried out and undone by

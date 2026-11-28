@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use koma::blobs::BlobStore;
 use koma::catalog::{Catalog, JobKind};
-use koma::scan::{Check, discover, run_jobs, scan};
+use koma::scan::{Check, discover, run_jobs, walk as scan};
 use koma::variants::{self, Format, VERSION};
 use koma_fixtures::png;
 use koma_fixtures::zip::{Compression, ZipWriter};

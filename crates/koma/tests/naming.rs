@@ -108,38 +108,36 @@ fn messy_library(lib: &Path) {
     }
 }
 
-/// Every file under `root`, by its path, with a hash of its bytes.
-fn snapshot(root: &Path) -> BTreeMap<String, blake3::Hash> {
+/// Every present book in the catalogue under `data`, by its path, with the
+/// hash of its bytes (an archive's original; a photo folder's first page).
+/// The catalogue is the library's only layout (M9, wave 2d).
+fn snapshot(data: &Path) -> BTreeMap<String, blake3::Hash> {
+    let c = Catalog::open_read_only(&data.join("koma.db")).unwrap();
     let mut out = BTreeMap::new();
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        for e in fs::read_dir(&dir).unwrap() {
-            let p = e.unwrap().path();
-            if p.is_dir() {
-                stack.push(p);
-            } else {
-                let rel = p.strip_prefix(root).unwrap().to_string_lossy().into_owned();
-                out.insert(rel, blake3::hash(&fs::read(&p).unwrap()));
-            }
+    for s in c.series().unwrap() {
+        for b in c.books(s.id).unwrap() {
+            let hash = match c.original(b.id).unwrap() {
+                Some((h, _)) => h,
+                None => c.pages(b.id).unwrap()[0].hash,
+            };
+            out.insert(b.path, hash);
         }
     }
     out
 }
 
-/// Every folder under `root` (empty ones count too).
-fn folders(root: &Path) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        for e in fs::read_dir(&dir).unwrap() {
-            let p = e.unwrap().path();
-            if p.is_dir() {
-                out.push(p.strip_prefix(root).unwrap().to_string_lossy().into_owned());
-                stack.push(p);
-            }
+/// Every folder a present book is in, and those above them.
+fn folders(data: &Path) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for path in snapshot(data).into_keys() {
+        let mut at = path.as_str();
+        while let Some((up, _)) = at.rsplit_once('/') {
+            out.push(up.to_owned());
+            at = up;
         }
     }
     out.sort();
+    out.dedup();
     out
 }
 
@@ -191,6 +189,14 @@ impl Server {
     }
 }
 
+/// Whether a present book is at `path` in the catalogue under `data`.
+fn taken(data: &Path, path: &str) -> bool {
+    Catalog::open_read_only(&data.join("koma.db"))
+        .unwrap()
+        .path_taken(path)
+        .unwrap()
+}
+
 fn scan(paths: &Paths) {
     let mut c = Catalog::open(&paths.data.join("koma.db")).unwrap();
     koma::scan::scan(&paths.library, &paths.data, &mut c).unwrap();
@@ -212,12 +218,12 @@ async fn five_hundred_messy_files_renamed_and_undone() {
     };
     messy_library(&paths.library);
     scan(&paths);
-    let before = snapshot(&paths.library);
-    let before_folders = folders(&paths.library);
+    let before = snapshot(&paths.data);
+    let before_folders = folders(&paths.data);
     assert_eq!(before.len(), 500);
     let server = start(&paths).await;
     let addr = server.addr;
-    let lib = paths.library.clone();
+    let data = paths.data.clone();
 
     let renamed = tokio::task::spawn_blocking(move || {
         // The plan of the whole library: a dry run.
@@ -234,7 +240,7 @@ async fn five_hundred_messy_files_renamed_and_undone() {
         assert!(plan.contains(
             "quiet_orbit_c5_[eng].cbz</div><div class=to>manga/Quiet Orbit/[Moonforge (Mirelle)] Quiet Orbit - Ch. 005 [EN].cbz"
         ));
-        assert_eq!(snapshot(&lib).len(), 500, "a plan changes nothing");
+        assert_eq!(snapshot(&data).len(), 500, "a plan changes nothing");
         // Apply every row.
         let ticked: Vec<String> = plan
             .match_indices("name=b value=")
@@ -252,7 +258,7 @@ async fn five_hundred_messy_files_renamed_and_undone() {
     .unwrap();
 
     // Every file renamed, contents untouched; a rescan finds the same books.
-    let after = snapshot(&paths.library);
+    let after = snapshot(&paths.data);
     assert_eq!(after.len(), 500);
     assert!(after.contains_key(
         "manga/Starfall Academy/[Moonforge (Mirelle)] Starfall Academy - Ch. 100 [EN].cbz"
@@ -281,8 +287,8 @@ async fn five_hundred_messy_files_renamed_and_undone() {
     })
     .await
     .unwrap();
-    assert_eq!(snapshot(&paths.library), before);
-    assert_eq!(folders(&paths.library), before_folders);
+    assert_eq!(snapshot(&paths.data), before);
+    assert_eq!(folders(&paths.data), before_folders);
     server.stop().await;
     let _ = fs::remove_dir_all(&root);
 }
@@ -295,6 +301,7 @@ async fn fix_ups_and_the_cosplay_tidy() {
         data: root.join("data"),
     };
     let lib = paths.library.clone();
+    let data = paths.data.clone();
     // A series where two files would get one name, and one with no number.
     cbz(&lib.join("manga/Starfall/Starfall ch1.cbz"), 1);
     cbz(&lib.join("manga/Starfall/Starfall - Chapter 1.cbz"), 2);
@@ -318,7 +325,7 @@ async fn fix_ups_and_the_cosplay_tidy() {
     let p2 = paths.clone();
 
     tokio::task::spawn_blocking(move || {
-        let lib = &p2.library;
+        let data = &p2.data;
         let plan = request(addr, "GET", "/naming?l=manga", "").body;
         assert!(
             plan.contains("another file would also be Starfall - Ch. 1.cbz"),
@@ -359,10 +366,10 @@ async fn fix_ups_and_the_cosplay_tidy() {
             &format!("b={extras}&kind_of=manga&kind=chapter&number=0.5&author=Mirelle&circle="),
         );
         assert_eq!(r.status, 303, "{}", r.body);
-        assert!(
-            lib.join("manga/Starfall/[Mirelle] - Starfall - Ch. 0.5.cbz")
-                .exists()
-        );
+        assert!(taken(
+            data,
+            "manga/Starfall/[Mirelle] - Starfall - Ch. 0.5.cbz"
+        ));
         // Its answers are its details now: the plan agrees.
         let plan = request(addr, "GET", "/naming?l=manga", "").body;
         assert!(!plan.contains("extras.cbz"));
@@ -394,20 +401,18 @@ async fn fix_ups_and_the_cosplay_tidy() {
     // named sets, and the beach set once named.
     let mut c = Catalog::open(&paths.data.join("koma.db")).unwrap();
     koma::organise::tidy(&paths.library, &paths.data, &mut c);
-    assert!(
-        lib.join(
-            "cosplay/Mirelle/Starfall Bunny/[Lumen Studio] Mirelle - Starfall Bunny - Bonus.zip"
-        )
-        .exists()
-    );
-    assert!(
-        lib.join("cosplay/Solene/Harbor Night/Solene - Harbor Night/01.png")
-            .exists()
-    );
-    assert!(
-        lib.join("cosplay/Solene/Summer Beach/Solene - Summer Beach.zip")
-            .exists()
-    );
+    assert!(taken(
+        &data,
+        "cosplay/Mirelle/Starfall Bunny/[Lumen Studio] Mirelle - Starfall Bunny - Bonus.zip"
+    ));
+    assert!(taken(
+        &data,
+        "cosplay/Solene/Harbor Night/Solene - Harbor Night"
+    ));
+    assert!(taken(
+        &data,
+        "cosplay/Solene/Summer Beach/Solene - Summer Beach.zip"
+    ));
     drop(c);
 
     // The tidy is on /jobs, and undone it is not done again.
@@ -423,13 +428,13 @@ async fn fix_ups_and_the_cosplay_tidy() {
     .unwrap();
     // The newest tidy (the beach set, placed once it was named) is undone.
     assert!(
-        lib.join("cosplay/Solene - Summer Beach.zip").exists(),
+        taken(&data, "cosplay/Solene - Summer Beach.zip"),
         "a tidy undone puts the set back"
     );
     let mut c = Catalog::open(&paths.data.join("koma.db")).unwrap();
-    let snap = snapshot(&lib);
+    let snap = snapshot(&data);
     koma::organise::tidy(&paths.library, &paths.data, &mut c);
-    assert_eq!(snapshot(&lib), snap, "and is not done again");
+    assert_eq!(snapshot(&data), snap, "and is not done again");
     drop(c);
     server.stop().await;
     let _ = fs::remove_dir_all(&root);

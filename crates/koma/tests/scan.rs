@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use koma::blobs::BlobStore;
 use koma::catalog::Catalog;
 use koma::catalog::JobKind;
-use koma::scan::{Check, ScanReport, discover, run_jobs, scan};
+use koma::scan::{Check, ScanReport, discover, run_jobs, walk as scan};
 use koma_fixtures::zip::{Compression, ZipWriter};
 
 struct Setup {

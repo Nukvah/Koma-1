@@ -143,3 +143,27 @@ fn a_catalogue_from_before_gets_its_blobs_at_the_next_scan() {
     assert_eq!(koma::scan::store_missing_blobs(&lib, &data, &c).unwrap(), 0);
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn the_library_folder_is_taken_in_once() {
+    let root = temp_root("intake");
+    let data = root.join("data");
+    let lib = library(&data);
+    let mut c = Catalog::open(&data.join("koma.db")).unwrap();
+    assert!(!c.intake_done().unwrap());
+    koma::scan::scan(&lib, &data, &mut c).unwrap();
+    assert!(c.intake_done().unwrap());
+    assert_eq!(books(&c).len(), 3);
+    // Put there afterwards, or the folder gone: nothing changes.
+    cbz(
+        &lib.join("Starfall/Starfall v03.cbz"),
+        &[6],
+        Compression::Stored,
+    );
+    koma::scan::scan(&lib, &data, &mut c).unwrap();
+    assert_eq!(books(&c).len(), 3);
+    fs::remove_dir_all(&lib).unwrap();
+    koma::scan::scan(&lib, &data, &mut c).unwrap();
+    assert_eq!(books(&c).len(), 3);
+    let _ = fs::remove_dir_all(&root);
+}

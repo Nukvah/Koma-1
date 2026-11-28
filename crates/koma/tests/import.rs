@@ -1,12 +1,15 @@
-//! Importing a folder once (M9, wave 2b′): planned as a dry run, carried out
-//! by the worker as one journaled change, hard links where the folder is on
-//! the library's mount, the folder only read, and undone to the trash.
+//! Importing a folder once (M9, waves 2b′ and 2d): planned as a dry run,
+//! carried out by the worker as one journaled change, the books' bytes
+//! hard-linked into the blob store where the folder is on the data mount,
+//! their places catalogue rows, the folder only read, and undone to the
+//! trash.
 
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use koma::accounts::{Accounts, Role};
+use koma::blobs::BlobStore;
 use koma::catalog::Catalog;
 use koma::import::{self, State};
 use koma_fixtures::png;
@@ -77,8 +80,12 @@ fn a_folder_is_planned_imported_by_hard_links_and_undone() {
     fs::write(set.join("02.png"), png::page(60, 90, 6)).unwrap();
     let source_before = files(&source);
 
+    // The library as taken in.
+    let mut catalog = Catalog::open(&data.join("koma.db")).unwrap();
+    koma::scan::scan(&library, &data, &mut catalog).unwrap();
+
     // The dry run.
-    let plan = import::plan(&source, &library).unwrap();
+    let plan = import::plan(&source, &library, &catalog).unwrap();
     let states: Vec<(&str, &State)> = plan
         .books
         .iter()
@@ -106,8 +113,6 @@ fn a_folder_is_planned_imported_by_hard_links_and_undone() {
     assert_eq!(files(&library).len(), 2);
 
     // Applied: queued as the admin's change, carried out by the worker.
-    let mut catalog = Catalog::open(&data.join("koma.db")).unwrap();
-    koma::scan::scan(&library, &data, &mut catalog).unwrap();
     let accounts = Accounts::open(&data.join("accounts.db")).unwrap();
     let admin = accounts.create("mirelle", Role::Admin, None).unwrap();
     let payload = serde_json::json!({ "source": source.to_string_lossy() }).to_string();
@@ -136,8 +141,20 @@ fn a_folder_is_planned_imported_by_hard_links_and_undone() {
             "manga/Starfall/Starfall v03.cbz",
         ]
     );
-    // Hard links: the library's file is the folder's, no second copy.
+    // Hard links: the blob store's file is the folder's, no second copy;
+    // nothing is put in the library folder.
     let ino = |p: &Path| fs::metadata(p).unwrap().ino();
+    let blobs = BlobStore::new(&data);
+    let id = |path: &str| {
+        catalog
+            .series()
+            .unwrap()
+            .iter()
+            .flat_map(|s| catalog.books(s.id).unwrap())
+            .find(|b| b.path == path)
+            .unwrap()
+            .id
+    };
     for (from, at) in [
         (
             "manga/Starfall/Starfall v02.cbz",
@@ -147,15 +164,33 @@ fn a_folder_is_planned_imported_by_hard_links_and_undone() {
             "manga/Starfall/Starfall v03.cbz",
             "manga/Starfall/Starfall v03 (2).cbz",
         ),
-        (
-            "cosplay/Mirelle/Moon Maid/01.png",
-            "cosplay/Mirelle/Moon Maid/01.png",
-        ),
     ] {
-        assert_eq!(ino(&source.join(from)), ino(&library.join(at)), "{at}");
+        let (hash, ext) = catalog.original(id(at)).unwrap().expect(at);
+        assert_eq!(
+            ino(&source.join(from)),
+            ino(&blobs.path(&hash, &ext)),
+            "{at}"
+        );
     }
-    // The folder is as it was.
+    let page = &catalog.pages(id("cosplay/Mirelle/Moon Maid")).unwrap()[0];
+    assert_eq!(
+        page.file.as_deref(),
+        Some("cosplay/Mirelle/Moon Maid/01.png")
+    );
+    assert_eq!(
+        ino(&source.join("cosplay/Mirelle/Moon Maid/01.png")),
+        ino(&blobs.path(&page.hash, &page.format))
+    );
+    assert_eq!(files(&library).len(), 2);
+    // The folder is as it was, and can go: the books are read from the
+    // blob store.
     assert_eq!(files(&source), source_before);
+    fs::remove_dir_all(&source).unwrap();
+    let v02 = id("manga/Starfall/Starfall v02.cbz");
+    let (hash, ext) = catalog.original(v02).unwrap().unwrap();
+    assert!(blobs.path(&hash, &ext).is_file());
+    let source_before = Vec::<String>::new();
+    fs::create_dir_all(&source).unwrap();
 
     // Undone: the books it brought go to the trash; the folder stays.
     let undo = accounts
@@ -187,11 +222,12 @@ fn the_library_is_not_imported_into_itself() {
     let root = temp_root("itself");
     let library = root.join("data/library");
     cbz(&library.join("manga/Starfall/Starfall v01.cbz"), 1);
+    let catalog = Catalog::open(&root.join("data/koma.db")).unwrap();
     for folder in [library.clone(), library.join("manga"), root.join("data")] {
-        let e = import::plan(&folder, &library).unwrap_err();
+        let e = import::plan(&folder, &library, &catalog).unwrap_err();
         assert!(e.contains("import a folder outside it"), "{e}");
     }
-    assert!(import::plan(&root.join("missing"), &library).is_err());
+    assert!(import::plan(&root.join("missing"), &library, &catalog).is_err());
     let _ = fs::remove_dir_all(&root);
 }
 

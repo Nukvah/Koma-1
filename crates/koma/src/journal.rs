@@ -409,6 +409,36 @@ impl Catalog {
             .optional()
     }
 
+    /// Whether `path` is taken in the library: a present book is there, or
+    /// under it (a folder of books). The catalogue is the library's only
+    /// layout (M9, wave 2d): no folder on disk is asked.
+    pub fn path_taken(&self, path: &str) -> Result<bool, Error> {
+        self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM books WHERE gone IS NULL
+                 AND (path = ?1 OR (path >= ?1 || '/' AND path < ?1 || '0')))",
+            [path],
+            |r| r.get(0),
+        )
+    }
+
+    /// The present book in `folder` whose original has these bytes, if any:
+    /// its name in the folder.
+    pub fn same_original_in(
+        &self,
+        folder: &str,
+        hash: &blake3::Hash,
+    ) -> Result<Option<String>, Error> {
+        self.conn
+            .query_row(
+                "SELECT path FROM books WHERE gone IS NULL AND folder = ?1 AND original = ?2
+                 ORDER BY path LIMIT 1",
+                params![folder, hash.as_bytes().as_slice()],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .map(|p| p.map(|p| p.rsplit('/').next().unwrap_or(&p).to_owned()))
+    }
+
     /// A series' present books' paths: `(id, path, photos)`.
     pub fn book_paths(&self, series: i64) -> Result<Vec<(i64, String, bool)>, Error> {
         let mut stmt = self.conn.prepare_cached(

@@ -14,7 +14,7 @@ pub use crate::archive::size::Size;
 
 pub use rusqlite::Error;
 
-const SCHEMA_VERSION: i64 = 18;
+const SCHEMA_VERSION: i64 = 19;
 
 /// A job claimed this many times without finishing is given up: the worker
 /// died on it each time (crash, out of memory), so it would only die again.
@@ -354,6 +354,13 @@ const MIGRATE_16_TO_17: &str = "DELETE FROM variants WHERE width = 240;";
 const MIGRATE_17_TO_18: &str = "ALTER TABLE books ADD COLUMN original BLOB;
 ALTER TABLE books ADD COLUMN original_ext TEXT;";
 
+/// Schema 18 to 19: what the catalogue remembers of itself, such as
+/// whether the library folder's one-time intake is done (M9, wave 2d).
+const META: &str = "CREATE TABLE IF NOT EXISTS meta (
+    key       TEXT PRIMARY KEY,
+    value     TEXT NOT NULL
+) WITHOUT ROWID;";
+
 /// Names to keep as they are (a tidy undone).
 const NAMING: &str = "CREATE TABLE IF NOT EXISTS name_keep (
     path      TEXT PRIMARY KEY        -- relative to the library
@@ -626,7 +633,7 @@ impl Catalog {
         match version {
             // From 7 on the catalogue is upgraded in place, one step at a
             // time: remaking page variants is too costly to start over.
-            7..=17 => {
+            7..=18 => {
                 let mut steps = String::new();
                 if version == 7 {
                     steps.push_str(&migrate_7_to_8());
@@ -698,6 +705,7 @@ impl Catalog {
                 }
                 steps.push_str(ORGANISE);
                 steps.push_str(NAMING);
+                steps.push_str(META);
                 self.conn.execute_batch(&format!(
                     "BEGIN; {steps} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 ))?;
@@ -711,7 +719,8 @@ impl Catalog {
                     .replace("{COLLECTION_OF_PATH}", COLLECTION_OF_PATH)
                     + LIBRARY_SETTINGS
                     + ORGANISE
-                    + NAMING;
+                    + NAMING
+                    + META;
                 self.conn.execute_batch(&format!(
                     "BEGIN; {drop} {schema} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 ))?;
@@ -1263,6 +1272,26 @@ impl Catalog {
             .library_settings()?
             .into_iter()
             .find(|s| s.folder == folder))
+    }
+
+    /// Whether the library folder was taken in (M9, wave 2d): its books
+    /// found and queued once, after which the catalogue alone is the
+    /// library and the folder is not read again.
+    pub fn intake_done(&self) -> Result<bool, Error> {
+        self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM meta WHERE key = 'intake')",
+            [],
+            |r| r.get(0),
+        )
+    }
+
+    /// Records the library folder's intake as done.
+    pub fn set_intake_done(&self) -> Result<(), Error> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('intake', ?1)",
+            [crate::accounts::now().to_string()],
+        )?;
+        Ok(())
     }
 
     /// The id of the last queued settings change applied; 0 if none.

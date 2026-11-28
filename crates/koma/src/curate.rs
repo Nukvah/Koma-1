@@ -408,7 +408,6 @@ async fn move_data(state: &AppState, me: &Viewer, ask: &MoveAsk) -> Result<MoveD
         ask.into,
         ask.change(),
     );
-    let library_root = state.library_root();
     state
         .query(move |c| {
             let libraries = libraries(c, &viewer)?;
@@ -479,7 +478,7 @@ async fn move_data(state: &AppState, me: &Viewer, ask: &MoveAsk) -> Result<MoveD
                     return Err(refuse(&viewer));
                 }
             }
-            let plan = change.map(|(kind, p)| organise::plan(c, &library_root, kind, &p));
+            let plan = change.map(|(kind, p)| organise::plan(c, kind, &p));
             Ok(MoveData {
                 libraries,
                 books: found,
@@ -992,12 +991,11 @@ fn details_html(me: &Viewer, d: &DetailsData) -> String {
     let _ = write!(
         m,
         "<div class=actbar><button class=\"btn primary\" type=submit>save</button>\
-         <label class=\"row hint\"><input type=checkbox name=write value=1> also write <code>metadata.json</code> next to {}</label>\
          <a class=btn href=\"{back}\">cancel</a></div></form>\
-         <div class=status><p>Saved in the catalogue at once, and kept over what the files say at the next scan. \
-         Nothing in /library changes unless you ask for <code>metadata.json</code>: it is written next to the book \
-         (inside a photo folder), and the book's own bytes are never rewritten.</p></div>",
-        if many { "each book" } else { "the book" }
+         <div class=status><p>Saved in the catalogue at once: every page shows it. {} own bytes are \
+         never rewritten; a takeout writes {} details into its <code>metadata.json</code>.</p></div>",
+        if many { "The books'" } else { "The book's" },
+        if many { "their" } else { "its" }
     );
     let me2 = me.me();
     shell("Details", &d.libraries, &here(&me2, "library"), &m)
@@ -1072,8 +1070,7 @@ pub async fn details_save(
             set.insert(k.to_owned(), json!(names));
         }
     }
-    let write = !field(&f, "write").is_empty();
-    if set.is_empty() && !write {
+    if set.is_empty() {
         return Ok(see_other(&format!("/s/{}", d.books[0].3)));
     }
     let what = if d.books.len() == 1 {
@@ -1081,27 +1078,9 @@ pub async fn details_save(
     } else {
         format!("{} books", d.books.len())
     };
-    let title = if set.is_empty() {
-        format!("Write metadata.json for {what}")
-    } else {
-        format!(
-            "Details of {what}{}",
-            if write {
-                ", written to metadata.json"
-            } else {
-                ""
-            }
-        )
-    };
-    let (kind, payload) = if set.is_empty() {
-        ("write", json!({ "books": books }))
-    } else {
-        (
-            "details",
-            json!({ "books": books, "set": set, "write": write }),
-        )
-    };
-    let (op, _) = queue(&state, &me, kind, payload, title).await?;
+    let title = format!("Details of {what}");
+    let payload = json!({ "books": books, "set": set });
+    let (op, _) = queue(&state, &me, "details", payload, title).await?;
     Ok(back_to(&format!("/s/{}", d.books[0].3), op))
 }
 
@@ -1214,8 +1193,8 @@ pub async fn trash_page(
         );
     }
     m.push_str(
-        "<h2 class=section-h>how it works</h2><div class=status><p>A delete moves the files into <code>/library/.koma-trash</code>, \
-         on the same drive: instant, nothing copied. The books leave the library at once and keep their ids, reading \
+        "<h2 class=section-h>how it works</h2><div class=status><p>A delete moves nothing on disk: \
+         instant, nothing copied. The books leave the library at once and keep their ids, reading \
          positions and edits.</p><p>Restore puts them back where they were, making any folder that has gone since, and \
          adds “(2)” to a name that is taken now.</p><p>After the keep time the worker erases them. “Delete for good” \
          and “empty the trash” cannot be undone.</p></div>",

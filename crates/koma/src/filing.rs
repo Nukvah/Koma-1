@@ -185,32 +185,8 @@ fn convert_7z(from: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// The file in `folder` with exactly the bytes of `path`, if any: sizes
-/// first, then a BLAKE3 hash of those of the same size.
-pub fn same_file_in(folder: &Path, path: &Path) -> Option<String> {
-    let len = fs::metadata(path).ok()?.len();
-    let mut ours: Option<blake3::Hash> = None;
-    for e in fs::read_dir(folder).ok()?.flatten() {
-        let Ok(m) = e.metadata() else { continue };
-        if !m.is_file() || m.len() != len {
-            continue;
-        }
-        let mine = match ours {
-            Some(h) => h,
-            None => {
-                let h = hash(path).ok()?;
-                ours = Some(h);
-                h
-            }
-        };
-        if hash(&e.path()).ok() == Some(mine) {
-            return e.file_name().into_string().ok();
-        }
-    }
-    None
-}
-
-fn hash(path: &Path) -> io::Result<blake3::Hash> {
+/// The BLAKE3 hash of a file's bytes, as the blob store names it.
+pub(crate) fn hash(path: &Path) -> io::Result<blake3::Hash> {
     let mut h = blake3::Hasher::new();
     io::copy(&mut File::open(path)?, &mut h)?;
     Ok(h.finalize())
@@ -290,21 +266,6 @@ mod tests {
         fs::write(&p, &bytes).unwrap();
         let why = check(&p, "Starfall 03.cbz").unwrap_err();
         assert!(why.contains("index") && !why.contains("checksum"), "{why}");
-    }
-
-    #[test]
-    fn duplicates_are_found_by_their_bytes() {
-        let d = dir("dupes");
-        fs::create_dir_all(d.join("series")).unwrap();
-        fs::write(d.join("series/Starfall 01.cbz"), b"same bytes").unwrap();
-        fs::write(d.join("series/Starfall 02.cbz"), b"other byte").unwrap();
-        fs::write(d.join("up.part"), b"same bytes").unwrap();
-        assert_eq!(
-            same_file_in(&d.join("series"), &d.join("up.part")).as_deref(),
-            Some("Starfall 01.cbz")
-        );
-        fs::write(d.join("up.part"), b"new bytes!").unwrap();
-        assert_eq!(same_file_in(&d.join("series"), &d.join("up.part")), None);
     }
 
     #[test]
