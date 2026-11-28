@@ -2041,6 +2041,33 @@ impl Catalog {
         rows.collect()
     }
 
+    /// Every hash a blob is kept under for a book the catalogue knows, in
+    /// the library or in the trash: originals, pages and EPUB chapters.
+    pub fn used_hashes(&self) -> Result<std::collections::HashSet<[u8; 32]>, Error> {
+        let mut stmt = self.conn.prepare(
+            "SELECT original FROM books WHERE original IS NOT NULL
+             UNION SELECT hash FROM pages
+             UNION SELECT hash FROM chapters",
+        )?;
+        let rows = stmt.query_map([], |r| r.get::<_, Vec<u8>>(0))?;
+        let mut out = std::collections::HashSet::new();
+        for h in rows {
+            if let Ok(h) = <[u8; 32]>::try_from(h?.as_slice()) {
+                out.insert(h);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Forgets the variants of pages no book has any more (their files go
+    /// with [`crate::blobs::free_unused`]).
+    pub fn forget_unused_variants(&self) -> Result<(), Error> {
+        self.conn.execute_batch(
+            "DELETE FROM variants WHERE hash NOT IN (SELECT hash FROM pages);
+             DELETE FROM variant_pages WHERE hash NOT IN (SELECT hash FROM pages);",
+        )
+    }
+
     /// A book's original in the blob store, `<hash>.<ext>`, if stored.
     pub fn original(&self, book: i64) -> Result<Option<(blake3::Hash, String)>, Error> {
         self.conn

@@ -236,7 +236,8 @@ series.
   them (making any folder that has gone since, and adding “(2)” if the name
   is taken) or deletes them for good. The worker erases what is older than
   the keep time: 30 days unless the admin chooses 7, 14, 90 or “until
-  emptied”.
+  emptied”. Erased, a book's bytes are freed, unless another book has the
+  same ones (stored once, for both).
 - **Details** (title, number, year, people, genres, tags, summary,
   direction, cover) are kept in the catalogue and win over what the files
   say; a book's own bytes are never rewritten. (Takeout, M9 wave 2e, will

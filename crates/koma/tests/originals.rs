@@ -1,12 +1,14 @@
 //! Books' bytes in the blob store (M9, wave 2d): an archive's file is its
 //! original, `<hash>.<ext>`, a photo folder's images are their pages' blobs,
 //! each a hard link to the library's file (no more space), and a catalogue
-//! from before gets them at the next scan.
+//! from before gets them at the next scan. Erased from the trash, a book's
+//! bytes go, except those another book shares.
 
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
+use koma::accounts::{Accounts, Role};
 use koma::blobs::BlobStore;
 use koma::catalog::Catalog;
 use koma_fixtures::png;
@@ -165,5 +167,68 @@ fn the_library_folder_is_taken_in_once() {
     fs::remove_dir_all(&lib).unwrap();
     koma::scan::scan(&lib, &data, &mut c).unwrap();
     assert_eq!(books(&c).len(), 3);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn erasing_frees_the_bytes_no_other_book_has() {
+    let root = temp_root("free");
+    let data = root.join("data");
+    let lib = data.join("library");
+    // Page 2 is in both books.
+    cbz(
+        &lib.join("Moonforge/Moonforge v01.cbz"),
+        &[1, 2],
+        Compression::Deflated,
+    );
+    cbz(
+        &lib.join("Moonforge/Moonforge v02.cbz"),
+        &[2, 3],
+        Compression::Deflated,
+    );
+    let mut c = Catalog::open(&data.join("koma.db")).unwrap();
+    koma::scan::scan(&lib, &data, &mut c).unwrap();
+    let blobs = BlobStore::new(&data);
+    let [(_, v01), (_, v02)] = books(&c)[..] else {
+        panic!("two books")
+    };
+    let original = |id| {
+        let (h, e) = c.original(id).unwrap().unwrap();
+        blobs.path(&h, &e)
+    };
+    let page = |id, n: usize| {
+        let p = &c.pages(id).unwrap()[n];
+        blobs.path(&p.hash, &p.format)
+    };
+    let (v01_file, v02_file) = (original(v01), original(v02));
+    let (shared, only_v02) = (page(v02, 0), page(v02, 1));
+    assert_eq!(shared, page(v01, 1));
+    for f in [&v01_file, &v02_file, &shared, &only_v02] {
+        assert!(f.is_file(), "{}", f.display());
+    }
+
+    let accounts = Accounts::open(&data.join("accounts.db")).unwrap();
+    let admin = accounts.create("mirelle", Role::Admin, None).unwrap();
+    let mut change = |kind: &str, payload: serde_json::Value| {
+        let op = accounts
+            .queue_op(admin.id, "mirelle", kind, &payload.to_string(), kind)
+            .unwrap();
+        assert!(koma::organise::run(&lib, &data, &mut c));
+        let state = c.op_state(op).unwrap().unwrap();
+        assert_eq!(state.state, "done", "{}", state.message);
+    };
+    // In the trash, its bytes are kept: it can come back.
+    change("trash", serde_json::json!({ "books": [v02] }));
+    assert!(v02_file.is_file() && only_v02.is_file());
+    let item = {
+        let c = Catalog::open(&data.join("koma.db")).unwrap();
+        c.trash_items().unwrap()[0].id
+    };
+    // Erased: what only it had goes, what the other book has stays.
+    change("erase", serde_json::json!({ "items": [item] }));
+    assert!(!v02_file.exists() && !only_v02.exists());
+    assert!(v01_file.is_file() && shared.is_file());
+    // The library's own file is still there: only the store's link went.
+    assert!(lib.join("Moonforge/Moonforge v02.cbz").is_file());
     let _ = fs::remove_dir_all(&root);
 }

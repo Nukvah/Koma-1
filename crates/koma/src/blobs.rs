@@ -8,6 +8,7 @@
 //! A page's variants sit next to it, named by width and the
 //! `variants::VERSION` they were made with: `blobs/ab/abcdef….720.v1.webp`.
 
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -144,6 +145,73 @@ impl BlobStore {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
         }
+    }
+}
+
+impl BlobStore {
+    /// Removes every blob whose hash is not in `keep`: the file itself and
+    /// whatever was made from it (its variants, all named `<hash>.…`).
+    /// The temporary folder, and names that are not a hash, are left.
+    /// Returns how many files went, and their bytes.
+    pub fn sweep(&self, keep: &HashSet<[u8; 32]>) -> io::Result<(usize, u64)> {
+        let (mut files, mut bytes) = (0, 0);
+        let dirs = match fs::read_dir(&self.root) {
+            Ok(d) => d,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((0, 0)),
+            Err(e) => return Err(e),
+        };
+        for dir in dirs.flatten() {
+            let name = dir.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if name.len() != 2 || !dir.file_type().is_ok_and(|t| t.is_dir()) {
+                continue;
+            }
+            for f in fs::read_dir(dir.path())?.flatten() {
+                let file = f.file_name();
+                let Some(hash) = file
+                    .to_str()
+                    .and_then(|n| n.split_once('.'))
+                    .and_then(|(hex, _)| blake3::Hash::from_hex(hex).ok())
+                else {
+                    continue;
+                };
+                if keep.contains(hash.as_bytes()) {
+                    continue;
+                }
+                let len = f.metadata().map_or(0, |m| m.len());
+                match fs::remove_file(f.path()) {
+                    Ok(()) => {
+                        files += 1;
+                        bytes += len;
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        Ok((files, bytes))
+    }
+}
+
+/// Frees the blobs nothing in the catalogue needs any more (M9, wave 2d):
+/// those of books erased from the trash, forgotten, or read again with
+/// other pages. A blob two books share stays while either is kept, the
+/// trash's books included. Only the worker (or `koma scan`) calls it, never
+/// while it is storing: what it stores is in the catalogue by the time it
+/// calls this. Errors are logged.
+pub fn free_unused(data: &Path, catalog: &crate::catalog::Catalog) {
+    let swept = catalog
+        .forget_unused_variants()
+        .map_err(|e| e.to_string())
+        .and_then(|()| catalog.used_hashes().map_err(|e| e.to_string()))
+        .and_then(|keep| BlobStore::new(data).sweep(&keep).map_err(|e| e.to_string()));
+    match swept {
+        Ok((0, _)) => {}
+        Ok((files, bytes)) => crate::log::info(
+            "blobs: freed",
+            &[("files", &files.to_string()), ("bytes", &bytes.to_string())],
+        ),
+        Err(e) => crate::log::error("blobs: cannot free", &[("error", &e)]),
     }
 }
 

@@ -1013,8 +1013,9 @@ fn can_undo(c: &Catalog, e: &Entry) -> Result<(), String> {
     Ok(())
 }
 
-/// Forgets a trash item's books for good. Their bytes stay in the blob
-/// store for now (freed in M9, wave 2d-3).
+/// Forgets a trash item's books for good. Their bytes go from the blob
+/// store with [`crate::blobs::free_unused`], once the change is done, unless
+/// another book has them.
 fn erase_item(c: &mut Catalog, item: &TrashItem) -> Result<(), Stop> {
     c.trash_erased(item.id)?;
     Ok(())
@@ -1103,10 +1104,12 @@ pub fn run(library: &Path, data: &Path, catalog: &mut Catalog) -> bool {
         todo.extend(new.iter().map(|o| o.id));
     }
     let ran = !todo.is_empty();
+    let mut erased = false;
     for id in todo {
         let Ok(Some(op)) = accounts.op(id) else {
             continue;
         };
+        erased |= matches!(op.kind.as_str(), "erase" | "empty");
         if op.control == "cancel"
             && catalog
                 .op_state(id)
@@ -1118,6 +1121,10 @@ pub fn run(library: &Path, data: &Path, catalog: &mut Catalog) -> bool {
             continue;
         }
         run_op(library, data, catalog, &accounts, &op);
+    }
+    // What was erased for good takes its bytes along.
+    if erased {
+        crate::blobs::free_unused(data, catalog);
     }
     // A set renamed in the fix-up queue (or moved) is placed at once.
     if ran {
@@ -1230,15 +1237,22 @@ pub fn expire_trash(data: &Path, catalog: &mut Catalog) {
     let Ok(items) = catalog.trash_items() else {
         return;
     };
+    let mut erased = false;
     for item in items.into_iter().filter(|i| i.at < before) {
         match erase_item(catalog, &item) {
-            Ok(()) => log::info("worker: erased from the trash", &[("name", &item.name)]),
+            Ok(()) => {
+                erased = true;
+                log::info("worker: erased from the trash", &[("name", &item.name)]);
+            }
             Err(Stop::Failed(e)) => log::error(
                 "worker: cannot erase from the trash",
                 &[("name", &item.name), ("error", &e)],
             ),
             Err(_) => {}
         }
+    }
+    if erased {
+        crate::blobs::free_unused(data, catalog);
     }
 }
 
