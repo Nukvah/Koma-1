@@ -16,11 +16,6 @@ pub use rusqlite::Error;
 
 const SCHEMA_VERSION: i64 = 17;
 
-/// How long a book whose file vanished is remembered, so that a folder that
-/// comes back (a drive mounted late, a move noticed in two steps) keeps its
-/// books' ids, progress and dates.
-pub const GONE_GRACE_SECS: i64 = 30 * 24 * 60 * 60;
-
 /// A job claimed this many times without finishing is given up: the worker
 /// died on it each time (crash, out of memory), so it would only die again.
 pub const MAX_ATTEMPTS: i64 = 3;
@@ -881,32 +876,6 @@ impl Catalog {
             .optional()
     }
 
-    /// A gone book that a book found at `path` with this stamp is most
-    /// likely to be, moved or renamed outside Koma-1: a move or rename keeps
-    /// size and modification time. One with the same file name wins;
-    /// otherwise there must be exactly one candidate.
-    pub fn gone_match(&self, path: &str, stamp: Stamp) -> Result<Option<i64>, Error> {
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT id, path FROM books WHERE gone IS NOT NULL AND trash IS NULL AND size = ?1
-             AND mtime = ?2 ORDER BY gone DESC, id",
-        )?;
-        let found: Vec<(i64, String)> = stmt
-            .query_map(params![stamp.0 as i64, stamp.1], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })?
-            .collect::<Result<_, _>>()?;
-        let name = last_part(path);
-        Ok(found
-            .iter()
-            .find(|(_, p)| last_part(p) == name)
-            .or(if found.len() == 1 {
-                found.first()
-            } else {
-                None
-            })
-            .map(|(id, _)| *id))
-    }
-
     /// Moves a known book (present or gone) to a new place without reading
     /// it again: its id, pages, progress and date added stay. A book that
     /// leaves a series where no other book is present takes the series (and
@@ -935,8 +904,9 @@ impl Catalog {
     }
 
     /// Marks a book whose file vanished (or can no longer be read) as gone:
-    /// it disappears from the library but is remembered for
-    /// [`GONE_GRACE_SECS`]. Returns whether a present book was known there.
+    /// it disappears from the library, and is forgotten when the scan ends
+    /// ([`Catalog::purge_gone`]). Returns whether a present book was known
+    /// there.
     pub fn vanish_book(&mut self, path: &str, now: i64) -> Result<bool, Error> {
         let n = self.conn.execute(
             "UPDATE books SET gone = ?2 WHERE path = ?1 AND gone IS NULL",
@@ -2268,10 +2238,6 @@ fn series_name<'a>(a: &'a str, b: &'a str) -> &'a str {
         std::cmp::Ordering::Less => b,
         _ => a,
     }
-}
-
-fn last_part(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
 }
 
 pub(crate) fn prune_series(tx: &rusqlite::Transaction<'_>) -> Result<(), Error> {

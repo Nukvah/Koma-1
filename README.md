@@ -13,7 +13,7 @@ two at a time or as a strip, with a scrubber, thumbnails and zoom, and EPUB
 books as text with their contents. The worker also makes smaller JPEG, WebP and AVIF copies of each
 large page, once, at the widths each library's settings keep. Everyone signs in (a password, a passkey, or a sign-in proxy); each account
 keeps its own reading positions and reader settings across devices, and has a private folder,
-`/library/~name`, that nobody else sees. The admin (in the shared libraries) and users (in their own
+`/data/library/~name`, that nobody else sees. The admin (in the shared libraries) and users (in their own
 folder) move, merge, rename and delete series
 and books, and edit their details: each change is planned first, journaled, and undoable, and
 a delete goes to a trash that keeps it for 30 days. A series or a library can be renamed to the
@@ -30,9 +30,9 @@ docker build -t koma .
 docker run --read-only --cap-drop ALL -p 8080:8080 koma serve
 curl http://localhost:8080/healthz   # ok
 
-# Read a library: books read-only in /library, catalogue and blobs in /data
-docker run --read-only --cap-drop ALL -v /path/to/manga:/library:ro -v koma-data:/data koma scan
-docker run --read-only --cap-drop ALL -v /path/to/manga:/library:ro -v koma-data:/data \
+# Everything in one volume: the books in /data/library, the catalogue and blobs next to them
+docker run --read-only --cap-drop ALL -v koma-data:/data koma scan
+docker run --read-only --cap-drop ALL -v koma-data:/data \
     -p 8080:8080 koma serve        # then open http://localhost:8080
 docker logs <container>            # the setup code for the first account, the admin
 ```
@@ -42,15 +42,15 @@ One binary, three modes:
 | Command | Does |
 |---|---|
 | `koma serve` | HTTP server: the library, series and reader pages, page images, `/healthz`. |
-| `koma worker` | Scans the library into the catalogue, then rescans every 15 minutes (`--rescan`); carries out the changes made in the UI. |
+| `koma worker` | Indexes the library once at start, then makes page copies and carries out the changes made in the UI. |
 | `koma scan` | Scans the library once and exits (3 if some books could not be read). |
 | `koma scrub` | Integrity checks. Today: nothing to check. |
 | `koma account link <name>` | Prints a sign-in link for an account (made if missing): a lost password, or the first account. |
 | `koma healthcheck` | Exits 0 if the local server is healthy; the image's `HEALTHCHECK`. |
 
 `--listen <ip:port>` or `KOMA_LISTEN` sets the address (default `0.0.0.0:8080`);
-`--library` / `KOMA_LIBRARY` (default `/library`) and `--data` / `KOMA_DATA`
-(default `/data`) set the folders. `--trust-header` and `--trust-proxy` sign
+`--data` / `KOMA_DATA` (default `/data`) sets the data folder, which holds
+the library in `library/`. `--trust-header` and `--trust-proxy` sign
 people in through a sign-in proxy (see [docs/running.md](docs/running.md)).
 Logs are JSON lines on stderr.
 

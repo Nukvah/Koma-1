@@ -170,8 +170,9 @@ fn temp_root(name: &str) -> PathBuf {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn readers_are_refused_and_accounts_stay_apart() {
     let root = temp_root("exit");
+    // The library in the data folder, where `koma scan` (below) looks.
     let paths = Paths {
-        library: library(&root),
+        library: library(&root.join("data")),
         data: root.join("data"),
     };
     let db = paths.data.join("koma.db");
@@ -371,9 +372,7 @@ async fn readers_are_refused_and_accounts_stay_apart() {
                 .contains("<span class=pending>Queued</span>")
         );
         let scan = Command::new(bin)
-            .args(["scan", "--library"])
-            .arg(&paths.library)
-            .arg("--data")
+            .args(["scan", "--data"])
             .arg(&paths.data)
             .output()
             .unwrap();

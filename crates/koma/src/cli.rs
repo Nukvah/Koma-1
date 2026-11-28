@@ -5,20 +5,18 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::time::Duration;
 
 pub const DEFAULT_LISTEN: &str = "0.0.0.0:8080";
-pub const DEFAULT_LIBRARY: &str = "/library";
 pub const DEFAULT_DATA: &str = "/data";
-pub const DEFAULT_RESCAN_MINUTES: &str = "15";
 
 pub const USAGE: &str = "\
 Usage: koma <command> [options]
 
 Commands:
   serve        Serve the library over HTTP
-  worker       Scan the library and index what changed, then rescan regularly
-  scan         Scan the library once and exit
+  worker       Index the library once at start, then make page copies and
+               carry out the changes made in the UI, until stopped
+  scan         Index the library and make its page copies once, then exit
   scrub        Check stored data for corruption (nothing to check yet)
   account link <name>
                Print a sign-in link for an account, made if there is none
@@ -28,12 +26,8 @@ Commands:
 Options:
   --listen <addr>   Address to listen on (serve) or probe (healthcheck).
                     Default: $KOMA_LISTEN, else 0.0.0.0:8080
-  --library <dir>   The library, read-only (serve, worker, scan).
-                    Default: $KOMA_LIBRARY, else /library
-  --data <dir>      Catalogue and blobs (serve reads, worker and scan write).
-                    Default: $KOMA_DATA, else /data
-  --rescan <min>    Minutes between the worker's rescans; 0: only at start.
-                    Default: $KOMA_RESCAN, else 15
+  --data <dir>      The catalogue, blobs and the library, <dir>/library (serve
+                    reads; worker and scan write). Default: $KOMA_DATA, else /data
   --concurrency <n> Pages made at once (worker, scan): a number, or auto for
                     one per CPU koma may use. Default: $KOMA_CONCURRENCY,
                     else auto
@@ -61,8 +55,6 @@ pub enum Command {
     },
     Worker {
         paths: Paths,
-        /// Time between rescans; `None`: only when the worker starts.
-        rescan: Option<Duration>,
         /// Pages made at once; 0: one per CPU (`variants::set_workers`).
         concurrency: usize,
     },
@@ -81,8 +73,19 @@ pub enum Command {
 
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub struct Paths {
+    /// The books: `<data>/library` ([`Paths::in_data`]), except in tests.
     pub library: PathBuf,
     pub data: PathBuf,
+}
+
+impl Paths {
+    /// The data folder `data` and the library it holds, `<data>/library`.
+    pub fn in_data(data: PathBuf) -> Self {
+        Self {
+            library: data.join("library"),
+            data,
+        }
+    }
 }
 
 /// The environment variables koma reads, passed in so tests don't touch the
@@ -90,9 +93,7 @@ pub struct Paths {
 #[derive(Default)]
 pub struct Env {
     pub listen: Option<OsString>,
-    pub library: Option<OsString>,
     pub data: Option<OsString>,
-    pub rescan: Option<OsString>,
     pub concurrency: Option<OsString>,
     pub trust_header: Option<OsString>,
     pub trust_proxy: Option<OsString>,
@@ -102,9 +103,7 @@ impl Env {
     pub fn from_process() -> Self {
         Self {
             listen: std::env::var_os("KOMA_LISTEN"),
-            library: std::env::var_os("KOMA_LIBRARY"),
             data: std::env::var_os("KOMA_DATA"),
-            rescan: std::env::var_os("KOMA_RESCAN"),
             concurrency: std::env::var_os("KOMA_CONCURRENCY"),
             trust_header: std::env::var_os("KOMA_TRUST_HEADER"),
             trust_proxy: std::env::var_os("KOMA_TRUST_PROXY"),
@@ -137,13 +136,7 @@ where
         "serve" => {
             let opts = options(
                 rest,
-                &[
-                    "--listen",
-                    "--library",
-                    "--data",
-                    "--trust-header",
-                    "--trust-proxy",
-                ],
+                &["--listen", "--data", "--trust-header", "--trust-proxy"],
             )?;
             let text =
                 |flag: &str, var: Option<OsString>, name: &str| -> Result<Option<String>, String> {
@@ -186,17 +179,15 @@ where
             })
         }
         "worker" => {
-            let opts = options(rest, &["--library", "--data", "--rescan", "--concurrency"])?;
-            let rescan = rescan(opts.get("--rescan"), env.rescan.clone())?;
+            let opts = options(rest, &["--data", "--concurrency"])?;
             let concurrency = concurrency(opts.get("--concurrency"), env.concurrency.clone())?;
             Ok(Command::Worker {
                 paths: paths_from(&opts, env)?,
-                rescan,
                 concurrency,
             })
         }
         "scan" => {
-            let opts = options(rest, &["--library", "--data", "--concurrency"])?;
+            let opts = options(rest, &["--data", "--concurrency"])?;
             let concurrency = concurrency(opts.get("--concurrency"), env.concurrency.clone())?;
             Ok(Command::Scan {
                 paths: paths_from(&opts, env)?,
@@ -239,15 +230,6 @@ fn listen(flag: Option<&String>, env: Option<OsString>) -> Result<SocketAddr, St
         .map_err(|_| format!("not a socket address (expected ip:port): {raw}"))
 }
 
-/// `--rescan` wins over `KOMA_RESCAN`, which wins over the default.
-fn rescan(flag: Option<&String>, env: Option<OsString>) -> Result<Option<Duration>, String> {
-    let raw = pick(flag, env, "KOMA_RESCAN", DEFAULT_RESCAN_MINUTES)?;
-    let minutes: u32 = raw
-        .parse()
-        .map_err(|_| format!("not a number of minutes: {raw}"))?;
-    Ok((minutes > 0).then(|| Duration::from_secs(u64::from(minutes) * 60)))
-}
-
 /// `--concurrency` wins over `KOMA_CONCURRENCY`, which wins over `auto`:
 /// a number of pages from 1 to 1024, or 0 for `auto`.
 fn concurrency(flag: Option<&String>, env: Option<OsString>) -> Result<usize, String> {
@@ -263,17 +245,11 @@ fn concurrency(flag: Option<&String>, env: Option<OsString>) -> Result<usize, St
     }
 }
 
+/// The data folder, and the library in it: Koma-1 keeps the books, and
+/// nothing else writes there (manifesto, principle 9).
 fn paths_from(opts: &HashMap<&'static str, String>, env: Env) -> Result<Paths, String> {
-    Ok(Paths {
-        library: pick(
-            opts.get("--library"),
-            env.library,
-            "KOMA_LIBRARY",
-            DEFAULT_LIBRARY,
-        )?
-        .into(),
-        data: pick(opts.get("--data"), env.data, "KOMA_DATA", DEFAULT_DATA)?.into(),
-    })
+    let data: PathBuf = pick(opts.get("--data"), env.data, "KOMA_DATA", DEFAULT_DATA)?.into();
+    Ok(Paths::in_data(data))
 }
 
 fn pick(
@@ -308,10 +284,7 @@ mod tests {
     fn serve_on(listen: &str) -> Command {
         Command::Serve {
             listen: addr(listen),
-            paths: Paths {
-                library: DEFAULT_LIBRARY.into(),
-                data: DEFAULT_DATA.into(),
-            },
+            paths: Paths::in_data(DEFAULT_DATA.into()),
             auth: crate::auth::Config::default(),
         }
     }
@@ -350,11 +323,7 @@ mod tests {
         assert_eq!(
             p(&["worker"], None),
             Ok(Command::Worker {
-                paths: Paths {
-                    library: DEFAULT_LIBRARY.into(),
-                    data: DEFAULT_DATA.into()
-                },
-                rescan: Some(Duration::from_secs(15 * 60)),
+                paths: Paths::in_data(DEFAULT_DATA.into()),
                 concurrency: 0,
             })
         );
@@ -385,23 +354,31 @@ mod tests {
     }
 
     #[test]
-    fn library_and_data_paths() {
-        let env = Env {
-            library: Some("/env/lib".into()),
+    fn the_library_is_in_the_data_folder() {
+        let env = || Env {
             data: Some("/env/data".into()),
             ..Env::default()
         };
         assert_eq!(
-            parse(["scan", "--data=/d"].map(OsString::from), env),
+            parse(["scan", "--data=/d"].map(OsString::from), env()),
             Ok(Command::Scan {
                 paths: Paths {
-                    library: "/env/lib".into(),
+                    library: "/d/library".into(),
                     data: "/d".into()
                 },
                 concurrency: 0,
             })
         );
-        assert!(p(&["healthcheck", "--library", "/x"], None).is_err());
+        match parse(["worker"].map(OsString::from), env()) {
+            Ok(Command::Worker { paths, .. }) => {
+                assert_eq!(paths.library, std::path::Path::new("/env/data/library"))
+            }
+            other => panic!("{other:?}"),
+        }
+        // No folder of its own any more, and no rescans: nothing else writes there.
+        assert!(p(&["worker", "--library", "/x"], None).is_err());
+        assert!(p(&["serve", "--library", "/x"], None).is_err());
+        assert!(p(&["worker", "--rescan", "5"], None).is_err());
     }
 
     #[test]
@@ -427,27 +404,6 @@ mod tests {
         assert!(pages(&["worker", "--concurrency", "many"], None).is_err());
         assert!(pages(&["worker", "--concurrency", "2000"], None).is_err());
         assert!(p(&["serve", "--concurrency", "2"], None).is_err());
-    }
-
-    #[test]
-    fn rescan_interval() {
-        let worker = |args: &[&str], env: Option<&str>| match parse(
-            args.iter().map(OsString::from),
-            Env {
-                rescan: env.map(OsString::from),
-                ..Env::default()
-            },
-        ) {
-            Ok(Command::Worker { rescan, .. }) => Ok(rescan),
-            other => Err(format!("{other:?}")),
-        };
-        let minutes = |m: u64| Ok(Some(Duration::from_secs(m * 60)));
-        assert_eq!(worker(&["worker"], Some("5")), minutes(5));
-        assert_eq!(worker(&["worker", "--rescan=60"], Some("5")), minutes(60));
-        assert_eq!(worker(&["worker", "--rescan", "0"], None), Ok(None));
-        assert!(worker(&["worker", "--rescan", "soon"], None).is_err());
-        assert!(worker(&["worker", "--rescan", "-1"], None).is_err());
-        assert!(p(&["scan", "--rescan", "5"], None).is_err());
     }
 
     #[test]

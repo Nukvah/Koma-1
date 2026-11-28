@@ -124,14 +124,14 @@ pub fn image(image: &str, budgets: &Budgets, report: &mut Report) -> Result<(), 
     Ok(())
 }
 
-/// The test library and the data folder that the worker and serve containers share.
+/// The data folder, with the test library in it (`<data>/library`, where
+/// Koma-1 keeps books), that the worker and serve containers share.
 struct Shared {
     root: PathBuf,
     books: usize,
     /// `uid:gid` of the host user. The containers run as that user so the
     /// host can read and delete what they write.
     user: String,
-    library: String,
     data: String,
 }
 
@@ -141,15 +141,13 @@ impl Shared {
 
         let root = std::env::temp_dir().join(format!("koma-budgets-shared-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        let books = koma_fixtures::library::write(&root.join("library"))
+        let books = koma_fixtures::library::write(&root.join("data/library"))
             .map_err(|e| e.to_string())?
             .len();
-        fs::create_dir_all(root.join("data")).map_err(|e| e.to_string())?;
         let meta = fs::metadata(&root).map_err(|e| e.to_string())?;
         Ok(Self {
             books,
             user: format!("{}:{}", meta.uid(), meta.gid()),
-            library: format!("{}:/library:ro", root.join("library").display()),
             data: format!("{}:/data", root.join("data").display()),
             root,
         })
@@ -174,8 +172,6 @@ fn serve_container(
         &publish,
         "--user",
         &shared.user,
-        "--volume",
-        &shared.library,
         "--volume",
         &shared.data,
     ];
@@ -275,7 +271,7 @@ fn serve_container(
     stop_cleanly(&c, "koma serve stops on SIGTERM", report)
 }
 
-/// Runs `koma worker` on the made-up test library (read-only), waits for the
+/// Runs `koma worker` on the made-up test library (in the data folder), waits for the
 /// scan, then measures its idle memory. Returns whether the scan succeeded.
 fn worker_container(
     image: &str,
@@ -284,14 +280,7 @@ fn worker_container(
     report: &mut Report,
 ) -> Result<bool, String> {
     eprintln!("starting koma worker on the test library...");
-    let mut args = vec![
-        "--user",
-        &shared.user,
-        "--volume",
-        &shared.library,
-        "--volume",
-        &shared.data,
-    ];
+    let mut args = vec!["--user", &shared.user, "--volume", &shared.data];
     args.extend(LIMITS);
     args.extend(HARDENING);
     args.extend([image, "worker"]);
@@ -499,20 +488,35 @@ fn colour_page(w: u32, h: u32, seed: u32) -> Vec<u8> {
     })
 }
 
+/// `from`'s files, hard-linked at the same places under `to`.
+fn link_tree(from: &Path, to: &Path) -> io::Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            link_tree(&entry.path(), &target)?;
+        } else {
+            fs::hard_link(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
 /// Runs `koma scan` on the throughput library into a new data folder, at
 /// `cpus` CPUs and 1 GB: the page copies it made, the time its scan took
 /// and the CPU time it used (its `scan: done` line).
 fn timed_scan(image: &str, root: &Path, user: &str, cpus: usize) -> Result<Run, String> {
     eprintln!("timing koma scan at {cpus} CPUs...");
+    // A data folder of its own, the library in it as hard links to the
+    // made-up books: the same files, no copy.
     let data = root.join(format!("data-{cpus}"));
     let _ = fs::remove_dir_all(&data);
-    fs::create_dir_all(&data).map_err(|e| e.to_string())?;
-    let library = format!("{}:/library:ro", root.join("library").display());
+    link_tree(&root.join("library"), &data.join("library")).map_err(|e| e.to_string())?;
     let volume = format!("{}:/data", data.display());
     let cpus_arg = cpus.to_string();
     let mut args = vec![
-        "run", "--rm", "--user", user, "--volume", &library, "--volume", &volume, "--cpus",
-        &cpus_arg, "--memory", "1g",
+        "run", "--rm", "--user", user, "--volume", &volume, "--cpus", &cpus_arg, "--memory", "1g",
     ];
     args.extend(HARDENING);
     args.extend([image, "scan"]);

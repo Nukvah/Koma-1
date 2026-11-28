@@ -222,7 +222,7 @@ serving never resizes or transcodes (`koma::variants`):
 
 ## Catalogue and scan
 
-`koma worker` (at start, then every `--rescan` minutes) and `koma scan` index the library into
+`koma worker` (once, at start) and `koma scan` index the library, `<data>/library`, into
 `<data>/koma.db`, a SQLite database in WAL mode (`koma::catalog`); `koma serve`
 only reads it.
 
@@ -253,20 +253,19 @@ only reads it.
   since it was last read in full is not listed again, only its known
   subfolders are visited (`folders` table). A folder modified less than two
   seconds before it is read is read again next time, for file systems with
-  coarse times. A `Check::Files` scan (worker start, once a day, `koma scan`)
-  also stats every known book, to catch files overwritten in place.
+  coarse times. A `Check::Files` scan (worker start, `koma scan`) also stats
+  every known book, to catch files overwritten in place.
 - A book whose size and modification time haven't changed is skipped; books
   whose files are gone are removed, and empty series with them.
-- Stable ids. A book keeps its id and date added (`books.added`) when it is
-  rewritten in place, moved or renamed, even outside Koma-1. A book whose
-  file vanishes is marked gone (`books.gone`), hidden everywhere, and kept
-  for 30 days. A book found at a new path with the size and modification
-  time of a gone one is that book: it is relinked without being read again
-  (same file name first; otherwise only a single candidate counts), and so
-  is a book back at its own path. A series whose last present book moves
-  goes with it and keeps its id, so a series folder renamed outside Koma-1
-  keeps its id; a book split off into a new folder gets a new series. Ids
-  are never reused (`AUTOINCREMENT`).
+- Stable ids. Koma-1 keeps the library (manifesto, principle 9) and moves
+  books itself, through the journal, which keeps each book's id and date
+  added (`books.added`); a series whose last book moves goes with it and
+  keeps its id. Nothing is guessed about changes made from outside: the
+  worker does not rescan, and at its next start a book found at a new path
+  is a new book, and one whose file vanished is forgotten when the scan
+  ends. Ids are never reused (`AUTOINCREMENT`). (Before M9 a book renamed
+  outside Koma-1 was matched to its old self by size and time, and a
+  vanished one kept for 30 days.)
 - The scan only queues an index job per changed book (`jobs` table);
   `scan::run_jobs` works through the queue. Each job is one transaction, so
   a killed worker leaves the catalogue as it was. On start, jobs left running
@@ -579,11 +578,10 @@ docs/design (select, move, jobs, trash, details).
   `to` with the same size and time, each old place free, each trash item
   still there; then replays the journal backwards. An erase cannot be
   undone.
-- **The trash** is `/library/.koma-trash/<change>/<old path>`, hidden from
-  scans. A trashed book stays in the catalogue, gone and marked with its
-  trash item (`books.trash`), so it is never forgotten by the 30-day rule
-  for vanished books nor matched by another file's stamp; restoring moves
-  it back keeping its id. The worker erases items past the keep time
+- **The trash** is `<data>/library/.koma-trash/<change>/<old path>`, hidden
+  from scans. A trashed book stays in the catalogue, gone and marked with its
+  trash item (`books.trash`), so it is not forgotten with vanished books;
+  restoring moves it back keeping its id. The worker erases items past the keep time
   (accounts.db `meta` `trash-days`, 30 by default, 0 for never) once a
   minute.
 - **Edits** are `edits (book, field, JSON value)`, written over the
