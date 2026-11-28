@@ -1,4 +1,4 @@
-//! Organising the library: the changes curators make (moving, merging,
+//! Organising the library: the changes the admin and users make (moving, merging,
 //! renaming, the trash, details), planned, carried out by the worker, and
 //! undone from the journal.
 //!

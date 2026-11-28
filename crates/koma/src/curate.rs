@@ -1,5 +1,5 @@
 //! The organising pages (docs/design: select, move, details, trash, jobs):
-//! what curators see and send. Every change is checked here (who may make
+//! what those who organise see and send. Every change is checked here (who may make
 //! it, where it may go), queued in accounts.db for the worker
 //! ([`crate::organise`]), and waited for a moment, so a quick one shows at
 //! once; a long one carries on in the background, on `/jobs`.
@@ -24,21 +24,24 @@ use crate::libraries::{Library, library_of, owner_of};
 use crate::organise;
 use crate::serve::{AppState, Failure};
 
-/// Whether `me` may organise what is in `library`: curators and the admin
-/// the shared libraries, each account its own folder.
+/// Whether `me` may organise what is in `library`. One rule: a shared
+/// library is the admin's, a private one (the account's folder, `~name`) its
+/// owner's, if a user or the admin: a guest keeps no library.
 pub fn may_organise(me: &Viewer, library: &str) -> bool {
     match owner_of(library) {
-        Some(owner) => owner == me.name,
-        None => me.role >= Role::Curator,
+        Some(owner) => owner == me.name && me.role >= Role::User,
+        None => me.is_admin(),
     }
 }
 
 pub(crate) fn refuse(me: &Viewer) -> Failure {
-    Failure::Forbidden(format!(
-        "Only curators and the admin can organise the shared libraries. You are signed in as {}, a {}.",
-        me.name,
-        me.role.as_str()
-    ))
+    let you = format!("You are signed in as {}, a {}.", me.name, me.role.as_str());
+    Failure::Forbidden(match me.role {
+        Role::Guest => format!("Guests read; they change nothing. {you}"),
+        _ => format!(
+            "Only the admin organises the shared libraries; a user organises their own. {you}"
+        ),
+    })
 }
 
 /// All values of `key` in a form.
@@ -1244,7 +1247,7 @@ pub async fn trash_action(
     let items = state.query(move |c| trash_for(c, &viewer)).await?;
     // Anything picked the viewer may not touch: refused.
     if picked.iter().any(|p| !items.iter().any(|t| t.id == *p))
-        || (action == "empty" && items.is_empty() && me.role < Role::Curator)
+        || (action == "empty" && items.is_empty() && !me.is_admin())
     {
         return Err(refuse(&me));
     }
@@ -1300,8 +1303,8 @@ async fn visible_ops(state: &AppState, me: &Viewer) -> Result<Vec<(Op, Option<Op
             (o, s)
         })
         .collect();
-    // The worker's own changes (the cosplay tidy), for those who organise.
-    if me.role >= Role::Curator {
+    // The worker's own changes (the cosplay tidy), for the admin.
+    if me.is_admin() {
         let worker = match state.query(|c| Ok(c.worker_ops(10)?)).await {
             Err(Failure::NotScanned) => Vec::new(),
             other => other?,
@@ -1486,8 +1489,8 @@ pub async fn job_action(
     UrlPath((id, action)): UrlPath<(i64, String)>,
 ) -> Result<Response, Failure> {
     let op = if id < 0 {
-        // One of the worker's own changes: undo only, by those who organise.
-        if me.role < Role::Curator || action != "undo" {
+        // One of the worker's own changes: undo only, by the admin.
+        if !me.is_admin() || action != "undo" {
             return Err(Failure::NotFound);
         }
         let (kind, title) = state
@@ -1530,7 +1533,9 @@ pub async fn job_action(
             if !organise::undoable(&op.kind) {
                 return Err(Failure::NotFound);
             }
-            if me.role < Role::Curator && !op_in_own_folder(&op, &me) {
+            // The admin undoes anything; a user, their own changes; a
+            // guest, nothing.
+            if !me.is_admin() && (me.role < Role::User || !op_in_own_folder(&op, &me)) {
                 return Err(refuse(&me));
             }
             let (undo, _) = queue(
@@ -1627,4 +1632,35 @@ static CURATOR_JS_URL: std::sync::LazyLock<String> = std::sync::LazyLock::new(||
 
 pub fn curator_js_url() -> &'static str {
     &CURATOR_JS_URL
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn viewer(name: &str, role: Role) -> Viewer {
+        Viewer {
+            id: 1,
+            name: name.into(),
+            role,
+            session: None,
+        }
+    }
+
+    #[test]
+    fn shared_is_the_admins_private_its_owners() {
+        let admin = viewer("mirelle", Role::Admin);
+        let user = viewer("tamsin", Role::User);
+        let guest = viewer("bram", Role::Guest);
+        // Shared libraries: the admin alone.
+        assert!(may_organise(&admin, "manga"));
+        assert!(!may_organise(&user, "manga"));
+        assert!(!may_organise(&guest, "manga"));
+        // A private one: its owner, if a user or the admin.
+        assert!(may_organise(&user, "~tamsin/sketchbooks"));
+        assert!(may_organise(&admin, "~mirelle"));
+        assert!(!may_organise(&admin, "~tamsin/sketchbooks"));
+        assert!(!may_organise(&user, "~bram/notes"));
+        assert!(!may_organise(&guest, "~bram/notes"));
+    }
 }

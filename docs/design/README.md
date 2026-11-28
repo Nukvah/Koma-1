@@ -213,10 +213,13 @@ Also chosen with the owner (built in M5 as proposed here):
   makes a link that works once, for 24 hours, where the person chooses their
   own password. A lost admin password: `koma account link <name>` prints a
   link from the server's shell.
-- **Roles.** Reader: read, download, own progress and settings. Curator: also
-  organises (M6 on). Admin: also accounts, roles, shared library settings.
-  One admin; handing the role over (confirmed with the password) makes the
-  old admin a curator.
+- **Roles** (M9, replacing reader and curator). Guest: reads and downloads
+  the shared libraries, own progress and settings; every new account starts
+  as one. User: also keeps private libraries of its own. Admin: the shared
+  libraries (organising, uploads, settings) and the accounts. One rule: a
+  shared library is the admin's, a private one its owner's. One admin;
+  handing the role over (confirmed with the password) to any account, a
+  guest too, makes the old admin a user.
 - **Sessions.** A random token in an `HttpOnly`, `SameSite=Lax` cookie
   (`Secure` on HTTPS), signed with a key in the data folder and stored only
   as a hash; the account page lists each device and signs one out. "Keep me
@@ -225,7 +228,7 @@ Also chosen with the owner (built in M5 as proposed here):
   form that changes something also checks the request's `Origin`.
 - **Sign-in through a proxy.** `--trust-header Remote-User` with
   `--trust-proxy <address>`: the header is believed only from that address.
-  A name with no account gets one, as a reader (the very first, the admin).
+  A name with no account gets one, as a guest (the very first, the admin).
 - **Progress and reader settings** move from the browser to the account. On
   the first sign-in in a browser, what it kept is sent once and added where
   the account has nothing for that book or series.
@@ -244,9 +247,10 @@ Also chosen with the owner (built in M5 as proposed here):
 
 Chosen with the owner, and built:
 
-- **Curators and the admin organise** (move, merge, rename, delete, edit
-  details, empty the trash); readers only read, and mark their own reading.
-  In your own `~name` folder you organise whatever your role.
+- **The admin organises the shared libraries** (move, merge, rename, delete,
+  edit details, empty the trash), a user their own `~name` folder; guests
+  only read, and mark their own reading (M9; before it, curators organised
+  the shared libraries and everyone their own folder).
 - **The trash is `/library/.koma-trash`**, on the same drive as the books:
   a delete or a restore is a rename, instant even for a large volume. Scans
   never look inside it. The worker needs `/library` read-write; `koma serve`

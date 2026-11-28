@@ -115,7 +115,7 @@ fn account_link(data: &std::path::Path, name: &str) -> ExitCode {
         let account = match a.by_name(name).map_err(|e| e.to_string())? {
             Some(account) => account,
             None => a
-                .create(name, accounts::Role::Reader, None)
+                .create(name, accounts::Role::Guest, None)
                 .map_err(|e| match e {
                     accounts::CreateError::BadName => {
                         "a name is lower-case letters, digits, '.', '_' and '-', at most 32"

@@ -218,8 +218,9 @@ async fn readers_are_refused_and_accounts_stay_apart() {
                 .contains("<span class=\"role admin\">admin</span>")
         );
 
-        // The admin adds bram, a reader; bram chooses a password through the link.
-        let r = post(addr, "/users/add", &mirelle, "name=bram&role=reader");
+        // The admin adds bram, who starts as a guest; bram chooses a password
+        // through the link.
+        let r = post(addr, "/users/add", &mirelle, "name=bram");
         assert_eq!(r.status, 200, "{}", r.body);
         let link = link_in(&r.body);
         assert!(r.body.contains("http://koma.local:8080/join/"));
@@ -294,14 +295,14 @@ async fn readers_are_refused_and_accounts_stay_apart() {
             200
         );
 
-        // A reader gets a refusal for every write action.
+        // A guest gets a refusal for every write action.
         for (path, body) in [
             (
                 "/settings",
                 "folder=manga&name=Mine&kind=manga&dir=rtl&colour=amber",
             ),
-            ("/users/add", "name=tamsin&role=curator"),
-            ("/users/role", "name=bram&role=curator"),
+            ("/users/add", "name=tamsin"),
+            ("/users/role", "name=bram&role=user"),
             ("/users/link", "name=mirelle"),
             ("/users/remove", "name=mirelle"),
             ("/users/handover", "to=bram&password=harbor+lights"),
@@ -311,7 +312,14 @@ async fn readers_are_refused_and_accounts_stay_apart() {
             assert!(r.body.contains("Only the admin"), "{path}");
         }
         assert_eq!(get(addr, "/users", &bram).status, 403);
-        // But bram changes his own library's settings, and his own account.
+        // Not even his own library's: a guest keeps none.
+        let own = "folder=~bram%2Fnotes&name=Field+notes&kind=comics&dir=ltr&colour=teal";
+        let r = post(addr, "/settings", &bram, own);
+        assert_eq!(r.status, 403, "{}", r.body);
+        assert!(r.body.contains("Guests read"), "{}", r.body);
+        // Made a user, bram changes his own library's settings, and his own account.
+        let r = post(addr, "/users/role", &mirelle, "name=bram&role=user");
+        assert_eq!(r.status, 303);
         let r = post(
             addr,
             "/settings",
@@ -319,6 +327,15 @@ async fn readers_are_refused_and_accounts_stay_apart() {
             "folder=~bram%2Fnotes&name=Field+notes&kind=comics&dir=ltr&colour=teal",
         );
         assert_eq!(r.status, 303);
+        // A shared library stays the admin's.
+        let r = post(
+            addr,
+            "/settings",
+            &bram,
+            "folder=manga&name=Mine&kind=manga&dir=rtl&colour=amber",
+        );
+        assert_eq!(r.status, 403);
+        assert!(r.body.contains("Only the admin"), "{}", r.body);
         // Nobody else's.
         let r = post(
             addr,
@@ -335,13 +352,10 @@ async fn readers_are_refused_and_accounts_stay_apart() {
             "/users/add",
             &mirelle,
             "Origin: https://evil.example\r\n",
-            "name=eve&role=reader",
+            "name=eve",
         );
         assert_eq!(r.status, 403);
-        assert_eq!(
-            post(addr, "/users/add", "", "name=eve&role=reader").status,
-            401
-        );
+        assert_eq!(post(addr, "/users/add", "", "name=eve").status, 401);
 
         // The admin's settings change is queued, then the worker writes it.
         let r = post(
@@ -456,7 +470,7 @@ async fn readers_are_refused_and_accounts_stay_apart() {
         // A forged cookie is nobody.
         assert_eq!(get(addr, "/", "koma=AAAA.BBBB").status, 303);
 
-        // The admin hands over the role and becomes a curator.
+        // The admin hands over the role and becomes a user.
         let r = post(
             addr,
             "/users/handover",
@@ -468,7 +482,7 @@ async fn readers_are_refused_and_accounts_stay_apart() {
         assert!(
             get(addr, "/account", &mirelle)
                 .body
-                .contains("<span class=\"role\">curator</span>")
+                .contains("<span class=\"role\">user</span>")
         );
 
         // A sign-in link from the shell.
@@ -534,13 +548,13 @@ async fn a_sign_in_proxy_is_believed_only_from_its_address() {
 
     let (addr, stop, server) = start("127.0.0.0/8").await;
     tokio::task::spawn_blocking(move || {
-        // The first name is the admin; the next a reader.
+        // The first name is the admin; the next a guest.
         let r = request(addr, "GET", "/", "", "Remote-User: Mirelle\r\n", "");
         assert_eq!(r.status, 200);
         assert!(r.body.contains("<span class=\"role admin\">admin</span>"));
         assert!(r.body.contains("Sketchbooks"));
         let r = request(addr, "GET", "/", "", "Remote-User: bram\r\n", "");
-        assert!(r.body.contains("<span class=\"role\">reader</span>"));
+        assert!(r.body.contains("<span class=\"role\">guest</span>"));
         assert!(!r.body.contains("Sketchbooks") && r.body.contains("Notes"));
         let r = request(addr, "GET", "/", "", "Remote-User: not a name\r\n", "");
         assert_eq!(r.status, 403);

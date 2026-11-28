@@ -13,7 +13,8 @@ two at a time or as a strip, with a scrubber, thumbnails and zoom, and EPUB
 books as text with their contents. The worker also makes smaller JPEG, WebP and AVIF copies of each
 large page, once, at the widths each library's settings keep. Everyone signs in (a password, a passkey, or a sign-in proxy); each account
 keeps its own reading positions and reader settings across devices, and has a private folder,
-`/library/~name`, that nobody else sees. Curators move, merge, rename and delete series
+`/library/~name`, that nobody else sees. The admin (in the shared libraries) and users (in their own
+folder) move, merge, rename and delete series
 and books, and edit their details: each change is planned first, journaled, and undoable, and
 a delete goes to a trash that keeps it for 30 days. A series or a library can be renamed to the
 naming standard (`(Event) [Circle (Author)] Series - Ch. 003 [EN].cbz`) from a plan, with a

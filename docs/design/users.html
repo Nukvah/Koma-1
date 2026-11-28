@@ -77,9 +77,9 @@
 <thead><tr><th scope="col">name</th><th scope="col">role</th><th scope="col" class="opt">own folder</th><th scope="col" class="opt">signs in with</th><th scope="col" class="opt">last seen</th><th scope="col" class="r"><span class="hint">actions</span></th></tr></thead>
 <tbody>
 <tr><td>mirelle</td><td><span class="role admin">admin</span></td><td class="opt">~mirelle · 9 series</td><td class="opt">password, 2 passkeys</td><td class="opt">now</td><td></td></tr>
-<tr><td>tamsin</td><td><select aria-label="role of tamsin"><option>reader</option><option selected>curator</option></select></td><td class="opt">~tamsin · 0 series</td><td class="opt">password</td><td class="opt">yesterday</td><td><div class="acts"><button type="button">new sign-in link</button><button type="button">remove</button></div></td></tr>
-<tr><td>bram</td><td><select aria-label="role of bram"><option selected>reader</option><option>curator</option></select></td><td class="opt">~bram · 4 series</td><td class="opt">proxy (Remote-User)</td><td class="opt">5 days ago</td><td><div class="acts"><button type="button">remove</button></div></td></tr>
-<tr><td>orrin</td><td><select aria-label="role of orrin"><option selected>reader</option><option>curator</option></select></td><td class="opt">~orrin · none yet</td><td class="opt"><span class="pending">link not used yet</span></td><td class="opt">never</td><td><div class="acts"><button type="button">new sign-in link</button><button type="button">remove</button></div></td></tr>
+<tr><td>tamsin</td><td><select aria-label="role of tamsin"><option>guest</option><option selected>user</option></select></td><td class="opt">~tamsin · 0 series</td><td class="opt">password</td><td class="opt">yesterday</td><td><div class="acts"><button type="button">new sign-in link</button><button type="button">remove</button></div></td></tr>
+<tr><td>bram</td><td><select aria-label="role of bram"><option selected>guest</option><option>user</option></select></td><td class="opt">~bram · 4 series</td><td class="opt">proxy (Remote-User)</td><td class="opt">5 days ago</td><td><div class="acts"><button type="button">remove</button></div></td></tr>
+<tr><td>orrin</td><td><select aria-label="role of orrin"><option selected>guest</option><option>user</option></select></td><td class="opt">~orrin · none yet</td><td class="opt"><span class="pending">link not used yet</span></td><td class="opt">never</td><td><div class="acts"><button type="button">new sign-in link</button><button type="button">remove</button></div></td></tr>
 </tbody>
 </table>
 
@@ -87,13 +87,13 @@
 <form class="box form" method="post">
 <h2>add an account</h2>
 <label>name<input name="name" pattern="[a-z0-9][a-z0-9._-]{0,31}" required><small>Lower-case letters, digits, <code>.</code> <code>_</code> <code>-</code>; also the name of its folder, <code>/library/~name</code>.</small></label>
-<label>role<select name="role"><option>reader</option><option>curator</option></select></label>
+<p class="hint">It starts as a guest; make it a user in the table to let it keep libraries.</p>
 <button class="btn primary" type="submit">add and make a sign-in link</button>
 </form>
 
 <form class="box form" method="post">
 <h2>hand over the admin role</h2>
-<p class="hint">There is one admin. The account you choose becomes it, and you become a curator.</p>
+<p class="hint">There is one admin. The account you choose, a guest too, becomes it, and you become a user.</p>
 <label>new admin<select name="to"><option>tamsin</option><option>bram</option></select></label>
 <label>your password<input name="password" type="password" autocomplete="current-password" required></label>
 <button class="btn danger" type="submit">hand over</button>
@@ -103,11 +103,11 @@
 <section class="box">
 <h2>roles</h2>
 <div class="status">
-<p><span class="role">reader</span> reads and downloads, keeps its own progress and reader settings.</p>
-<p><span class="role">curator</span> also organises the library: moves, trash, details, renames, uploads, conversions (from M6 on).</p>
-<p><span class="role admin">admin</span> also adds and removes accounts, sets roles and edits library settings.</p>
-<p>Everyone has a private folder, <code>/library/~name</code>: the libraries in it are seen by that account alone. Removing an account leaves its folder on disk, unseen, until an account of that name exists again.</p>
-<p>Sign-in through a proxy: <b>on</b>, header <code>Remote-User</code>, trusted from <code>10.0.0.2</code> only (set with <code>--trust-header</code> and <code>--trust-proxy</code>). A name the proxy sends that has no account gets one, as a reader.</p>
+<p><span class="role">guest</span> reads and downloads the shared libraries, keeps its own progress and reader settings. Every new account starts as one.</p>
+<p><span class="role">user</span> also keeps private libraries of its own and does anything in them: uploads, moves, trash, details, renames.</p>
+<p><span class="role admin">admin</span> keeps the shared libraries (uploads, organising, settings) and the accounts: adds and removes them, makes guests users and users guests.</p>
+<p>A private library is in the account's folder, <code>/library/~name</code>, and is seen by that account alone. Removing an account leaves its folder on disk, unseen, until an account of that name exists again.</p>
+<p>Sign-in through a proxy: <b>on</b>, header <code>Remote-User</code>, trusted from <code>10.0.0.2</code> only (set with <code>--trust-header</code> and <code>--trust-proxy</code>). A name the proxy sends that has no account gets one, as a guest.</p>
 </div>
 </section>
 </main>

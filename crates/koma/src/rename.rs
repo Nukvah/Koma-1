@@ -43,7 +43,7 @@ impl Scope {
     }
 }
 
-/// Names kept as they are: by the worker (a tidy undone) and by curators.
+/// Names kept as they are: by the worker (a tidy undone) and by those who organise.
 async fn kept(state: &AppState) -> Result<HashSet<String>, Failure> {
     let mut kept: HashSet<String> = state
         .accounts(|a| Ok(a.kept_names()?))
