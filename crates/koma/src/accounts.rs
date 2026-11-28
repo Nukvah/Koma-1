@@ -233,6 +233,20 @@ pub struct SettingChange {
     pub widths: u8,
 }
 
+/// A user made a guest: its private libraries went to the trash by the
+/// change `op`, kept `until` (unix seconds; `None`: until the trash is
+/// emptied). How many and how big, never what is in them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Demotion {
+    pub by: String,
+    pub at: i64,
+    pub until: Option<i64>,
+    pub libraries: usize,
+    pub series: usize,
+    pub size: u64,
+    pub op: i64,
+}
+
 /// Why an account could not be made.
 #[derive(Debug, PartialEq, Eq)]
 pub enum CreateError {
@@ -956,6 +970,61 @@ impl Accounts {
         Ok(())
     }
 
+    /// Records why a guest's private libraries went to the trash: it was
+    /// made a guest (M9, wave 2c). Shown to it at its next visits, and used
+    /// to bring them back if it is made a user again in time.
+    pub fn set_demotion(&self, account: i64, d: &Demotion) -> Result<(), Error> {
+        let value = serde_json::json!({
+            "by": d.by, "at": d.at, "until": d.until, "libraries": d.libraries,
+            "series": d.series, "size": d.size, "op": d.op,
+        })
+        .to_string();
+        self.conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2)
+             ON CONFLICT (key) DO UPDATE SET value = ?2",
+            params![format!("demoted/{account}"), value.into_bytes()],
+        )?;
+        Ok(())
+    }
+
+    /// Why an account's private libraries are in the trash, if it was made
+    /// a guest and not made a user again since.
+    pub fn demotion(&self, account: i64) -> Result<Option<Demotion>, Error> {
+        let v: Option<Vec<u8>> = self
+            .conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = ?1",
+                [format!("demoted/{account}")],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(v) = v.and_then(|v| serde_json::from_slice::<serde_json::Value>(&v).ok()) else {
+            return Ok(None);
+        };
+        let n = |k: &str| v.get(k).and_then(serde_json::Value::as_i64).unwrap_or(0);
+        Ok(Some(Demotion {
+            by: v
+                .get("by")
+                .and_then(|b| b.as_str())
+                .unwrap_or_default()
+                .to_owned(),
+            at: n("at"),
+            until: v.get("until").and_then(serde_json::Value::as_i64),
+            libraries: n("libraries") as usize,
+            series: n("series") as usize,
+            size: n("size") as u64,
+            op: n("op"),
+        }))
+    }
+
+    pub fn clear_demotion(&self, account: i64) -> Result<(), Error> {
+        self.conn.execute(
+            "DELETE FROM meta WHERE key = ?1",
+            [format!("demoted/{account}")],
+        )?;
+        Ok(())
+    }
+
     /// Names kept as they are, out of the fix-up queue.
     pub fn kept_names(&self) -> Result<Vec<String>, Error> {
         let mut st = self.conn.prepare_cached("SELECT path FROM kept_names")?;
@@ -1071,6 +1140,38 @@ mod tests {
         assert_eq!(a.by_id(third.id).unwrap().unwrap().role, Role::Admin);
         assert!(!a.hand_over(first.id, second.id).unwrap());
         assert!(a.remove(first.id).unwrap());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_demotion_is_kept_until_cleared() {
+        let (a, dir) = db();
+        let m = a.create("mirelle", Role::Guest, None).unwrap();
+        let b = a.create("bram", Role::User, None).unwrap();
+        assert_eq!(a.demotion(b.id).unwrap(), None);
+        let d = Demotion {
+            by: "mirelle".into(),
+            at: 100,
+            until: Some(100 + 30 * 86_400),
+            libraries: 2,
+            series: 5,
+            size: 12_345,
+            op: 7,
+        };
+        a.set_demotion(b.id, &d).unwrap();
+        assert_eq!(a.demotion(b.id).unwrap(), Some(d.clone()));
+        assert_eq!(a.demotion(m.id).unwrap(), None);
+        a.set_demotion(
+            b.id,
+            &Demotion {
+                until: None,
+                ..d.clone()
+            },
+        )
+        .unwrap();
+        assert_eq!(a.demotion(b.id).unwrap().unwrap().until, None);
+        a.clear_demotion(b.id).unwrap();
+        assert_eq!(a.demotion(b.id).unwrap(), None);
         let _ = std::fs::remove_dir_all(dir);
     }
 

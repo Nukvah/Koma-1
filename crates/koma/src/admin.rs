@@ -8,6 +8,8 @@ use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 
+use serde_json::json;
+
 use crate::accounts::{Role, SettingChange};
 use crate::auth::{Viewer, admin_only, field, form, see_other};
 use crate::libraries::{Direction, Kind, Library, colour};
@@ -95,6 +97,11 @@ async fn account_with(
             error,
         },
     );
+    // A guest whose private libraries went to the trash is told here too.
+    let html = match crate::serve::guest_notice(state, me).await? {
+        Some(n) => crate::html::with_notice(html, &n),
+        None => html,
+    };
     Ok((status, Html(html)).into_response())
 }
 
@@ -206,7 +213,7 @@ pub async fn users_page(
     State(state): State<AppState>,
     Extension(me): Extension<Viewer>,
 ) -> Result<Response, Failure> {
-    users_with(&state, &me, None, None, StatusCode::OK).await
+    users_with(&state, &me, None, None, StatusCode::OK, None).await
 }
 
 async fn users_with(
@@ -215,6 +222,7 @@ async fn users_with(
     made: Option<(String, String)>,
     error: Option<&str>,
     status: StatusCode,
+    ask: Option<&pages::Ask>,
 ) -> Result<Response, Failure> {
     admin_only(me, "manage accounts")?;
     let all = all_libraries(state).await?;
@@ -246,6 +254,7 @@ async fn users_with(
         made.as_ref().map(|(n, u)| (n.as_str(), u.as_str())),
         error,
         state.auth(),
+        ask,
     );
     Ok((status, Html(html)).into_response())
 }
@@ -280,13 +289,40 @@ pub async fn users_add(
                 crate::auth::site(&headers),
                 b64::encode(&token)
             );
-            users_with(&state, &me, Some((name, url)), None, StatusCode::OK).await
+            users_with(&state, &me, Some((name, url)), None, StatusCode::OK, None).await
         }
-        Err(e) => users_with(&state, &me, None, Some(e), StatusCode::BAD_REQUEST).await,
+        Err(e) => users_with(&state, &me, None, Some(e), StatusCode::BAD_REQUEST, None).await,
     }
 }
 
-/// `POST /users/role`: name, role (guest or user).
+/// The private libraries of the account `name`: their series, how many
+/// libraries, their size, and the trash's keep time in days.
+async fn owned(state: &AppState, name: &str) -> Result<(Vec<i64>, usize, u64, i64), Failure> {
+    let n = name.to_owned();
+    let (series, libraries, size) = state.query(move |c| Ok(c.owned_series(&n)?)).await?;
+    let days = state.accounts(|a| Ok(a.trash_days()?)).await?;
+    Ok((series, libraries, size, days))
+}
+
+/// Sends the private libraries `series` of `name` to the trash, as a change
+/// of the admin's (they see none of what is in them). Returns the change.
+async fn trash_private(
+    state: &AppState,
+    me: &Viewer,
+    name: &str,
+    series: &[i64],
+    why: &str,
+) -> Result<i64, Failure> {
+    let title = format!("{name}'s private libraries to the trash: {why}");
+    let (op, _) =
+        crate::curate::queue(state, me, "trash", json!({ "series": series }), title).await?;
+    Ok(op)
+}
+
+/// `POST /users/role`: name, role (guest or user), and `confirm=yes` once the
+/// admin has seen what making a user a guest takes away. A guest keeps no
+/// library: its private ones go to the trash for the keep time, it is told
+/// at its next visit, and made a user again in time it gets them back.
 pub async fn users_role(
     State(state): State<AppState>,
     Extension(me): Extension<Viewer>,
@@ -296,14 +332,73 @@ pub async fn users_role(
     let f = form(&body);
     let name = field(&f, "name").to_owned();
     let role = Role::parse(field(&f, "role")).ok_or(Failure::NotFound)?;
-    state
-        .accounts(move |a| {
-            if let Some(account) = a.by_name(&name)? {
-                a.set_role(account.id, role)?;
+    let confirmed = field(&f, "confirm") == "yes";
+    let n = name.clone();
+    let Some(account) = state.accounts(move |a| Ok(a.by_name(&n)?)).await? else {
+        return Ok(see_other("/users"));
+    };
+    if account.role == role || account.role == Role::Admin {
+        return Ok(see_other("/users"));
+    }
+    match role {
+        Role::Guest => {
+            let (series, libraries, size, days) = owned(&state, &name).await?;
+            if !series.is_empty() && !confirmed {
+                let ask = pages::Ask::Guest {
+                    name: name.clone(),
+                    libraries,
+                    series: series.len(),
+                    size,
+                    days,
+                };
+                return users_with(&state, &me, None, None, StatusCode::OK, Some(&ask)).await;
             }
-            Ok(())
-        })
-        .await?;
+            let id = account.id;
+            state
+                .accounts(move |a| Ok(a.set_role(id, Role::Guest)?))
+                .await?;
+            if !series.is_empty() {
+                let op = trash_private(&state, &me, &name, &series, "made a guest").await?;
+                let now = crate::accounts::now();
+                let d = crate::accounts::Demotion {
+                    by: me.name.clone(),
+                    at: now,
+                    until: (days > 0).then(|| now + days * 86_400),
+                    libraries,
+                    series: series.len(),
+                    size,
+                    op,
+                };
+                state.accounts(move |a| Ok(a.set_demotion(id, &d)?)).await?;
+            }
+            crate::log::info(
+                "auth: made a guest",
+                &[
+                    ("name", &name),
+                    ("by", &me.name),
+                    ("series", &series.len().to_string()),
+                ],
+            );
+        }
+        Role::User => {
+            let id = account.id;
+            let demoted = state
+                .accounts(move |a| {
+                    a.set_role(id, Role::User)?;
+                    let d = a.demotion(id)?;
+                    a.clear_demotion(id)?;
+                    Ok(d)
+                })
+                .await?;
+            // Made a user again: what went to the trash comes back, if the
+            // trash still has it.
+            if let Some(d) = demoted {
+                let title = format!("{name}'s private libraries back from the trash");
+                crate::curate::queue(&state, &me, "undo", json!({ "op": d.op }), title).await?;
+            }
+        }
+        Role::Admin => {}
+    }
     Ok(see_other("/users"))
 }
 
@@ -331,7 +426,7 @@ pub async fn users_link(
         crate::auth::site(&headers),
         b64::encode(&token)
     );
-    users_with(&state, &me, Some((name, url)), None, StatusCode::OK).await
+    users_with(&state, &me, Some((name, url)), None, StatusCode::OK, None).await
 }
 
 /// `POST /users/remove`: name. Its folder stays on disk.
@@ -343,6 +438,29 @@ pub async fn users_remove(
     admin_only(&me, "remove accounts")?;
     let f = form(&body);
     let name = field(&f, "name").to_owned();
+    let confirmed = field(&f, "confirm") == "yes";
+    // Its private libraries go to the trash first, once the admin has seen
+    // how many and how big.
+    let n = name.clone();
+    let exists = state
+        .accounts(move |a| Ok(a.by_name(&n)?.is_some_and(|x| x.role != Role::Admin)))
+        .await?;
+    if exists {
+        let (series, libraries, size, days) = owned(&state, &name).await?;
+        if !series.is_empty() {
+            if !confirmed {
+                let ask = pages::Ask::Remove {
+                    name: name.clone(),
+                    libraries,
+                    series: series.len(),
+                    size,
+                    days,
+                };
+                return users_with(&state, &me, None, None, StatusCode::OK, Some(&ask)).await;
+            }
+            trash_private(&state, &me, &name, &series, "account removed").await?;
+        }
+    }
     let n = name.clone();
     let removed = state
         .accounts(move |a| match a.by_name(&n)? {
@@ -396,7 +514,7 @@ pub async fn users_handover(
         .await?;
     match done {
         Ok(()) => Ok(see_other("/account")),
-        Err(e) => users_with(&state, &me, None, Some(e), StatusCode::BAD_REQUEST).await,
+        Err(e) => users_with(&state, &me, None, Some(e), StatusCode::BAD_REQUEST, None).await,
     }
 }
 

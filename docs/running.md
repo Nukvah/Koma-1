@@ -165,6 +165,12 @@ Every page needs an account; only page images, stylesheets and scripts, and
   **admin** (the shared libraries, their uploads, organising and settings, and
   the accounts). There is one admin, who can hand the role to any account and
   becomes a user.
+- **Taking libraries away.** A guest keeps no library: making a user a guest,
+  or removing an account, sends its private libraries to the trash for the
+  keep time, after the admin is shown how many and how big (never what is in
+  them; nobody sees them in the trash, the admin included). The guest is told
+  on its next visit, until when they are kept; made a user again before
+  then, it has them back.
 - **Passkeys** can be added on `/account` and used to sign in, where the site
   is on HTTPS (or `localhost`): browsers allow them nowhere else. Over plain
   HTTP on a home network, passwords work and the passkey buttons are hidden.

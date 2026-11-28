@@ -21,7 +21,8 @@ Each wave is a few small pull requests, each green before the next starts.
 | 2d-1 | Every book's bytes in the blob store, hard-linked (an archive's file as its original, photo images as page blobs); pages, downloads and variants read from there | done |
 | 2d-2 | Names and folders only in the catalogue: organising, renames, the trash and naming change rows, not files; uploads and imports store blobs; no library folder to scan | next |
 | 2d-3 | Duplicates stored once and never reported across libraries; erased trash frees blobs nothing else needs | to do |
-| 2c | Explicit libraries: catalogue rows, setup's second step, library pages; taking libraries away (trash, notice) | to do |
+| 2c-1 | Taking private libraries away: a user made a guest, an account removed (the warning, the trash, the guest's notice, back if made a user again) | done |
+| 2c-2 | Explicit libraries: catalogue rows, setup's second step, library pages, owners by account id (after 2d-2) | to do |
 | 2e | Takeout: stored ZIPs under 4 GiB, checksum manifest, byte ranges; the takeout offers of 2c; the exit check | to do |
 | 3a | Presets and the book converter, with kept originals and Undo | to do |
 | 3b | Auto-convert new uploads; a night window with Run now | to do |
@@ -295,6 +296,15 @@ of `libraries.rs` go: the default `""` library for books loose at the top,
     the keep time ends, they get them back from the trash.
   - Removing an account: its private libraries go to the trash for the keep
     time the same way, and its owner is offered a takeout first.
+  - **Built (2c-1).** `/users/role` and `/users/remove` answer first with
+    the warning (`pages::Ask`: libraries, series, size, the keep time) and
+    act on `confirm=yes`. The trash is one ordinary `trash` change of the
+    admin's (`Catalog::owned_series` gives the series). Making a user a
+    guest records it in accounts.db (`meta`, `demoted/<id>`:
+    `accounts::Demotion`); the guest sees `pages::demotion_notice` on `/`
+    and `/account` while the trash keeps them; made a user again, an `undo`
+    of that change is queued and the record goes. The takeout offers wait
+    for 2e. Until 2c-2 private libraries are still `~name` folders.
 - Every upload and import goes into a library chosen first.
 - A book stored once for two libraries is never mentioned to anyone: saying
   "already there" across accounts would tell what is in a private library.

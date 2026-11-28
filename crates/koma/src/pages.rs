@@ -386,7 +386,125 @@ pub struct UserRow {
     pub series: i64,
 }
 
-/// `/users` (the admin's).
+/// What the admin is asked to confirm on `/users`: a change that sends an
+/// account's private libraries to the trash. How many and how big, never
+/// what is in them.
+pub enum Ask {
+    /// Making a user a guest.
+    Guest {
+        name: String,
+        libraries: usize,
+        series: usize,
+        size: u64,
+        /// The trash's keep time; 0: until emptied.
+        days: i64,
+    },
+    /// Removing an account.
+    Remove {
+        name: String,
+        libraries: usize,
+        series: usize,
+        size: u64,
+        days: i64,
+    },
+}
+
+/// What a guest is told about its private libraries, made a guest: who did
+/// it and when, how many and how big, until when the trash keeps them, and
+/// how to have them back. `None` once they are erased.
+pub fn demotion_notice(d: &crate::accounts::Demotion, now: i64) -> Option<String> {
+    let kept = match d.until {
+        Some(t) if t <= now => return None,
+        Some(t) => format!("until {}", crate::html::date(t)),
+        None => "until the trash is emptied".to_owned(),
+    };
+    Some(format!(
+        "{by} made you a guest on {on}: your {what} are in the trash {kept}, where nobody sees \
+         them. Ask {by} to make you a user again before then to have them back.",
+        by = escape(&d.by),
+        on = crate::html::date(d.at),
+        what = how_much(d.libraries, d.series, d.size),
+    ))
+}
+
+/// "2 private libraries (34 series, 1.2 GB)".
+fn how_much(libraries: usize, series: usize, size: u64) -> String {
+    format!(
+        "{libraries} private librar{} ({series} series, {})",
+        if libraries == 1 { "y" } else { "ies" },
+        crate::html::human_size(size)
+    )
+}
+
+/// "for 30 days" or "until the trash is emptied".
+fn kept_for(days: i64) -> String {
+    match days {
+        0 => "until the trash is emptied".to_owned(),
+        1 => "for a day".to_owned(),
+        d => format!("for {d} days"),
+    }
+}
+
+fn ask_box(m: &mut String, ask: &Ask) {
+    let (title, what, after, action, button, hidden) = match ask {
+        Ask::Guest {
+            name,
+            libraries,
+            series,
+            size,
+            days,
+        } => (
+            format!("Make {} a guest?", escape(name)),
+            format!(
+                "{} keeps {}. A guest keeps none: they go to the trash {}, where nobody sees them, \
+                 you included.",
+                escape(name),
+                how_much(*libraries, *series, *size),
+                kept_for(*days)
+            ),
+            format!(
+                "{} is told the next time they sign in. Make them a user again before then and the \
+                 libraries come back.",
+                escape(name)
+            ),
+            "/users/role",
+            format!("make {} a guest", escape(name)),
+            "<input type=hidden name=role value=guest>".to_owned(),
+        ),
+        Ask::Remove {
+            name,
+            libraries,
+            series,
+            size,
+            days,
+        } => (
+            format!("Remove {}?", escape(name)),
+            format!(
+                "{} keeps {}. They go to the trash {}, where nobody sees them, you included, and \
+                 are then erased.",
+                escape(name),
+                how_much(*libraries, *series, *size),
+                kept_for(*days)
+            ),
+            "The account is removed at once: it can no longer sign in.".to_owned(),
+            "/users/remove",
+            format!("remove {}", escape(name)),
+            String::new(),
+        ),
+    };
+    let name = match ask {
+        Ask::Guest { name, .. } | Ask::Remove { name, .. } => escape(name),
+    };
+    let _ = write!(
+        m,
+        "<section class=box role=alert><h2>{title}</h2><p class=\"note err\">{what}</p><p>{after}</p>\
+         <form method=post action={action} class=row><input type=hidden name=name value=\"{name}\">{hidden}\
+         <input type=hidden name=confirm value=yes>\
+         <button class=\"btn danger\" type=submit>{button}</button> <a class=btn href=/users>cancel</a></form></section>"
+    );
+}
+
+/// `/users` (the admin's). `ask`: a change to confirm first.
 pub fn users(
     me: &Me<'_>,
     libraries: &[Library],
@@ -394,10 +512,14 @@ pub fn users(
     made: Option<(&str, &str)>,
     error: Option<&str>,
     proxy: &crate::auth::Config,
+    ask: Option<&Ask>,
 ) -> String {
     let now = crate::accounts::now();
     let mut m = String::new();
     settings_tabs(&mut m, "users", me);
+    if let Some(ask) = ask {
+        ask_box(&mut m, ask);
+    }
     if let Some((name, url)) = made {
         let _ = write!(
             m,
@@ -512,9 +634,10 @@ pub fn users(
         them: uploads, moves, trash, details, renames.</p>\
         <p><span class=\"role admin\">admin</span> keeps the shared libraries (uploads, organising, \
         settings) and the accounts: adds and removes them, makes guests users and users guests.</p>\
-        <p>A private library is in the account's folder, <code>/library/~name</code>, and is seen by \
-        that account alone. Removing an account leaves its folder on disk, unseen, until an account of \
-        that name exists again.</p>");
+        <p>A private library is in the account's folder, <code>~name</code> in the library, and is \
+        seen by that account alone. Making a user a guest, or removing an account, sends its private \
+        libraries to the trash for the keep time, where nobody sees them; you are told how many and \
+        how big first. A guest made a user again in time has them back.</p>");
     match (&proxy.header, proxy.proxies.is_empty()) {
         (Some(h), false) => {
             let _ = write!(

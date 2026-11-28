@@ -899,11 +899,26 @@ pub fn series(
 }
 
 /// Nothing scanned yet.
+/// `page` (from [`shell`]) with `notice` (HTML) at the top of its main part.
+pub fn with_notice(page: String, notice: &str) -> String {
+    match page.find("<main>") {
+        Some(at) => {
+            let at = at + "<main>".len();
+            format!(
+                "{}<p class=\"note err\" role=status>{notice}</p>{}",
+                &page[..at],
+                &page[at..]
+            )
+        }
+        None => page,
+    }
+}
+
 pub fn empty(me: &Me<'_>) -> String {
     let main = "<div class=empty><span class=label>no books</span>\
-        <strong>Nothing here yet</strong><p>The worker adds books as it scans /library. \
-        Each top-level folder that holds series folders becomes a library: \
-        /library/manga, /library/comics…</p></div>";
+        <strong>Nothing here yet</strong><p>Books come in by upload, or by an import of a \
+        folder on the server (<code>koma import</code>). Each top-level folder of the library \
+        that holds series folders is a library: manga, comics…</p></div>";
     let here = Here {
         library: None,
         collections: &[],
