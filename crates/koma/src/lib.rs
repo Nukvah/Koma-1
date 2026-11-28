@@ -436,6 +436,9 @@ fn pass(
     let mut report = scan::discover(&paths.library, catalog, check).map_err(|e| {
         log::error("scan: failed", &[("error", &e.to_string())]);
     })?;
+    if let Err(e) = scan::store_missing_blobs(&paths.library, &paths.data, catalog) {
+        log::error("scan: failed", &[("error", &e.to_string())]);
+    }
     scan::run_jobs(
         &paths.library,
         &paths.data,

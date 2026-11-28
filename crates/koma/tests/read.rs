@@ -85,6 +85,9 @@ async fn made_up_library_reads_front_to_back() {
     let mut catalog = Catalog::open(&paths.data.join("koma.db")).unwrap();
     koma::scan::scan(&paths.library, &paths.data, &mut catalog).unwrap();
     drop(catalog);
+    // Every book's bytes are in the blob store (M9, wave 2d): with the
+    // library's files gone, every page still reads.
+    std::fs::remove_dir_all(&paths.library).unwrap();
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();

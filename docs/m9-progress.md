@@ -17,8 +17,11 @@ Each wave is a few small pull requests, each green before the next starts.
 | 2a | Roles: admin, user, guest (see [Libraries](#managed-storage)) | done |
 | 2b | Koma-1 owns the library folder: `<data>/library`, nothing else writes there; no rescans, nothing guessed about outside changes | done |
 | 2b′ | The import job: a folder brought in once, dry run first; hard links or copies; journaled, undoable | done |
+| 2d | Originals by hash, in three pull requests (owner's choice: before 2c, so the path-based library code is replaced once) | doing |
+| 2d-1 | Every book's bytes in the blob store, hard-linked (an archive's file as its original, photo images as page blobs); pages, downloads and variants read from there | done |
+| 2d-2 | Names and folders only in the catalogue: organising, renames, the trash and naming change rows, not files; uploads and imports store blobs; no library folder to scan | next |
+| 2d-3 | Duplicates stored once and never reported across libraries; erased trash frees blobs nothing else needs | to do |
 | 2c | Explicit libraries: catalogue rows, setup's second step, library pages; taking libraries away (trash, notice) | to do |
-| 2d | Originals by hash: names and folders only in the catalogue, organising moves no bytes, duplicates stored once and never reported | to do |
 | 2e | Takeout: stored ZIPs under 4 GiB, checksum manifest, byte ranges; the takeout offers of 2c; the exit check | to do |
 | 3a | Presets and the book converter, with kept originals and Undo | to do |
 | 3b | Auto-convert new uploads; a night window with Run now | to do |
@@ -365,6 +368,11 @@ before build").
    one from the browser would take a server path from a form, so it waits
    for a reason. The folder's layout is kept, top-level folders being
    libraries, until 2c lets an import go into a library chosen first.
+   **Order changed (owner's choice): 2d before 2c.** Both rewrite how a
+   book's library is found (from its folder path, in some 60 places); with
+   2d first, books get their library, folder and name as catalogue columns,
+   and 2c then adds what was decided (the setup step, the library pages,
+   owners by account id, the demotion flow) without folder rules to keep.
 4. **2c, explicit libraries.** A `libraries` table (name, kind, owner
    account or shared, the settings now in `library_settings`); series point
    at a library id, and `libraries.rs`' folder rules go. Setup's second

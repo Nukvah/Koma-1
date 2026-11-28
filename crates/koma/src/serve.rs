@@ -990,9 +990,14 @@ async fn download(
                 for page in c.pages(book_id)? {
                     let file = page.file.ok_or(Failure::NotFound)?;
                     let name = file.rsplit('/').next().unwrap_or(&file).to_owned();
+                    // In the blob store, or not yet: its image in the library.
+                    let path = match page.offset {
+                        None => inner.blobs.path(&page.hash, &page.format),
+                        Some(_) => inside(&inner.library, &file)?,
+                    };
                     entries.push(download::Entry {
                         name,
-                        path: inside(&inner.library, &file)?,
+                        path,
                         len: page.length,
                     });
                 }
@@ -1001,7 +1006,10 @@ async fn download(
                 let body = download::spawn(len, move |out| download::write_zip(&entries, out));
                 Ok((body, format!("{}.zip", book.name), "application/zip"))
             } else {
-                let path = inside(&inner.library, &book.path)?;
+                let path = match c.original(book_id)? {
+                    Some((hash, ext)) => inner.blobs.path(&hash, &ext),
+                    None => inside(&inner.library, &book.path)?,
+                };
                 let file_name = book
                     .path
                     .rsplit('/')
@@ -1079,12 +1087,17 @@ async fn page_bytes(
             if page.format != ext {
                 return Err(Failure::NotFound);
             }
-            let read = match page.offset {
-                Some(offset) => {
+            let read = match (page.offset, &page.original) {
+                // Inside its book's file, in the blob store.
+                (Some(offset), Some((book, ext))) => {
+                    read_range(&inner.blobs.path(book, ext), offset, page.length)
+                }
+                // A book not in the blob store yet: its file in the library.
+                (Some(offset), None) => {
                     let path = inside(&inner.library, &page.book_path)?;
                     read_range(&path, offset, page.length)
                 }
-                None => std::fs::read(inner.blobs.path(&hash, &page.format)),
+                (None, _) => std::fs::read(inner.blobs.path(&hash, &page.format)),
             };
             read.map_err(|e| Failure::Internal(format!("{}: {e}", page.book_path)))
         })
