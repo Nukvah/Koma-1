@@ -346,6 +346,7 @@ pub struct Shelf<'a> {
 
 pub fn library(shelf: &Shelf<'_>) -> String {
     let l = shelf.library;
+    let w = l.kind.words();
     let mut m = String::new();
     shelf_toolbar(&mut m, l, shelf.collection, shelf.total, false);
     m.push_str("<div class=grid data-scroll>");
@@ -362,7 +363,7 @@ pub fn library(shelf: &Shelf<'_>) -> String {
                     m,
                     "<b>{}</b><span>{}</span></a>",
                     escape(&series.name),
-                    plural(*books, "book", "books")
+                    plural(*books, w.book.0, w.book.1)
                 );
             }
             Item::Collection {
@@ -381,8 +382,8 @@ pub fn library(shelf: &Shelf<'_>) -> String {
                     m,
                     "</div><b>{}</b><span>{} · {}</span></a>",
                     escape(name),
-                    plural(*series, "series", "series"),
-                    plural(*books, "book", "books")
+                    plural(*series, w.series.0, w.series.1),
+                    plural(*books, w.book.0, w.book.1)
                 );
             }
         }
@@ -485,8 +486,16 @@ fn shelf_toolbar(m: &mut String, l: &Library, collection: Option<&str>, total: u
         " {} · {} · {}</h1><div class=seg><a href=\"{}\"{}>grid</a><a href=\"{}\"{}>table</a></div></div>",
         plural(
             total as i64,
-            if table { "series" } else { "item" },
-            if table { "series" } else { "items" }
+            if table {
+                l.kind.words().series.0
+            } else {
+                "item"
+            },
+            if table {
+                l.kind.words().series.1
+            } else {
+                "items"
+            }
         ),
         l.kind.as_str(),
         l.direction.as_str(),
@@ -583,17 +592,18 @@ pub fn table(t: &Table<'_>) -> String {
     };
     // A collection column only for a whole library that has collections.
     let show_collection = t.collection.is_none() && !t.collections.is_empty();
+    let w = l.kind.words();
     m.push_str("<table class=tbl><thead><tr>");
     let columns: [(SortKey, &str, &str); 5] = [
         (SortKey::Title, "title", ""),
         (SortKey::Author, "author", " class=opt"),
-        (SortKey::Books, "books", " class=r"),
+        (SortKey::Books, w.book.1, " class=r"),
         (SortKey::Pages, "pages", " class=\"r opt\""),
         (SortKey::Added, "added", " class=opt"),
     ];
     for (i, (key, label, class)) in columns.iter().enumerate() {
         if i == 1 && show_collection {
-            m.push_str("<th scope=col class=opt>collection");
+            let _ = write!(m, "<th scope=col class=opt>{}", w.collection.0);
         }
         if i == 4 {
             m.push_str("<th scope=col class=opt>genres");
@@ -802,7 +812,7 @@ pub fn series(
         .count();
     let _ = write!(
         m,
-        "</div></div></div>{}<div class=toolbar><h2 class=section-h>books · {}{}</h2>{}</div>\
+        "</div></div></div>{}<div class=toolbar><h2 class=section-h>{} · {}{}</h2>{}</div>\
          <div class=\"grid vols\">",
         if view.select {
             format!(
@@ -812,6 +822,7 @@ pub fn series(
         } else {
             String::new()
         },
+        library.kind.words().book.1,
         books.len(),
         if read > 0 {
             format!(" · {read} read")

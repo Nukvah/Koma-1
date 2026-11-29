@@ -417,6 +417,18 @@ async fn fix_ups_and_the_cosplay_tidy() {
 
     // The tidy is on /jobs, and undone it is not done again.
     tokio::task::spawn_blocking(move || {
+        // A cosplay library speaks of cosplayers, sets and variants.
+        let shelf = request(addr, "GET", "/l/cosplay", "").body;
+        assert!(
+            shelf.contains(" set ·") || shelf.contains(" sets ·"),
+            "{shelf}"
+        );
+        assert!(shelf.contains("variant"), "{shelf}");
+        let table = request(addr, "GET", "/l/cosplay?view=table", "").body;
+        assert!(
+            table.contains(">cosplayer<") && table.contains(">variants"),
+            "{table}"
+        );
         let jobs = request(addr, "GET", "/jobs", "").body;
         assert!(jobs.contains("Tidy cosplay"), "{jobs}");
         let at = jobs.find("formaction=/jobs/-").unwrap() + "formaction=/jobs/".len();
@@ -437,5 +449,88 @@ async fn fix_ups_and_the_cosplay_tidy() {
     assert_eq!(snapshot(&data), snap, "and is not done again");
     drop(c);
     server.stop().await;
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// The cosplay standard (M9, wave 2F-3): every set renamed to
+/// `[Photographer] Cosplayer - Set - Variant`, in `Cosplayer/Set/`; a
+/// variant found from a name that is another's and more; sets that only
+/// start alike kept apart; and a set's own name kept where the standard
+/// one would clash.
+#[test]
+fn cosplay_sets_are_named_to_the_standard_and_variants_found() {
+    let root = temp_root("variants");
+    let paths = Paths {
+        library: root.join("library"),
+        data: root.join("data"),
+    };
+    let lib = &paths.library;
+    for (i, name) in [
+        "[Lumen Studio] Mirelle - Starfall Bunny.zip",
+        "[Lumen Studio] Mirelle - Starfall Bunny +ver.zip",
+        "Mirelle - Harbor Night S Ver.zip",
+        "Mirelle - Harbor Lights.zip",
+        "Mirelle - Moon Maid.zip",
+        "Mirelle - Moon Maid (2).zip",
+    ]
+    .iter()
+    .enumerate()
+    {
+        cbz(&lib.join("cosplay").join(name), i as u32 + 1);
+    }
+    scan(&paths);
+    let kept = std::collections::HashSet::new();
+    let targets = |c: &Catalog| -> BTreeMap<String, String> {
+        koma::naming::tidy_rows(c, "cosplay", &kept)
+            .unwrap()
+            .into_iter()
+            .map(|r| (r.from.rsplit('/').next().unwrap().to_owned(), r.to))
+            .collect()
+    };
+    let c = Catalog::open(&paths.data.join("koma.db")).unwrap();
+    let to = targets(&c);
+    let at = |from: &str| to[from].as_str();
+    assert_eq!(
+        at("[Lumen Studio] Mirelle - Starfall Bunny.zip"),
+        "cosplay/Mirelle/Starfall Bunny/[Lumen Studio] Mirelle - Starfall Bunny.zip"
+    );
+    assert_eq!(
+        at("[Lumen Studio] Mirelle - Starfall Bunny +ver.zip"),
+        "cosplay/Mirelle/Starfall Bunny/[Lumen Studio] Mirelle - Starfall Bunny - +ver.zip"
+    );
+    // Alone, "S Ver" is part of its set's name; "Harbor" alone is no set.
+    assert_eq!(
+        at("Mirelle - Harbor Night S Ver.zip"),
+        "cosplay/Mirelle/Harbor Night S Ver/Mirelle - Harbor Night S Ver.zip"
+    );
+    assert_eq!(
+        at("Mirelle - Harbor Lights.zip"),
+        "cosplay/Mirelle/Harbor Lights/Mirelle - Harbor Lights.zip"
+    );
+    // Both would be "Mirelle - Moon Maid.zip": each keeps its own.
+    assert_eq!(
+        at("Mirelle - Moon Maid (2).zip"),
+        "cosplay/Mirelle/Moon Maid/Mirelle - Moon Maid (2).zip"
+    );
+    drop(c);
+
+    // The plain set arrives: "S Ver" becomes the other's variant.
+    cbz(&lib.join("cosplay/Mirelle - Harbor Night.zip"), 9);
+    koma::scan::walk(
+        lib,
+        &paths.data,
+        &mut Catalog::open(&paths.data.join("koma.db")).unwrap(),
+    )
+    .unwrap();
+    let c = Catalog::open(&paths.data.join("koma.db")).unwrap();
+    let to = targets(&c);
+    assert_eq!(
+        to["Mirelle - Harbor Night S Ver.zip"],
+        "cosplay/Mirelle/Harbor Night/Mirelle - Harbor Night - S Ver.zip"
+    );
+    assert_eq!(
+        to["Mirelle - Harbor Night.zip"],
+        "cosplay/Mirelle/Harbor Night/Mirelle - Harbor Night.zip"
+    );
     let _ = fs::remove_dir_all(&root);
 }
