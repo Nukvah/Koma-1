@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Move volumes · Koma-1 UI</title>
+<!-- Static export of the design canvas (1440×1000). -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#EDEEF2;text-decoration:none}a:hover{color:#B4C0FF}
+</style>
+</head>
+<body>
+<div style="position: relative; min-height: 100vh; background: #0B0C10; color: #EDEEF2; font-family: 'Inter Tight', system-ui, sans-serif; font-size: 14px; padding-bottom: 120px; box-sizing: border-box">
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px 24px; padding: 20px 40px; border-bottom: 1px solid #1C1F27">
+<a href="#" style="display: flex; align-items: center; gap: 8px; color: #9097A3"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m15 5-7 7 7 7"></path></svg>Harbor of Lanterns</a>
+<span style="flex: 1 1 300px"><b style="display: block; font-size: 22px; font-weight: 700; letter-spacing: -0.02em">Move 3 volumes</b><span style="color: #9097A3; font-size: 13px">Volumes 8, 9 and 10 of Harbor of Lanterns</span></span>
+<nav aria-label="Steps" style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 13px"><span style="display: flex; align-items: center; gap: 8px; color: #9097A3; font-weight: 500"><span style="width: 24px; height: 24px; border-radius: 50%; background: #1E2A22; color: #5DD39E; display: grid; place-items: center; font-size: 12px; font-weight: 700">✓</span>Choose</span><span style="color: #3A3F4D">—</span><span style="display: flex; align-items: center; gap: 8px; color: #9097A3; font-weight: 500"><span style="width: 24px; height: 24px; border-radius: 50%; background: #1E2A22; color: #5DD39E; display: grid; place-items: center; font-size: 12px; font-weight: 700">✓</span>Where to</span><span style="color: #3A3F4D">—</span><span style="display: flex; align-items: center; gap: 8px; color: #EDEEF2; font-weight: 600"><span style="width: 24px; height: 24px; border-radius: 50%; background: #8EA2FF; color: #0B0C10; display: grid; place-items: center; font-size: 12px; font-weight: 700">3</span>Check the plan</span></nav>
+</header>
+<main style="max-width: 1240px; margin: 0 auto; padding: 28px 40px; display: flex; flex-direction: column; gap: 20px">
+
+<div style="display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start">
+<section aria-label="Where to" style="flex: 1 1 360px; border-radius: 24px; background: #15171D; padding: 22px; display: flex; flex-direction: column; gap: 16px">
+<h2 style="margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.01em">Where to</h2>
+<div role="group" aria-label="Library" style="display: flex; flex-wrap: wrap; gap: 6px">
+<button aria-pressed="true" style="height: 36px; padding: 0 14px; border-radius: 999px; border: 0; background: #EDEEF2; color: #0B0C10; font: 600 13px 'Inter Tight', sans-serif; display: inline-flex; align-items: center; gap: 8px"><span style="width: 7px; height: 7px; border-radius: 50%; background: #FF8A65"></span>Manga</button>
+<button aria-pressed="false" style="height: 36px; padding: 0 14px; border-radius: 999px; border: 0; background: #232631; color: #EDEEF2; font: 500 13px 'Inter Tight', sans-serif">Comics</button>
+<button aria-pressed="false" style="height: 36px; padding: 0 14px; border-radius: 999px; border: 0; background: #232631; color: #EDEEF2; font: 500 13px 'Inter Tight', sans-serif">Webtoon</button>
+<button aria-pressed="false" style="height: 36px; padding: 0 14px; border-radius: 999px; border: 0; background: #232631; color: #EDEEF2; font: 500 13px 'Inter Tight', sans-serif">~mira</button>
+</div>
+<label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #C9CDD6">Collection<select style="height: 44px; padding: 0 14px; border-radius: 12px; border: 1px solid #2A2E39; background: #0F1116; color: #EDEEF2; font: 15px 'Inter Tight', sans-serif"><option>Moonforge</option><option>None (straight in Manga)</option><option>Seinen picks</option></select></label>
+<label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #C9CDD6">Series<input type="search" placeholder="Find a series" value="harbor" style="height: 44px; padding: 0 14px; border-radius: 12px; border: 1px solid #2A2E39; background: #0F1116; color: #EDEEF2; font: 15px 'Inter Tight', sans-serif"></label>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<label style="display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 14px; background: #1A1D25; box-shadow: inset 0 0 0 2px #8EA2FF; cursor: pointer">
+<input type="radio" name="to" checked style="accent-color: #8EA2FF; width: 18px; height: 18px">
+<span style="width: 30px; height: 44px; border-radius: 6px; background: #355876"></span>
+<span style="flex: 1; min-width: 0"><b style="display: block; font-weight: 600">Harbor of Lanterns · Deluxe</b><span style="color: #9097A3; font-size: 13px">Moonforge · 6 volumes</span></span></label>
+<label style="display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 14px; background: #15171D; cursor: pointer">
+<input type="radio" name="to"  style="accent-color: #8EA2FF; width: 18px; height: 18px">
+<span style="width: 30px; height: 44px; border-radius: 6px; background: #2E4A62"></span>
+<span style="flex: 1; min-width: 0"><b style="display: block; font-weight: 600">Harbor of Lanterns</b><span style="color: #9097A3; font-size: 13px">Moonforge · 12 volumes · where they are now</span></span></label>
+<label style="display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 14px; background: #15171D; border: 1px dashed #3A3F4D; cursor: pointer"><input type="radio" name="to" style="accent-color: #8EA2FF; width: 18px; height: 18px"><span style="flex: 1">New series named <input value="Harbor of Lanterns · Extras" aria-label="New series name" style="height: 44px; padding: 0 14px; border-radius: 12px; border: 1px solid #2A2E39; background: #0F1116; color: #EDEEF2; font: 15px 'Inter Tight', sans-serif; height: 36px; margin-top: 6px; width: 100%; box-sizing: border-box"></span></label>
+</div>
+</section>
+
+<section aria-label="The plan" style="flex: 999 1 560px; min-width: 0; border-radius: 24px; background: #15171D; padding: 22px; padding-bottom: 12px">
+<div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; margin-bottom: 8px"><h2 style="margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; flex: 1">The plan <span style="color: #9097A3; font-size: 13px; font-weight: 400">· a dry run, nothing has moved yet</span></h2><span style="color: #9097A3; font-size: 13px">3 files · 588 MB · same drive, instant</span></div>
+<div style="display: grid; grid-template-columns: minmax(0, 1fr) 28px minmax(0, 1fr); gap: 12px; padding: 6px 4px; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: #9097A3; font-weight: 600"><span>Now</span><span></span><span>After</span></div>
+<div style="padding: 14px 4px; border-top: 1px solid #22252E">
+<div style="display: grid; grid-template-columns: minmax(0, 1fr) 28px minmax(0, 1fr); gap: 12px; align-items: center">
+<code style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12.5px; color: #C9CDD6; overflow-wrap: anywhere">manga/Moonforge/Harbor of Lanterns/Harbor of Lanterns - Vol. 08.cbz</code><span style="color: #8EA2FF; text-align: center">→</span><code style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12.5px; overflow-wrap: anywhere"><span style="color: #9097A3">manga/Moonforge/Harbor of Lanterns · Deluxe/</span><span style="background: rgba(142,162,255,.22); color: #D4DBFF; border-radius: 3px; padding: 0 2px">Harbor of Lanterns - Vol. 08.cbz</span></code>
+</div></div>
+<div style="padding: 14px 4px; border-top: 1px solid #22252E">
+<div style="display: grid; grid-template-columns: minmax(0, 1fr) 28px minmax(0, 1fr); gap: 12px; align-items: center">
+<code style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12.5px; color: #C9CDD6; overflow-wrap: anywhere">manga/Moonforge/Harbor of Lanterns/Harbor of Lanterns - Vol. 09.cbz</code><span style="color: #E8C468; text-align: center">→</span><code style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12.5px; overflow-wrap: anywhere"><span style="color: #9097A3">manga/Moonforge/Harbor of Lanterns · Deluxe/</span><span style="background: rgba(142,162,255,.22); color: #D4DBFF; border-radius: 3px; padding: 0 2px">Harbor of Lanterns - Vol. 09 (2).cbz</span></code>
+</div><div style="margin-top: 10px; padding: 12px 14px; border-radius: 14px; background: #2A2416; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px">
+<span style="flex: 1 1 100%; color: #F2DFA6; font-size: 13px"><b>A file of that name is already there.</b> Choose for this one:</span>
+<label style="display: flex; align-items: center; gap: 8px; cursor: pointer"><input type="radio" name="clash" checked style="accent-color: #E8C468; width: 18px; height: 18px">Keep both, name it <code style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12.5px; color: #F2DFA6">… Vol. 09 (2).cbz</code></label>
+<label style="display: flex; align-items: center; gap: 8px; cursor: pointer"><input type="radio" name="clash" style="accent-color: #E8C468; width: 18px; height: 18px">Skip this file</label>
+</div></div>
+<div style="padding: 14px 4px; border-top: 1px solid #22252E">
+<div style="display: grid; grid-template-columns: minmax(0, 1fr) 28px minmax(0, 1fr); gap: 12px; align-items: center">
+<code style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12.5px; color: #C9CDD6; overflow-wrap: anywhere">manga/Moonforge/Harbor of Lanterns/Harbor of Lanterns - Vol. 10.cbz</code><span style="color: #8EA2FF; text-align: center">→</span><code style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12.5px; overflow-wrap: anywhere"><span style="color: #9097A3">manga/Moonforge/Harbor of Lanterns · Deluxe/</span><span style="background: rgba(142,162,255,.22); color: #D4DBFF; border-radius: 3px; padding: 0 2px">Harbor of Lanterns - Vol. 10.cbz</span></code>
+</div></div>
+<p style="margin: 10px 4px 0; color: #9097A3; font-size: 13px">Progress, details and edits go with the books. One journaled change: Undo stays on the series page and in Jobs while the files are as it leaves them.</p>
+</section>
+</div>
+
+</main>
+<div role="toolbar" aria-label="Actions" style="position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); width: min(1160px, calc(100% - 48px)); box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 12px 12px 22px; border-radius: 24px; background: rgba(21,23,29,.95); backdrop-filter: blur(20px); border: 1px solid #2A2E39; box-shadow: 0 20px 60px rgba(0,0,0,.5)">
+<span style="flex: 1 1 260px"><b>3 volumes</b> <span style="color: #9097A3; font-size: 13px">from Harbor of Lanterns · 1 clash decided</span></span>
+<button style="height: 42px; padding: 0 16px; border-radius: 999px; border: 0; background: #232631; color: #EDEEF2; font: 500 14px 'Inter Tight', sans-serif; display: inline-flex; align-items: center; gap: 8px">Back to selection</button>
+<button style="height: 42px; padding: 0 18px; border-radius: 999px; border: 0; background: #8EA2FF; color: #0B0C10; font: 600 14px 'Inter Tight', sans-serif; display: inline-flex; align-items: center; gap: 8px">Move 3 volumes</button>
+</div>
+</div>
+</body>
+</html>

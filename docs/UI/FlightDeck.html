@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Library · Flight Deck II · Koma-1 UI</title>
+<!-- Static export of the design canvas (1440×1360). -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#D6DCE1;text-decoration:none}a:hover{color:#F2A33A}
+</style>
+</head>
+<body>
+<div style="min-height: 100vh; background: #0F1215; color: #D6DCE1; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 13px">
+<header style="display: flex; flex-wrap: wrap; border-bottom: 1px solid #2A313A; min-height: 52px">
+<a href="#" style="width: 248px; box-sizing: border-box; padding: 0 20px; display: flex; align-items: center; gap: 10px; border-right: 1px solid #2A313A; font-weight: 700; letter-spacing: .08em"><span style="width: 10px; height: 10px; background: #F2A33A"></span>KOMA-1</a>
+<label style="flex: 1 1 300px; display: flex; align-items: center; gap: 10px; padding: 0 20px; color: #8A949E"><span style="color: #F2A33A">/</span><input type="search" aria-label="Search all libraries" placeholder="search all libraries" style="flex: 1; border: 0; background: transparent; color: #D6DCE1; font: inherit; outline: none; height: 50px"><span>⌘K</span></label>
+<button aria-label="Account menu" style="border: 0; border-left: 1px solid #2A313A; background: transparent; color: #D6DCE1; font: inherit; padding: 0 20px">[M] mira ▾</button>
+</header>
+
+<div style="display: flex; flex-wrap: wrap">
+<nav aria-label="Main" style="flex: 1 1 248px; max-width: 248px; box-sizing: border-box; border-right: 1px solid #2A313A; padding: 20px 0; display: flex; flex-direction: column; gap: 24px">
+<div><p style="margin: 0 20px 8px; color: #8A949E">// go</p>
+<a href="#" style="display: flex; justify-content: space-between; padding: 7px 20px; background: #14181C; color: #F2A33A; box-shadow: inset 2px 0 0 #F2A33A"><span>library</span><span style="color: #8A949E">g l</span></a><a href="#" style="display: flex; justify-content: space-between; padding: 7px 20px; background: transparent; color: #D6DCE1; box-shadow: none"><span>recent</span><span style="color: #8A949E">g r</span></a><a href="#" style="display: flex; justify-content: space-between; padding: 7px 20px; background: transparent; color: #D6DCE1; box-shadow: none"><span>collections</span><span style="color: #8A949E">g c</span></a><a href="#" style="display: flex; justify-content: space-between; padding: 7px 20px; background: transparent; color: #D6DCE1; box-shadow: none"><span>ingest</span><span style="color: #8A949E">g i</span></a><a href="#" style="display: flex; justify-content: space-between; padding: 7px 20px; background: transparent; color: #D6DCE1; box-shadow: none"><span>settings</span><span style="color: #8A949E">g ,</span></a></div>
+<div><p style="margin: 0 20px 8px; color: #8A949E">// libraries</p>
+<a href="#" style="display: block; padding: 6px 20px; color: #F2A33A">▾ manga/ <span style="color: #8A949E">214</span></a>
+<a href="#" style="display: block; padding: 4px 20px 4px 40px">├ reading <span style="color: #8A949E">4</span></a>
+<a href="#" style="display: block; padding: 4px 20px 4px 40px">├ unread <span style="color: #8A949E">131</span></a>
+<a href="#" style="display: block; padding: 4px 20px 4px 40px">└ finished <span style="color: #8A949E">79</span></a>
+<a href="#" style="display: block; padding: 6px 20px">▸ comics/ <span style="color: #8A949E">58</span></a>
+<a href="#" style="display: block; padding: 6px 20px">▸ webtoon/ <span style="color: #8A949E">31</span></a>
+<a href="#" style="display: block; padding: 6px 20px">▸ cosplay/ <span style="color: #8A949E">12</span></a></div>
+<div style="margin: auto 20px 0; padding-top: 14px; border-top: 1px dashed #2A313A; color: #8A949E; line-height: 1.7">ingest <span style="color: #5DD39E">●</span> idle<br>last scan 4m ago · +3</div>
+</nav>
+
+<main style="flex: 999 1 560px; min-width: 0; padding: 24px 28px 64px; box-sizing: border-box">
+<p style="margin: 0 0 16px; color: #8A949E">~/<span style="color: #D6DCE1">manga</span> <span style="color: #F2A33A">▍</span></p>
+<section style="display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 28px">
+<div style="flex: 999 1 520px; min-width: 0; border: 1px solid #2A313A; display: flex; flex-wrap: wrap">
+<div style="width: 220px; padding: 20px; box-sizing: border-box; background-color: #14181C; background-image: radial-gradient(#2A313A 1px, transparent 1.2px); background-size: 6px 6px; border-right: 1px solid #2A313A"><div style="aspect-ratio: 2/3; background: #2E4A62; box-shadow: 6px 6px 0 #F2A33A; position: relative"><span style="position: absolute; left: 0; right: 0; bottom: 0; height: 7px; background: #0F1215"><span style="display: block; width: 57%; height: 7px; background: #F2A33A"></span></span><span style="position: absolute; top: 0; right: 0; background: #F2A33A; color: #0F1215; font-weight: 700; padding: 2px 6px">57%</span></div></div>
+<div style="flex: 1 1 260px; padding: 20px 24px; display: flex; flex-direction: column; gap: 12px; min-width: 0">
+<p style="margin: 0; color: #8A949E">┌ continue</p>
+<h1 style="margin: 0; font-size: 34px; line-height: 1.1; font-weight: 700; letter-spacing: -0.02em">Harbor of Lanterns</h1>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 16px; color: #8A949E"><span>volume <b style="color: #D6DCE1">07 / 12</b></span><span>page <b style="color: #D6DCE1">112 / 196</b></span><span>left <b style="color: #D6DCE1">84 p · ~25 min</b></span><span>dir <b style="color: #D6DCE1">rtl</b></span></div>
+<div style="color: #F2A33A; letter-spacing: 1px">██████████████░░░░░░░░░░</div>
+<div style="display: flex; gap: 10px; flex-wrap: wrap; margin-top: auto"><a href="#" style="background: #F2A33A; color: #0F1215; font-weight: 700; padding: 0 18px; height: 44px; display: inline-flex; align-items: center">[r] read on</a><a href="#" style="border: 1px solid #3A424C; padding: 0 18px; height: 44px; display: inline-flex; align-items: center">[s] series</a></div>
+</div>
+</div>
+<div style="flex: 1 1 280px; border: 1px solid #2A313A; display: flex; flex-direction: column">
+<p style="margin: 0; padding: 10px 16px; border-bottom: 1px solid #2A313A; color: #8A949E">├ also reading</p>
+<a href="#" style="flex: 1; display: flex; gap: 12px; align-items: center; padding: 10px 16px; border-bottom: 1px solid #2A313A"><span style="width: 34px; aspect-ratio: 2/3; background: #24566E"></span><span style="flex: 1; min-width: 0"><span style="display: block">Blue Hour Courier</span><span style="color: #8A949E">v04 · p88</span></span><span style="color: #F2A33A">81%</span></a><a href="#" style="flex: 1; display: flex; gap: 12px; align-items: center; padding: 10px 16px; border-bottom: 1px solid #2A313A"><span style="width: 34px; aspect-ratio: 2/3; background: #6B7F8E"></span><span style="flex: 1; min-width: 0"><span style="display: block">Paper Moon Shrine</span><span style="color: #8A949E">v09 · p61</span></span><span style="color: #F2A33A">34%</span></a><a href="#" style="flex: 1; display: flex; gap: 12px; align-items: center; padding: 10px 16px; border-bottom: 1px solid #2A313A"><span style="width: 34px; aspect-ratio: 2/3; background: #3E5C4A"></span><span style="flex: 1; min-width: 0"><span style="display: block">Moth & Meridian</span><span style="color: #8A949E">v02 · p40</span></span><span style="color: #F2A33A">22%</span></a>
+</div>
+</section>
+
+<div style="display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center; padding: 10px 0; border-top: 1px solid #2A313A; border-bottom: 1px solid #2A313A; margin-bottom: 20px">
+<span><b>214</b> <span style="color: #8A949E">series</span></span>
+<span style="color: #8A949E">sort</span><a href="#" style="color: #F2A33A">title↓</a><a href="#" style="color: #8A949E">added</a><a href="#" style="color: #8A949E">read</a>
+<span style="color: #8A949E">filter</span><a href="#">status:any</a><a href="#">genre:*</a>
+<span style="flex: 1"></span>
+<a href="#" aria-current="true" style="border: 1px solid #F2A33A; color: #F2A33A; padding: 4px 10px">▦ grid</a><a href="#" style="border: 1px solid #2A313A; padding: 4px 10px; color: #8A949E">≡ table</a>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 22px 16px">
+<a href="#" style="display: flex; flex-direction: column; gap: 8px">
+<div style="position: relative; aspect-ratio: 2/3; margin: 6px 6px 0 0"><span style="position: absolute; inset: 0; transform: translate(6px,-6px); border: 1px solid #3A424C; background: #14181C"></span><span style="position: absolute; inset: 0; transform: translate(3px,-3px); border: 1px solid #3A424C; background: #1B2026"></span><span style="position: absolute; inset: 0; background: #5B4B7A; border: 1px solid #3A424C"></span><span style="position: absolute; top: 0; right: 0; background: #0F1215; border: 1px solid #3A424C; padding: 1px 5px">×6</span></div>
+<span style="line-height: 1.45"><span style="display: block">moonforge/</span><span style="color: #8A949E">coll · 6 series</span></span>
+</a>
+
+<a href="#" style="display: flex; flex-direction: column; gap: 8px">
+<div style="position: relative; aspect-ratio: 2/3; background: #2E4A62; opacity: 1; filter: none">
+<span style="position: absolute; top: 0; right: 0; padding: 2px 6px; font-weight: 700; background: #F2A33A; color: #0F1215">57%</span>
+<span style="position: absolute; left: 0; right: 0; bottom: 0; height: 7px; background: #0F1215"><span style="display: block; width: 57%; height: 7px; background: #F2A33A"></span></span>
+</div>
+<span style="line-height: 1.45"><span style="display: block">Harbor of Lanterns</span><span style="color: #8A949E">12 vol · 2.3k p</span></span>
+</a>
+
+<a href="#" style="display: flex; flex-direction: column; gap: 8px">
+<div style="position: relative; aspect-ratio: 2/3; background: #8C3B2E; opacity: 1; filter: none">
+<span style="position: absolute; top: 0; right: 0; padding: 2px 6px; font-weight: 700; background: #D6DCE1; color: #0F1215">NEW</span>
+<span style="position: absolute; left: 0; right: 0; bottom: 0; height: 7px; background: #0F1215"><span style="display: block; width: 0%; height: 7px; background: #F2A33A"></span></span>
+</div>
+<span style="line-height: 1.45"><span style="display: block">Iron Petal</span><span style="color: #8A949E">8 vol · 1.5k p</span></span>
+</a>
+
+<a href="#" style="display: flex; flex-direction: column; gap: 8px">
+<div style="position: relative; aspect-ratio: 2/3; background: #C99A3B; opacity: 0.5; filter: grayscale(1)">
+<span style="position: absolute; top: 0; right: 0; padding: 2px 6px; font-weight: 700; background: #3A424C; color: #D6DCE1">READ</span>
+<span style="position: absolute; left: 0; right: 0; bottom: 0; height: 7px; background: #0F1215"><span style="display: block; width: 100%; height: 7px; background: #F2A33A"></span></span>
+</div>
+<span style="line-height: 1.45"><span style="display: block">The Ninth Kitchen</span><span style="color: #8A949E">21 vol · 4.1k p</span></span>
+</a>
+
+<a href="#" style="display: flex; flex-direction: column; gap: 8px">
+<div style="position: relative; aspect-ratio: 2/3; background: #3E5C4A; opacity: 1; filter: none">
+<span style="position: absolute; top: 0; right: 0; padding: 2px 6px; font-weight: 700; background: #F2A33A; color: #0F1215">22%</span>
+<span style="position: absolute; left: 0; right: 0; bottom: 0; height: 7px; background: #0F1215"><span style="display: block; width: 22%; height: 7px; background: #F2A33A"></span></span>
+</div>
+<span style="line-height: 1.45"><span style="display: block">Moth & Meridian</span><span style="color: #8A949E">5 vol · 960 p</span></span>
+</a>
+
+<a href="#" style="display: flex; flex-direction: column; gap: 8px">
+<div style="position: relative; aspect-ratio: 2/3; background: #5B4B7A; opacity: 1; filter: none">
+
+<span style="position: absolute; left: 0; right: 0; bottom: 0; height: 7px; background: #0F1215"><span style="display: block; width: 0%; height: 7px; background: #F2A33A"></span></span>
+</div>
+<span style="line-height: 1.45"><span style="display: block">Saltwind Academy</span><span style="color: #8A949E">14 vol · 2.7k p</span></span>
+</a>
+
+<a href="#" style="display: flex; flex-direction: column; gap: 8px">
+<div style="position: relative; aspect-ratio: 2/3; background: #24566E; opacity: 1; filter: none">
+<span style="position: absolute; top: 0; right: 0; padding: 2px 6px; font-weight: 700; background: #F2A33A; color: #0F1215">81%</span>
+<span style="position: absolute; left: 0; right: 0; bottom: 0; height: 7px; background: #0F1215"><span style="display: block; width: 81%; height: 7px; background: #F2A33A"></span></span>
+</div>
+<span style="line-height: 1.45"><span style="display: block">Blue Hour Courier</span><span style="color: #8A949E">9 vol · 1.7k p</span></span>
+</a>
+
+<a href="#" style="display: flex; flex-direction: column; gap: 8px">
+<div style="position: relative; aspect-ratio: 2/3; background: #9A6A55; opacity: 1; filter: none">
+<span style="position: absolute; top: 0; right: 0; padding: 2px 6px; font-weight: 700; background: #D6DCE1; color: #0F1215">NEW</span>
+<span style="position: absolute; left: 0; right: 0; bottom: 0; height: 7px; background: #0F1215"><span style="display: block; width: 0%; height: 7px; background: #F2A33A"></span></span>
+</div>
+<span style="line-height: 1.45"><span style="display: block">Glass Orchard</span><span style="color: #8A949E">3 vol · 580 p</span></span>
+</a>
+
+<a href="#" style="display: flex; flex-direction: column; gap: 8px">
+<div style="position: relative; aspect-ratio: 2/3; background: #2A2F38; opacity: 0.5; filter: grayscale(1)">
+<span style="position: absolute; top: 0; right: 0; padding: 2px 6px; font-weight: 700; background: #3A424C; color: #D6DCE1">READ</span>
+<span style="position: absolute; left: 0; right: 0; bottom: 0; height: 7px; background: #0F1215"><span style="display: block; width: 100%; height: 7px; background: #F2A33A"></span></span>
+</div>
+<span style="line-height: 1.45"><span style="display: block">Kuro no Tō</span><span style="color: #8A949E">17 vol · 3.3k p</span></span>
+</a>
+
+<a href="#" style="display: flex; flex-direction: column; gap: 8px">
+<div style="position: relative; aspect-ratio: 2/3; background: #B5523B; opacity: 1; filter: none">
+
+<span style="position: absolute; left: 0; right: 0; bottom: 0; height: 7px; background: #0F1215"><span style="display: block; width: 0%; height: 7px; background: #F2A33A"></span></span>
+</div>
+<span style="line-height: 1.45"><span style="display: block">Signal Fox</span><span style="color: #8A949E">6 vol · 1.1k p</span></span>
+</a>
+
+<a href="#" style="display: flex; flex-direction: column; gap: 8px">
+<div style="position: relative; aspect-ratio: 2/3; background: #6B7F8E; opacity: 1; filter: none">
+<span style="position: absolute; top: 0; right: 0; padding: 2px 6px; font-weight: 700; background: #F2A33A; color: #0F1215">34%</span>
+<span style="position: absolute; left: 0; right: 0; bottom: 0; height: 7px; background: #0F1215"><span style="display: block; width: 34%; height: 7px; background: #F2A33A"></span></span>
+</div>
+<span style="line-height: 1.45"><span style="display: block">Paper Moon Shrine</span><span style="color: #8A949E">11 vol · 2.1k p</span></span>
+</a>
+
+<a href="#" style="display: flex; flex-direction: column; gap: 8px">
+<div style="position: relative; aspect-ratio: 2/3; background: #7A4A2A; opacity: 1; filter: none">
+
+<span style="position: absolute; left: 0; right: 0; bottom: 0; height: 7px; background: #0F1215"><span style="display: block; width: 0%; height: 7px; background: #F2A33A"></span></span>
+</div>
+<span style="line-height: 1.45"><span style="display: block">Ember Cartography</span><span style="color: #8A949E">4 vol · 770 p</span></span>
+</a>
+
+</div>
+<p style="margin: 28px 0 0; color: #8A949E; text-align: center">── 12 of 214 · loading more as you scroll ──</p>
+</main>
+</div>
+</div>
+</body>
+</html>

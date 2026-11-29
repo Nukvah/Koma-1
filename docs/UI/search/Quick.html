@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quick search · Koma-1 UI</title>
+<!-- Static export of the design canvas (1440×900). -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#EDEEF2;text-decoration:none}
+</style>
+</head>
+<body>
+<div style="position: relative; height: 100vh; min-height: 760px; overflow: hidden; background: #0B0C10; color: #EDEEF2; font-family: 'Inter Tight', system-ui, sans-serif; font-size: 14px">
+
+<div aria-hidden="true" style="position: absolute; inset: 0; display: flex; opacity: .5">
+<div style="width: 260px; border-right: 1px solid #1C1F27"></div>
+<div style="flex: 1; padding: 84px 40px">
+<div style="height: 300px; border-radius: 24px; background: #1B2A38"></div>
+<div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 20px; margin-top: 40px"><span style="aspect-ratio: 2/3; border-radius: 12px; background: #2E4A62"></span><span style="aspect-ratio: 2/3; border-radius: 12px; background: #8C3B2E"></span><span style="aspect-ratio: 2/3; border-radius: 12px; background: #C99A3B"></span><span style="aspect-ratio: 2/3; border-radius: 12px; background: #3E5C4A"></span><span style="aspect-ratio: 2/3; border-radius: 12px; background: #5B4B7A"></span><span style="aspect-ratio: 2/3; border-radius: 12px; background: #24566E"></span></div>
+</div>
+</div>
+<div style="position: absolute; inset: 0; background: rgba(5,6,8,.6); backdrop-filter: blur(6px)"></div>
+
+<div role="dialog" aria-label="Search" style="position: absolute; top: 72px; left: 50%; transform: translateX(-50%); width: min(720px, calc(100% - 32px)); border-radius: 26px; background: #15171D; border: 1px solid #2A2E39; box-shadow: 0 30px 90px rgba(0,0,0,.6); overflow: hidden">
+<label style="display: flex; align-items: center; gap: 12px; height: 64px; padding: 0 20px; border-bottom: 1px solid #2A2E39"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8EA2FF" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-4-4"></path></svg><input type="search" aria-label="Search all libraries" value="lantern" style="flex: 1; border: 0; background: transparent; color: #EDEEF2; font: 500 19px 'Inter Tight', sans-serif; outline: none"><span style="height: 30px; padding: 0 10px; border-radius: 8px; background: #232631; color: #C9CDD6; display: inline-flex; align-items: center; font-size: 12px">All libraries ▾</span><kbd style="font: 600 11px inherit; padding: 3px 7px; border-radius: 6px; background: #232631; color: #9097A3">esc</kbd></label>
+
+<div style="padding: 10px; display: flex; flex-direction: column; gap: 4px; max-height: 560px; overflow: hidden">
+<p style="margin: 6px 12px 4px; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: #9097A3; font-weight: 600">Series</p>
+
+<a href="#" aria-selected="true" style="display: flex; align-items: center; gap: 14px; padding: 8px 12px; border-radius: 14px; background: #232631">
+<span style="width: 34px; aspect-ratio: 2/3; border-radius: 6px; background: #2E4A62"></span>
+<span style="flex: 1; min-width: 0"><span style="display: block; font-weight: 600">Harbor of <mark style="background: rgba(142,162,255,.28); color: #EDEEF2; border-radius: 3px; padding: 0 1px">Lantern</mark>s</span><span style="color: #9097A3; font-size: 13px">12 volumes · reading vol 7</span></span>
+<span style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: #9097A3"><span style="width: 7px; height: 7px; border-radius: 50%; background: #FF8A65"></span>Manga</span>
+<kbd style="font: 600 11px inherit; padding: 3px 7px; border-radius: 6px; background: #2A2E39; color: #EDEEF2">↵</kbd>
+</a>
+
+<a href="#" aria-selected="false" style="display: flex; align-items: center; gap: 14px; padding: 8px 12px; border-radius: 14px; background: transparent">
+<span style="width: 34px; aspect-ratio: 2/3; border-radius: 6px; background: #7A4A2A"></span>
+<span style="flex: 1; min-width: 0"><span style="display: block; font-weight: 600">The <mark style="background: rgba(142,162,255,.28); color: #EDEEF2; border-radius: 3px; padding: 0 1px">Lantern</mark> Keeper’s Daughter</span><span style="color: #9097A3; font-size: 13px">4 issues · unread</span></span>
+<span style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: #9097A3"><span style="width: 7px; height: 7px; border-radius: 50%; background: #8EA2FF"></span>Comics</span>
+
+</a>
+
+<a href="#" aria-selected="false" style="display: flex; align-items: center; gap: 14px; padding: 8px 12px; border-radius: 14px; background: transparent">
+<span style="width: 34px; aspect-ratio: 2/3; border-radius: 6px; background: #4F7A78"></span>
+<span style="flex: 1; min-width: 0"><span style="display: block; font-weight: 600"><mark style="background: rgba(142,162,255,.28); color: #EDEEF2; border-radius: 3px; padding: 0 1px">Lantern</mark>s at Low Tide</span><span style="color: #9097A3; font-size: 13px">38 episodes · finished</span></span>
+<span style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: #9097A3"><span style="width: 7px; height: 7px; border-radius: 50%; background: #5DD39E"></span>Webtoon</span>
+
+</a>
+
+
+<p style="margin: 10px 12px 4px; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: #9097A3; font-weight: 600">Volumes</p>
+
+<a href="#" style="display: flex; align-items: center; gap: 14px; padding: 8px 12px; border-radius: 14px">
+<span style="width: 34px; aspect-ratio: 2/3; border-radius: 6px; background: #7A4A2A"></span>
+<span style="flex: 1; min-width: 0"><span style="display: block; font-weight: 500">Ember Cartography · Vol 3: The <mark style="background: rgba(142,162,255,.28); color: #EDEEF2; border-radius: 3px; padding: 0 1px">Lantern</mark> Road</span><span style="color: #9097A3; font-size: 13px">Manga · 186 pages</span></span>
+<span style="font-size: 12px; color: #9097A3">not started</span>
+</a>
+
+<a href="#" style="display: flex; align-items: center; gap: 14px; padding: 8px 12px; border-radius: 14px">
+<span style="width: 34px; aspect-ratio: 2/3; border-radius: 6px; background: #B5523B"></span>
+<span style="flex: 1; min-width: 0"><span style="display: block; font-weight: 500">Signal Fox · Vol 2: <mark style="background: rgba(142,162,255,.28); color: #EDEEF2; border-radius: 3px; padding: 0 1px">Lantern</mark>fish</span><span style="color: #9097A3; font-size: 13px">Manga · 172 pages</span></span>
+<span style="font-size: 12px; color: #9097A3">read</span>
+</a>
+
+
+<p style="margin: 10px 12px 6px; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: #9097A3; font-weight: 600">People, genres and tags</p>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; padding: 0 12px 6px">
+<a href="#" style="height: 34px; padding: 0 12px; border-radius: 999px; background: #1A1D25; display: inline-flex; align-items: center; gap: 8px"><span style="color: #9097A3; font-size: 12px">author</span>Mei <mark style="background: rgba(142,162,255,.28); color: #EDEEF2; border-radius: 3px">Lantern</mark>wood<span style="color: #9097A3; font-size: 12px">6</span></a>
+<a href="#" style="height: 34px; padding: 0 12px; border-radius: 999px; background: #1A1D25; display: inline-flex; align-items: center; gap: 8px"><span style="color: #9097A3; font-size: 12px">tag</span><mark style="background: rgba(142,162,255,.28); color: #EDEEF2; border-radius: 3px">lantern</mark>s<span style="color: #9097A3; font-size: 12px">14</span></a>
+<a href="#" style="height: 34px; padding: 0 12px; border-radius: 999px; background: #1A1D25; display: inline-flex; align-items: center; gap: 8px"><span style="color: #9097A3; font-size: 12px">tag</span>paper <mark style="background: rgba(142,162,255,.28); color: #EDEEF2; border-radius: 3px">lantern</mark> festival<span style="color: #9097A3; font-size: 12px">3</span></a>
+</div>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 12px 20px; border-top: 1px solid #2A2E39; background: #111318; color: #9097A3; font-size: 12px">
+<span><kbd style="font: 600 11px inherit; padding: 2px 6px; border-radius: 5px; background: #232631; color: #EDEEF2">↑ ↓</kbd> move</span>
+<span><kbd style="font: 600 11px inherit; padding: 2px 6px; border-radius: 5px; background: #232631; color: #EDEEF2">↵</kbd> open</span>
+<span><kbd style="font: 600 11px inherit; padding: 2px 6px; border-radius: 5px; background: #232631; color: #EDEEF2">r</kbd> read on</span>
+<span>Try <b style="color: #C9CDD6; font-weight: 600">author:</b> <b style="color: #C9CDD6; font-weight: 600">genre:</b> <b style="color: #C9CDD6; font-weight: 600">tag:</b></span>
+<span style="flex: 1"></span>
+<a href="Results.html" style="color: #B4C0FF; font-weight: 600">All 23 results <kbd style="font: 600 11px inherit; padding: 2px 6px; border-radius: 5px; background: #232631; color: #EDEEF2">⇧↵</kbd></a>
+</div>
+</div>
+</div>
+</body>
+</html>

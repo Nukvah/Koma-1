@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Naming standard · Koma-1 UI</title>
+<!-- Static export of the design canvas (1440×1100). -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#EDEEF2;text-decoration:none}a:hover{color:#B4C0FF}
+</style>
+</head>
+<body>
+<div style="position: relative; min-height: 100vh; background: #0B0C10; color: #EDEEF2; font-family: 'Inter Tight', system-ui, sans-serif; font-size: 14px; padding-bottom: 120px; box-sizing: border-box">
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px 24px; padding: 20px 40px; border-bottom: 1px solid #1C1F27">
+<a href="#" style="display: flex; align-items: center; gap: 8px; color: #9097A3"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m15 5-7 7 7 7"></path></svg>Low Tide Club</a>
+<span style="flex: 1 1 300px"><b style="display: block; font-size: 22px; font-weight: 700; letter-spacing: -0.02em">Naming · Low Tide Club</b><span style="color: #9097A3; font-size: 13px">Webtoon · 61 books</span></span>
+<nav aria-label="Steps" style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 13px"><span style="display: flex; align-items: center; gap: 8px; color: #EDEEF2; font-weight: 600"><span style="width: 24px; height: 24px; border-radius: 50%; background: #8EA2FF; color: #0B0C10; display: grid; place-items: center; font-size: 12px; font-weight: 700">1</span>Check the plan</span><span style="color: #3A3F4D">—</span><span style="display: flex; align-items: center; gap: 8px; color: #9097A3; font-weight: 500"><span style="width: 24px; height: 24px; border-radius: 50%; background: #232631; color: #9097A3; display: grid; place-items: center; font-size: 12px; font-weight: 700">2</span>Rename</span></nav>
+</header>
+<main style="max-width: 1240px; margin: 0 auto; padding: 28px 40px; display: flex; flex-direction: column; gap: 20px">
+
+<section style="border-radius: 24px; background: #15171D; padding: 22px; display: flex; flex-wrap: wrap; gap: 18px; align-items: center">
+<span style="flex: 1 1 520px; min-width: 0"><h2 style="margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; margin-bottom: 8px">The standard</h2>
+<code style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12.5px; font-size: 14px; color: #EDEEF2">(Event) [Circle (Author)] Series - Ch. 003 [EN].cbz</code>
+<span style="display: block; margin-top: 8px; color: #9097A3; font-size: 13px; line-height: 1.5">Each part only when known, from the book’s details or else the series’ other books. Numbers padded to the series’ largest (61 here, so two digits). Only the file name changes: the folder is the series.</span></span>
+<div style="display: flex; flex-wrap: wrap; gap: 8px"><span style="display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px; border-radius: 999px; background: #1A2033; color: #D4DBFF; font-weight: 600">58 <span style="font-weight: 500">to rename</span></span><span style="display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px; border-radius: 999px; background: #1E2A22; color: #9BE6BE; font-weight: 600">1 <span style="font-weight: 500">already named</span></span><span style="display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px; border-radius: 999px; background: #2A2416; color: #F2DFA6; font-weight: 600">2 <span style="font-weight: 500">for the fix-up queue</span></span></div>
+</section>
+
+<section aria-label="Rename plan" style="border-radius: 24px; background: #15171D; padding: 22px; padding-bottom: 10px">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 6px">
+<h2 style="margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; flex: 1">The plan <span style="color: #9097A3; font-size: 13px; font-weight: 400">· a dry run, every row ticked</span></h2>
+<label style="display: flex; align-items: center; gap: 8px; color: #C9CDD6; font-size: 13px"><input type="checkbox" checked style="width: 18px; height: 18px; accent-color: #8EA2FF">All 58</label>
+</div>
+<div style="display: grid; grid-template-columns: 28px minmax(0, 1fr) 24px minmax(0, 1.4fr); gap: 12px; padding: 6px 4px; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: #9097A3; font-weight: 600"><span></span><span>Now</span><span></span><span>New name</span></div>
+<label style="display: grid; grid-template-columns: 28px minmax(0, 1fr) 24px minmax(0, 1.4fr); gap: 12px; align-items: center; padding: 11px 4px; border-top: 1px solid #22252E; cursor: pointer">
+<input type="checkbox" checked aria-label="Rename low_tide_club_001.cbz" style="width: 18px; height: 18px; accent-color: #8EA2FF">
+<code style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12.5px; color: #C9CDD6; overflow-wrap: anywhere">low_tide_club_001.cbz</code><span style="color: #8EA2FF; text-align: center">→</span>
+<code style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12.5px; overflow-wrap: anywhere"><span style="background: rgba(142,162,255,.22); color: #D4DBFF; border-radius: 3px; padding: 0 2px">[Saltmarsh (Nami Oshiro)]</span> Low Tide Club - Ch. <span style="background: rgba(142,162,255,.22); color: #D4DBFF; border-radius: 3px; padding: 0 2px">01</span><span style="background: rgba(142,162,255,.22); color: #D4DBFF; border-radius: 3px; padding: 0 2px"> [EN]</span>.cbz</code></label>
+<label style="display: grid; grid-template-columns: 28px minmax(0, 1fr) 24px minmax(0, 1.4fr); gap: 12px; align-items: center; padding: 11px 4px; border-top: 1px solid #22252E; cursor: pointer">
+<input type="checkbox" checked aria-label="Rename Low Tide Club ep2 [EN].cbz" style="width: 18px; height: 18px; accent-color: #8EA2FF">
+<code style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12.5px; color: #C9CDD6; overflow-wrap: anywhere">Low Tide Club ep2 [EN].cbz</code><span style="color: #8EA2FF; text-align: center">→</span>
+<code style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12.5px; overflow-wrap: anywhere"><span style="background: rgba(142,162,255,.22); color: #D4DBFF; border-radius: 3px; padding: 0 2px">[Saltmarsh (Nami Oshiro)]</span> Low Tide Club - Ch. <span style="background: rgba(142,162,255,.22); color: #D4DBFF; border-radius: 3px; padding: 0 2px">02</span><span> [EN]</span>.cbz</code></label>
+<label style="display: grid; grid-template-columns: 28px minmax(0, 1fr) 24px minmax(0, 1.4fr); gap: 12px; align-items: center; padding: 11px 4px; border-top: 1px solid #22252E; cursor: pointer">
+<input type="checkbox" checked aria-label="Rename LTC - 03 (digital).cbz" style="width: 18px; height: 18px; accent-color: #8EA2FF">
+<code style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12.5px; color: #C9CDD6; overflow-wrap: anywhere">LTC - 03 (digital).cbz</code><span style="color: #8EA2FF; text-align: center">→</span>
+<code style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12.5px; overflow-wrap: anywhere"><span style="background: rgba(142,162,255,.22); color: #D4DBFF; border-radius: 3px; padding: 0 2px">[Saltmarsh (Nami Oshiro)]</span> Low Tide Club - Ch. <span style="background: rgba(142,162,255,.22); color: #D4DBFF; border-radius: 3px; padding: 0 2px">03</span><span style="background: rgba(142,162,255,.22); color: #D4DBFF; border-radius: 3px; padding: 0 2px"> [EN]</span>.cbz</code></label>
+<label style="display: grid; grid-template-columns: 28px minmax(0, 1fr) 24px minmax(0, 1.4fr); gap: 12px; align-items: center; padding: 11px 4px; border-top: 1px solid #22252E; cursor: pointer">
+<input type="checkbox" checked aria-label="Rename Low Tide Club 10.5.cbz" style="width: 18px; height: 18px; accent-color: #8EA2FF">
+<code style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12.5px; color: #C9CDD6; overflow-wrap: anywhere">Low Tide Club 10.5.cbz</code><span style="color: #8EA2FF; text-align: center">→</span>
+<code style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12.5px; overflow-wrap: anywhere"><span style="background: rgba(142,162,255,.22); color: #D4DBFF; border-radius: 3px; padding: 0 2px">[Saltmarsh (Nami Oshiro)]</span> Low Tide Club - Ch. <span style="background: rgba(142,162,255,.22); color: #D4DBFF; border-radius: 3px; padding: 0 2px">10.5</span><span style="background: rgba(142,162,255,.22); color: #D4DBFF; border-radius: 3px; padding: 0 2px"> [EN]</span>.cbz<span style="font-family: 'Inter Tight', sans-serif; color: #9097A3"> · keeps its decimal</span></code></label>
+<div style="display: grid; grid-template-columns: 28px minmax(0, 1fr) 24px minmax(0, 1.4fr); gap: 12px; align-items: center; padding: 11px 4px; border-top: 1px solid #22252E; color: #9097A3">
+<span style="text-align: center">✓</span><code style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12.5px; grid-column: span 3; overflow-wrap: anywhere">[Saltmarsh (Nami Oshiro)] Low Tide Club - Ch. 11 [EN].cbz <span style="font-family: 'Inter Tight', sans-serif">· already named</span></code></div>
+<div style="padding: 10px 4px; border-top: 1px solid #22252E; color: #9097A3; font-size: 13px">… 54 more renames</div>
+<p style="margin: 14px 4px 4px; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: #9097A3; font-weight: 600">Not renamed: to the fix-up queue</p>
+<div style="display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 12px 4px; border-top: 1px solid #22252E">
+<span style="width: 22px; height: 22px; border-radius: 50%; background: #2A2416; color: #E8C468; display: grid; place-items: center; font-size: 12px; font-weight: 700">!</span>
+<span style="min-width: 0"><code style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12.5px; color: #C9CDD6; overflow-wrap: anywhere">low tide club extra.cbz</code><span style="display: block; color: #E8C468; font-size: 13px; margin-top: 2px">No number, in a series of several books</span></span>
+<a href="#" style="height: 42px; padding: 0 16px; border-radius: 999px; border: 0; background: #232631; color: #EDEEF2; font: 500 14px 'Inter Tight', sans-serif; display: inline-flex; align-items: center; gap: 8px; height: 36px">Fix up</a></div>
+<div style="display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 12px 4px; border-top: 1px solid #22252E">
+<span style="width: 22px; height: 22px; border-radius: 50%; background: #2A2416; color: #E8C468; display: grid; place-items: center; font-size: 12px; font-weight: 700">!</span>
+<span style="min-width: 0"><code style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12.5px; color: #C9CDD6; overflow-wrap: anywhere">Low Tide Club 42 (fixed).cbz</code><span style="display: block; color: #E8C468; font-size: 13px; margin-top: 2px">Would get the same name as Ch. 42, which is already there</span></span>
+<a href="#" style="height: 42px; padding: 0 16px; border-radius: 999px; border: 0; background: #232631; color: #EDEEF2; font: 500 14px 'Inter Tight', sans-serif; display: inline-flex; align-items: center; gap: 8px; height: 36px">Fix up</a></div>
+</section>
+
+<p style="margin: 0; padding: 14px 18px; border-radius: 18px; background: #15171D; color: #C9CDD6; font-size: 13px; line-height: 1.5">What a rename writes is also kept as each book’s details, so a later scan reads the same. In a cosplay library there is no plan to ask for: the worker keeps sets tidy as <code style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12.5px">Cosplayer / Set / variant</code> by itself, and lists each tidy in Jobs with Undo.</p>
+
+</main>
+<div role="toolbar" aria-label="Actions" style="position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); width: min(1160px, calc(100% - 48px)); box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 12px 12px 22px; border-radius: 24px; background: rgba(21,23,29,.95); backdrop-filter: blur(20px); border: 1px solid #2A2E39; box-shadow: 0 20px 60px rgba(0,0,0,.5)">
+<span style="flex: 1 1 260px"><b>58 of 58 renames ticked</b> <span style="color: #9097A3; font-size: 13px">· one journaled change with Undo</span></span>
+<a href="#" style="height: 42px; padding: 0 16px; border-radius: 999px; border: 0; background: #232631; color: #EDEEF2; font: 500 14px 'Inter Tight', sans-serif; display: inline-flex; align-items: center; gap: 8px">Fix-up queue · 2</a>
+<button style="height: 42px; padding: 0 18px; border-radius: 999px; border: 0; background: #8EA2FF; color: #0B0C10; font: 600 14px 'Inter Tight', sans-serif; display: inline-flex; align-items: center; gap: 8px">Rename 58 files</button>
+</div>
+</div>
+</body>
+</html>

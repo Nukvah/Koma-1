@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reader · thumbnails and settings · Koma-1 UI</title>
+<!-- Static export of the design canvas (1440×900). -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#EDEEF2;text-decoration:none}a:hover{color:#B4C0FF}
+</style>
+</head>
+<body>
+<div style="position: relative; height: 100vh; min-height: 720px; overflow: hidden; background: #050608; color: #EDEEF2; font-family: 'Inter Tight', system-ui, sans-serif; font-size: 14px; display: flex; justify-content: center; align-items: center">
+
+<div role="img" aria-label="Page 112" style="height: 100%; aspect-ratio: 2/3; max-width: 100%; background: #EFEBE2; box-sizing: border-box; padding: 4%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: 1fr 1.4fr 1fr; gap: 2.5%; opacity: .55">
+<span style="border: 3px solid #1B1B1B; background: #FFFFFF"></span><span style="grid-row: span 2; border: 3px solid #1B1B1B; background: #FFFFFF"></span><span style="border: 3px solid #1B1B1B; background: #FFFFFF"></span><span style="grid-column: span 2; border: 3px solid #1B1B1B; background: #FFFFFF"></span>
+</div>
+
+<aside aria-label="Reading settings" style="position: absolute; top: 16px; right: 16px; bottom: 200px; width: min(380px, calc(100% - 32px)); box-sizing: border-box; overflow: auto; padding: 22px; border-radius: 28px; background: rgba(21,23,29,.94); backdrop-filter: blur(20px); box-shadow: 0 20px 60px rgba(0,0,0,.5); display: flex; flex-direction: column; gap: 22px">
+<div style="display: flex; align-items: center; gap: 10px"><h2 style="margin: 0; flex: 1; font-size: 20px; font-weight: 700; letter-spacing: -0.02em">Reading</h2><button aria-label="Close settings" style="width: 40px; height: 40px; border: 0; border-radius: 12px; background: #232631; color: #EDEEF2; font: 600 16px inherit">✕</button></div>
+
+<div><p style="margin: 0 0 10px; font-size: 12px; font-weight: 600; color: #9097A3; letter-spacing: .06em; text-transform: uppercase">Page mode</p>
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px">
+
+<a href="#" style="display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px 4px; border-radius: 16px; background: #232631; box-shadow: inset 0 0 0 2px #8EA2FF; font-size: 12px; font-weight: 600"><span style="height: 30px; display: flex; gap: 2px; align-items: center">
+<span style="width: 14px; height: 22px; border-radius: 3px; background: #8EA2FF"></span><span style="width: 14px; height: 22px; border-radius: 3px; background: #8EA2FF"></span></span>Auto</a>
+
+<a href="#" style="display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px 4px; border-radius: 16px; background: #1A1D25; box-shadow: none; font-size: 12px; font-weight: 600"><span style="height: 30px; display: flex; gap: 2px; align-items: center">
+<span style="width: 16px; height: 26px; border-radius: 3px; background: #C9CDD6"></span></span>Single</a>
+
+<a href="#" style="display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px 4px; border-radius: 16px; background: #1A1D25; box-shadow: none; font-size: 12px; font-weight: 600"><span style="height: 30px; display: flex; gap: 2px; align-items: center">
+<span style="width: 13px; height: 22px; border-radius: 3px; background: #C9CDD6"></span><span style="width: 13px; height: 22px; border-radius: 3px; background: #C9CDD6"></span></span>Double</a>
+
+<a href="#" style="display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px 4px; border-radius: 16px; background: #1A1D25; box-shadow: none; font-size: 12px; font-weight: 600"><span style="height: 30px; display: flex; gap: 2px; align-items: center">
+<span style="width: 12px; height: 30px; border-radius: 3px; background: #C9CDD6"></span></span>Strip</a>
+
+</div></div>
+
+<div><p style="margin: 0 0 10px; font-size: 12px; font-weight: 600; color: #9097A3; letter-spacing: .06em; text-transform: uppercase">Fit</p>
+<div role="group" aria-label="Fit" style="display: flex; padding: 4px; border-radius: 14px; background: #0F1116"><a href="#" aria-current="true" style="flex: 1; text-align: center; padding: 9px; border-radius: 10px; background: #2A2E39; font-weight: 600">Page</a><a href="#" style="flex: 1; text-align: center; padding: 9px; color: #9097A3">Width</a><a href="#" style="flex: 1; text-align: center; padding: 9px; color: #9097A3">Height</a></div></div>
+
+<div><p style="margin: 0 0 10px; font-size: 12px; font-weight: 600; color: #9097A3; letter-spacing: .06em; text-transform: uppercase">Direction</p>
+<div role="group" aria-label="Direction" style="display: flex; padding: 4px; border-radius: 14px; background: #0F1116"><a href="#" aria-current="true" style="flex: 1; text-align: center; padding: 9px; border-radius: 10px; background: #8EA2FF; color: #0B0C10; font-weight: 600">← Right to left</a><a href="#" style="flex: 1; text-align: center; padding: 9px; color: #9097A3">Left to right →</a></div></div>
+
+<label style="display: flex; align-items: center; gap: 12px; padding: 14px; border-radius: 16px; background: #1A1D25"><span style="flex: 1"><b style="display: block; font-weight: 600">Shift by one page</b><span style="color: #9097A3; font-size: 12px">For spreads that start on the wrong side · s</span></span><input type="checkbox" style="width: 22px; height: 22px; accent-color: #8EA2FF"></label>
+
+<div><p style="margin: 0 0 10px; font-size: 12px; font-weight: 600; color: #9097A3; letter-spacing: .06em; text-transform: uppercase">Background</p>
+<div style="display: flex; gap: 10px">
+<button aria-pressed="true" style="flex: 1; height: 48px; border-radius: 14px; border: 2px solid #8EA2FF; background: #000000; color: #EDEEF2; font: 600 13px inherit">Black</button>
+<button aria-pressed="false" style="flex: 1; height: 48px; border-radius: 14px; border: 2px solid #2A2E39; background: #1B1E26; color: #EDEEF2; font: 600 13px inherit">Dim</button>
+<button aria-pressed="false" style="flex: 1; height: 48px; border-radius: 14px; border: 2px solid #2A2E39; background: #E9E5DC; color: #1E1F24; font: 600 13px inherit">Paper</button>
+</div></div>
+
+<p style="margin: auto 0 0; padding: 12px 14px; border-radius: 14px; background: #1A1D25; color: #C9CDD6; font-size: 13px">Saved for <b style="color: #EDEEF2">Harbor of Lanterns</b> on every device.</p>
+</aside>
+
+<div style="position: absolute; left: 16px; right: 16px; bottom: 16px; box-sizing: border-box; padding: 16px 18px; border-radius: 24px; background: rgba(21,23,29,.94); backdrop-filter: blur(20px); box-shadow: 0 10px 40px rgba(0,0,0,.45)">
+<div style="display: flex; align-items: center; gap: 12px; margin-bottom: 12px"><b style="font-weight: 600">Pages</b><span style="color: #9097A3; font-size: 13px">Volume 7 · 196 pages</span><span style="flex: 1"></span><a href="#" style="font-size: 13px; color: #B4C0FF">Jump to chapter ▾</a></div>
+<div style="display: flex; flex-direction: row-reverse; gap: 10px; overflow-x: auto; padding: 4px 2px 6px">
+
+<a href="#" aria-current="false" style="flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 11px; color: #9097A3; font-variant-numeric: tabular-nums"><span style="width: 70px; aspect-ratio: 2/3; border-radius: 8px; background: #EFEBE2; padding: 6px; box-sizing: border-box; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; opacity: 0.55; box-shadow: none"><span style="border: 1.5px solid #1B1B1B; grid-column: auto"></span><span style="border: 1.5px solid #1B1B1B"></span><span style="border: 1.5px solid #1B1B1B"></span></span>106</a>
+
+<a href="#" aria-current="false" style="flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 11px; color: #9097A3; font-variant-numeric: tabular-nums"><span style="width: 70px; aspect-ratio: 2/3; border-radius: 8px; background: #EFEBE2; padding: 6px; box-sizing: border-box; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; opacity: 0.55; box-shadow: none"><span style="border: 1.5px solid #1B1B1B; grid-column: auto"></span><span style="border: 1.5px solid #1B1B1B"></span><span style="border: 1.5px solid #1B1B1B"></span></span>107</a>
+
+<a href="#" aria-current="false" style="flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 11px; color: #9097A3; font-variant-numeric: tabular-nums"><span style="width: 70px; aspect-ratio: 2/3; border-radius: 8px; background: #EFEBE2; padding: 6px; box-sizing: border-box; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; opacity: 0.55; box-shadow: none"><span style="border: 1.5px solid #1B1B1B; grid-column: span 2"></span><span style="border: 1.5px solid #1B1B1B"></span><span style="border: 1.5px solid #1B1B1B"></span></span>108</a>
+
+<a href="#" aria-current="false" style="flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 11px; color: #9097A3; font-variant-numeric: tabular-nums"><span style="width: 70px; aspect-ratio: 2/3; border-radius: 8px; background: #EFEBE2; padding: 6px; box-sizing: border-box; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; opacity: 0.55; box-shadow: none"><span style="border: 1.5px solid #1B1B1B; grid-column: auto"></span><span style="border: 1.5px solid #1B1B1B"></span><span style="border: 1.5px solid #1B1B1B"></span></span>109</a>
+
+<a href="#" aria-current="false" style="flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 11px; color: #9097A3; font-variant-numeric: tabular-nums"><span style="width: 70px; aspect-ratio: 2/3; border-radius: 8px; background: #EFEBE2; padding: 6px; box-sizing: border-box; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; opacity: 0.55; box-shadow: none"><span style="border: 1.5px solid #1B1B1B; grid-column: auto"></span><span style="border: 1.5px solid #1B1B1B"></span><span style="border: 1.5px solid #1B1B1B"></span></span>110</a>
+
+<a href="#" aria-current="false" style="flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 11px; color: #9097A3; font-variant-numeric: tabular-nums"><span style="width: 70px; aspect-ratio: 2/3; border-radius: 8px; background: #EFEBE2; padding: 6px; box-sizing: border-box; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; opacity: 0.55; box-shadow: none"><span style="border: 1.5px solid #1B1B1B; grid-column: span 2"></span><span style="border: 1.5px solid #1B1B1B"></span><span style="border: 1.5px solid #1B1B1B"></span></span>111</a>
+
+<a href="#" aria-current="page" style="flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 11px; color: #EDEEF2; font-variant-numeric: tabular-nums"><span style="width: 70px; aspect-ratio: 2/3; border-radius: 8px; background: #EFEBE2; padding: 6px; box-sizing: border-box; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; opacity: 1; box-shadow: 0 0 0 3px #8EA2FF"><span style="border: 1.5px solid #1B1B1B; grid-column: auto"></span><span style="border: 1.5px solid #1B1B1B"></span><span style="border: 1.5px solid #1B1B1B"></span></span>112</a>
+
+<a href="#" aria-current="false" style="flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 11px; color: #9097A3; font-variant-numeric: tabular-nums"><span style="width: 70px; aspect-ratio: 2/3; border-radius: 8px; background: #EFEBE2; padding: 6px; box-sizing: border-box; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; opacity: 1; box-shadow: none"><span style="border: 1.5px solid #1B1B1B; grid-column: auto"></span><span style="border: 1.5px solid #1B1B1B"></span><span style="border: 1.5px solid #1B1B1B"></span></span>113</a>
+
+<a href="#" aria-current="false" style="flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 11px; color: #9097A3; font-variant-numeric: tabular-nums"><span style="width: 70px; aspect-ratio: 2/3; border-radius: 8px; background: #EFEBE2; padding: 6px; box-sizing: border-box; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; opacity: 1; box-shadow: none"><span style="border: 1.5px solid #1B1B1B; grid-column: span 2"></span><span style="border: 1.5px solid #1B1B1B"></span><span style="border: 1.5px solid #1B1B1B"></span></span>114</a>
+
+<a href="#" aria-current="false" style="flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 11px; color: #9097A3; font-variant-numeric: tabular-nums"><span style="width: 70px; aspect-ratio: 2/3; border-radius: 8px; background: #EFEBE2; padding: 6px; box-sizing: border-box; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; opacity: 1; box-shadow: none"><span style="border: 1.5px solid #1B1B1B; grid-column: auto"></span><span style="border: 1.5px solid #1B1B1B"></span><span style="border: 1.5px solid #1B1B1B"></span></span>115</a>
+
+<a href="#" aria-current="false" style="flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 11px; color: #9097A3; font-variant-numeric: tabular-nums"><span style="width: 70px; aspect-ratio: 2/3; border-radius: 8px; background: #EFEBE2; padding: 6px; box-sizing: border-box; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; opacity: 1; box-shadow: none"><span style="border: 1.5px solid #1B1B1B; grid-column: auto"></span><span style="border: 1.5px solid #1B1B1B"></span><span style="border: 1.5px solid #1B1B1B"></span></span>116</a>
+
+<a href="#" aria-current="false" style="flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 11px; color: #9097A3; font-variant-numeric: tabular-nums"><span style="width: 70px; aspect-ratio: 2/3; border-radius: 8px; background: #EFEBE2; padding: 6px; box-sizing: border-box; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; opacity: 1; box-shadow: none"><span style="border: 1.5px solid #1B1B1B; grid-column: span 2"></span><span style="border: 1.5px solid #1B1B1B"></span><span style="border: 1.5px solid #1B1B1B"></span></span>117</a>
+
+<a href="#" aria-current="false" style="flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 11px; color: #9097A3; font-variant-numeric: tabular-nums"><span style="width: 70px; aspect-ratio: 2/3; border-radius: 8px; background: #EFEBE2; padding: 6px; box-sizing: border-box; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; opacity: 1; box-shadow: none"><span style="border: 1.5px solid #1B1B1B; grid-column: auto"></span><span style="border: 1.5px solid #1B1B1B"></span><span style="border: 1.5px solid #1B1B1B"></span></span>118</a>
+
+<a href="#" aria-current="false" style="flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 11px; color: #9097A3; font-variant-numeric: tabular-nums"><span style="width: 70px; aspect-ratio: 2/3; border-radius: 8px; background: #EFEBE2; padding: 6px; box-sizing: border-box; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; opacity: 1; box-shadow: none"><span style="border: 1.5px solid #1B1B1B; grid-column: auto"></span><span style="border: 1.5px solid #1B1B1B"></span><span style="border: 1.5px solid #1B1B1B"></span></span>119</a>
+
+</div>
+</div>
+</div>
+</body>
+</html>
