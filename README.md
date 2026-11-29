@@ -1,10 +1,11 @@
 # Koma-1
 
-A self-hosted manga and comics server: one small Rust binary, a plain web
-library and reader, built to stay fast on small hardware.
-Why and how: [MANIFESTO.md](MANIFESTO.md). Contributing: [AGENTS.md](AGENTS.md).
+A self-hosted server for manga, comics, books and cosplay sets: one Rust
+binary, with a web library and reader that should feel instant.
+Where it is going: [DIRECTION.md](DIRECTION.md). Contributing: [AGENTS.md](AGENTS.md).
 
-**Status: Milestone 8 (uploads) in place; M9 (optimize and storage) under way.**
+**Status: the prototype (M0 to M9) is done; its UI is being rebuilt from the
+ground up ([docs/GOALS.md](docs/GOALS.md)).** What it does today:
 `koma worker` indexes a library of CBZ, ZIP, CB7 and EPUB files and photo
 folders into SQLite and keeps it up to date, and `koma serve` shows it in a
 browser: libraries and collections as an endless grid or a sortable table,
@@ -73,5 +74,4 @@ BSD-2-Clause, BSD-3-Clause, Zlib or Unicode-3.0 licence; `cargo deny check` list
 - [docs/development.md](docs/development.md): building, testing, budgets, test libraries
 - [docs/naming.md](docs/naming.md): what Koma-1 reads from file names and metadata files
 - [docs/GOALS.md](docs/GOALS.md): what comes next, the UI rebuild first
-- [docs/prototype/](docs/prototype/README.md): the prototype (M0 to M9), its roadmap and M9's log
-- [docs/design/](docs/design/README.md): UI design
+- [docs/prototype/](docs/prototype/README.md): the prototype (M0 to M9), its roadmap, M9's log and its UI design pages

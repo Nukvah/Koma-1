@@ -1,6 +1,7 @@
 //! M3's exit check, the part a test can hold: a library of 10,000 made-up
-//! series is served in chunks that are each under 15 KiB and work without
-//! JavaScript, linked one to the next from the first to the last. (That it
+//! series is served in chunks linked one to the next from the first to the
+//! last, every series once. Their size is not checked (the UI has no size
+//! budget: DIRECTION.md). (That it
 //! scrolls smoothly with flat memory is measured in a browser: see
 //! docs/development.md.)
 
@@ -11,7 +12,6 @@ use std::time::Duration;
 use koma::catalog::{Catalog, Details, NewBook, Page, Size};
 
 const SERIES: usize = 10_000;
-const MAX_CHUNK: usize = 15 * 1024;
 
 fn get(addr: SocketAddr, path: &str) -> (u16, String) {
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).unwrap();
@@ -103,8 +103,7 @@ async fn ten_thousand_series_in_small_chunks() {
         },
     ));
     tokio::task::spawn_blocking(move || {
-        // Follow the grid from / to the end by its plain links, as a
-        // browser without JavaScript would.
+        // Follow the grid from / to the end by its plain links.
         let t = std::time::Instant::now();
         let mut url = Some("/".to_owned());
         let (mut chunks, mut cards, mut largest) = (0, 0, 0);
@@ -112,7 +111,6 @@ async fn ten_thousand_series_in_small_chunks() {
             let (status, html) = get(addr, &u);
             assert_eq!(status, 200, "{u}");
             largest = largest.max(html.len());
-            assert!(html.len() < MAX_CHUNK, "{u}: {} bytes", html.len());
             assert!(html.contains("<div class=grid data-scroll>"));
             cards += html.matches("<a class=card").count();
             chunks += 1;
@@ -132,7 +130,6 @@ async fn ten_thousand_series_in_small_chunks() {
         while let Some(u) = url {
             let (status, html) = get(addr, &u);
             assert_eq!(status, 200, "{u}");
-            assert!(html.len() < MAX_CHUNK, "{u}: {} bytes", html.len());
             rows += html.matches("<tr><td>").count();
             pages += 1;
             url = rel(&html, "next");

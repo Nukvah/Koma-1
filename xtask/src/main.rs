@@ -2,10 +2,10 @@
 //!
 //! `fixtures` writes a made-up test library of CBZ and CB7 files.
 //!
-//! `budgets` checks the numbers in `budgets.toml`: static asset sizes always,
-//! and with `--image` the container image size, cold start, idle memory,
-//! page latency and the worker's speed on more CPUs of the real image. CI
-//! fails when any budget is exceeded.
+//! `budgets` checks the numbers in `budgets.toml` against the real image:
+//! its size, cold start, idle memory, page latency and the worker's speed on
+//! more CPUs, and shows the UI's speed in a browser. CI fails when any budget
+//! is exceeded. The size of the UI's CSS, JavaScript and pages is not checked.
 
 mod budgets;
 mod docker;
@@ -21,12 +21,11 @@ use budgets::Budgets;
 use report::Report;
 
 const USAGE: &str = "\
-Usage: cargo xtask budgets (--image <tag> | --assets-only)
+Usage: cargo xtask budgets --image <tag>
        cargo xtask fixtures <dir>
 
   --image <tag>   Check every budget against this locally built image
                   (needs Docker; build it with: docker build -t koma:dev .)
-  --assets-only   Check only static asset sizes (no Docker needed)
 
 fixtures writes a made-up library of CBZ and CB7 files for testing and trying koma.
 ";
@@ -62,23 +61,19 @@ fn main() -> ExitCode {
 
 fn budgets_task(args: &[String]) -> Result<bool, String> {
     let image = match args {
-        [flag, tag] if flag == "--image" => Some(tag.as_str()),
-        [flag] if flag == "--assets-only" => None,
+        [flag, tag] if flag == "--image" => tag.as_str(),
         _ => return Err(format!("bad arguments\n\n{USAGE}")),
     };
     let root = workspace_root();
     let budgets = Budgets::load(&root.join("budgets.toml"))?;
 
     let mut report = Report::default();
-    measure::assets(&root, &budgets, &mut report)?;
-    if let Some(image) = image {
-        measure::image(image, &budgets, &mut report)?;
-        measure::throughput(image, &budgets, &mut report)?;
-    }
+    measure::image(image, &budgets, &mut report)?;
+    measure::throughput(image, &budgets, &mut report)?;
 
     print!("\n{}", report.text());
     if let Some(path) = std::env::var_os("GITHUB_STEP_SUMMARY") {
-        report.append_markdown(Path::new(&path), image)?;
+        report.append_markdown(Path::new(&path), Some(image))?;
     }
     Ok(report.passed())
 }

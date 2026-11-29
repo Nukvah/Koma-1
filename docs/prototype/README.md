@@ -2,14 +2,20 @@
 
 Koma-1's first phase, kept as it was when it stopped. Its UI was built for
 the wrong priorities: small pages and scripts first, a document more than an
-app, the 2 CPU / 1 GB floor as the main target. The owner reset them (see
-MANIFESTO.md, "Requirements": the speed of the UI and of every interaction,
-then memory, then size; desktop QHD first, then tablet, then phone), and the
-UI is rebuilt from the ground up. The engine underneath stays.
+app, the 2 CPU / 1 GB floor as the main target. The owner reset them
+([../../DIRECTION.md](../../DIRECTION.md): the speed of the UI and of every
+interaction, then memory, then size; desktop QHD first, then tablet, then
+phone), and the UI is rebuilt from the ground up. The engine underneath stays.
+
+Nothing in this folder binds new work. Its size budgets, its "no JavaScript"
+rules and its manifesto (which is in the `prototype` tag, MANIFESTO.md) are
+history.
 
 - The code as it was: the git tag `prototype` (`git checkout prototype`).
 - [ROADMAP.md](ROADMAP.md): the prototype's milestones, M0 to M13, as planned
   then. M0 to M8 were done; M9 was done but for its waves 3 and 4.
+- [design/](design/README.md): the prototype's UI design pages, made under
+  its size rules.
 - [m9-progress.md](m9-progress.md): M9 wave by wave, with the owner's
   decisions (managed storage, libraries and roles, one file per book,
   takeout, the corrections of wave 2F).

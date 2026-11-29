@@ -4,14 +4,16 @@ What Koma-1 still has to do, after the prototype ([prototype/](prototype/README.
 Not in order and not promised yet, except the first section, which comes
 first. Each becomes a plan with the owner before it is built.
 
-The rules everything is held to are in MANIFESTO.md, "Requirements": the
-speed of the UI and of every interaction, then memory, then size; desktop
-QHD (2560 × 1440) first, then tablet (1600 × 2560), then phone (1216 × 2640).
+The direction is in [../DIRECTION.md](../DIRECTION.md): the speed of the UI
+and of every interaction, then memory, then size; desktop QHD (2560 × 1440)
+first, then tablet (1600 × 2560), then phone (1216 × 2640).
 
 ## First: the UI, from the ground up
 
 - Design pages first, for desktop QHD, approved by the owner before code;
-  then tablet and phone.
+  then tablet and phone. No size limit on CSS, JavaScript or pages, and any
+  tool that makes the UI better and faster is allowed; the prototype's
+  design pages are for reference, not a template.
 - Speed measured in a browser at 2560 × 1440 on every pull request
   (`xtask/speed/speed.cjs`, shown in the budgets report); once the new UI
   exists, its numbers become budgets.

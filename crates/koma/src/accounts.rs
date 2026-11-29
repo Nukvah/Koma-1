@@ -154,7 +154,7 @@ pub const SEEN_EVERY: i64 = 5 * 60;
 /// Most keys one account may keep.
 pub const MAX_KEPT: i64 = 200_000;
 
-/// What an account may do (manifesto, "Managed storage"). One rule under
+/// What an account may do (docs/prototype/m9-progress.md, "Managed storage"). One rule under
 /// them: a shared library is the admin's to keep, a private one its owner's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Role {

@@ -1,5 +1,5 @@
 //! Where uploads wait until the worker files them: `<data>/uploads`, written
-//! only by `koma serve` (docs/design/README.md, "Uploads"). Mount a folder on
+//! only by `koma serve` (docs/prototype/design/README.md, "Uploads"). Mount a folder on
 //! the library's drive there and filing an upload is a rename.
 //!
 //! Each upload is two files: `<id>.part`, the bytes so far, and `<id>.json`,

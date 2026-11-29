@@ -10,7 +10,7 @@
 | `crates/koma-webp` | Lossy WebP encoding: one safe function over libwebp, the only crate allowed `unsafe` |
 | `fuzz` | Fuzz targets for every parser of hostile input (nightly, own lock file) |
 | `xtask` | Project tasks: `cargo xtask budgets`, `cargo xtask fixtures` |
-| `budgets.toml` | Every performance and size budget |
+| `budgets.toml` | The server's budgets: image, memory, latency, worker |
 
 ## Checks
 
@@ -21,21 +21,20 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo deny check                        # licences, advisories, sources
-cargo xtask budgets --assets-only       # asset sizes, no Docker needed
 (cd fuzz && cargo +nightly fuzz run zip_index -- -max_total_time=60)   # and each target
 docker build -t koma:dev . && cargo xtask budgets --image koma:dev
 ```
 
 ## Budgets
 
-[budgets.toml](../budgets.toml) holds every budget: image size, idle memory, time
+[budgets.toml](../budgets.toml) holds the server's budgets: image size, idle memory, time
 to first byte, cold start, and how the worker's speed grows with CPUs. CI builds
 the image on ARM64 and x86_64 and runs `cargo xtask budgets` in a container
 capped at 2 CPUs and 1 GB; any budget exceeded fails the pull request. A budget
 may be raised only with a `Budget change:` line in the pull request saying why.
 
-The size of the CSS, the JavaScript and the pages is shown in the report, not
-judged (size comes last; MANIFESTO, "Requirements"). The UI's speed is measured
+The UI has no size budget: the size of its CSS, JavaScript and pages is not
+checked at all (size comes last: DIRECTION.md). The UI's speed is measured
 in a real browser at 2560 × 1440 and shown too: `xtask/speed/speed.cjs`
 (Playwright), run by `cargo xtask budgets` when `KOMA_SPEED_SCRIPT` names it,
 against the image serving the made-up library: the library's first byte, first
@@ -188,8 +187,7 @@ serving never resizes or transcodes (`koma::variants`):
   kept as they are. While no library's setting was ever changed this check
   costs two lookups.
 - The reader offers AVIF, then WebP, then JPEG through `<picture>`. Covers
-  stay WebP and JPEG: at 240 wide AVIF saves little, and another `<source>`
-  on every card costs the library page's 15 KiB. Its
+  stay WebP and JPEG: at 240 wide AVIF saves little. Its
   script turns pages with the format the browser chose for the first page:
   AVIF if it took AVIF, else WebP where the browser can, else JPEG.
 - Pages are decoded in pure Rust (`image`: JPEG, PNG, WebP, GIF's first frame,
@@ -221,7 +219,7 @@ serving never resizes or transcodes (`koma::variants`):
   a year under the old URLs are never wrong, only old. A page's files of an
   older version are removed when it is made again. Version 2: JPEG through
   jpegli.
-- Pages in parallel (manifesto, principle 10): `variants::run_job` makes
+- Pages in parallel (DIRECTION.md, "Use the whole machine"): `variants::run_job` makes
   `--concurrency` pages at once (by default one per CPU the process may
   use), as many as fit in half its memory, counting twice a page's decoded
   pixels each. Each page is made on one thread, AVIF in one tile, so the
@@ -278,7 +276,7 @@ only reads it.
   every known book, to catch files overwritten in place.
 - A book whose size and modification time haven't changed is skipped; books
   whose files are gone are removed, and empty series with them.
-- Stable ids. Koma-1 keeps the library (manifesto, principle 9) and moves
+- Stable ids. Koma-1 keeps the library (DIRECTION.md, "Your books stay yours") and moves
   books itself, through the journal, which keeps each book's id and date
   added (`books.added`); a series whose last book moves goes with it and
   keeps its id. Nothing is guessed about changes made from outside: the
@@ -445,7 +443,7 @@ is not restored: the worker would have to write accounts.db.
 
 ## Reader
 
-`GET /r/{book}/{n}` (`html::reader`), designed in docs/design/reader*.html,
+`GET /r/{book}/{n}` (`html::reader`), designed in docs/prototype/design/reader*.html,
 with its own `assets/reader/reader.css` and `reader.js`, served at
 content-named URLs like the library's. The page alone fills the window: a
 `<picture>` whose WebP `<source>` and JPEG `srcset` list the page's variants
@@ -557,7 +555,7 @@ whatever the input. The book's CSS and fonts are not kept: every book reads
 in the reader's typography.
 
 **Reading** (`GET /e/{book}/{n}`, `html::epub_chapter`, design
-docs/design/reader-epub.html): a column of text on paper, one chapter a
+docs/prototype/design/reader-epub.html): a column of text on paper, one chapter a
 page, scrolled. The page is complete without JavaScript: where it is (the
 series, the contents at `#toc`, chapter n of N), the chapter, and the
 chapters before and after; the last one leads to the next book in the
@@ -566,7 +564,7 @@ with a Content-Security-Policy that allows only Koma-1's own stylesheets,
 script and pictures: the cleaner is the first wall, this the second.
 `/r/` sends an EPUB to `/e/`.
 
-`assets/epub/epub.js` (budget "EPUB reader JS", loaded only here, in
+`assets/epub/epub.js` (loaded only here, in
 `<head>` so the text is drawn in its size from the start) adds the text's
 size (14 to 28 px), width (narrow, medium, wide) and spacing (tight,
 normal, loose), kept with the account for every book; the bars on a tap or
@@ -600,7 +598,7 @@ Schema 8 is upgraded in place to 9 (the empty index, filled by the next scan).
 ## Accounts
 
 `koma::accounts`, `koma::auth`, `koma::admin`, `koma::pages`; design in
-docs/design (signin, setup, join, account, users, settings).
+docs/prototype/design (signin, setup, join, account, users, settings).
 
 - **accounts.db** (`<data>/accounts.db`, SQLite, WAL) is the only thing
   `koma serve` writes: accounts (name, role, argon2id password), sessions,
@@ -656,7 +654,7 @@ docs/design (signin, setup, join, account, users, settings).
 
 `koma::organise` (plans, the worker's side), `koma::journal` (the
 catalogue's side), `koma::curate` (pages and requests); design in
-docs/design (select, move, jobs, trash, details).
+docs/prototype/design (select, move, jobs, trash, details).
 
 - **One write path.** `koma serve` checks who may make a change
   (`curate::may_organise`: the admin in shared libraries, the owner, by
@@ -706,8 +704,8 @@ docs/design (select, move, jobs, trash, details).
   (takeout, wave 2e, will).
 - **Jobs**: `/jobs` lists changes (the admin sees everyone's, others their
   own), and `GET /jobs/events` streams their state as server-sent events
-  every half second; `assets/curator/curator.js` (budget "Curator pages
-  JS") updates the page from it, and gives select mode shift-click runs.
+  every half second; `assets/curator/curator.js`
+  updates the page from it, and gives select mode shift-click runs.
 - **Progress** on series pages comes from what the account keeps
   (`pos:`, `epos:`): the edge strip and corner tag of each book, “read on”
   to the first one started, and read or unread from select mode.
@@ -746,7 +744,7 @@ docs/design (select, move, jobs, trash, details).
 
 ## Uploads
 
-`koma::drops` plans what a drop becomes (rules in docs/design/README.md, "Uploads"): a pure function of
+`koma::drops` plans what a drop becomes (rules in docs/prototype/design/README.md, "Uploads"): a pure function of
 the dropped paths and sizes, the text of any `metadata.json` or `ComicInfo.xml` among them, where it was
 dropped (a library, a collection or cosplayer, a series or set) and the library's kind. Nothing is read
 from the disk, so the plan the browser shows is the one the worker carries out.
@@ -814,13 +812,11 @@ from the disk, so the plan the browser shows is the one the worker carries out.
 ## Serving
 
 `koma serve` (`koma::serve`) opens the catalogue read-only and renders HTML
-(`koma::html`) with no JavaScript, following docs/design: a top bar, a side
+(`koma::html`), the prototype's UI, following docs/prototype/design: a top bar, a side
 panel (the libraries, the open one with its collections) that folds behind a
 `menu` button on phones (a checkbox and its label), and the page itself. One
 stylesheet, `crates/koma/assets/koma.css`, built into the binary and served
-at a URL named by its content (`html::css_url`), so it is cached for good;
-its size counts against the CSS budget. The reader keeps a few inline rules
-until its own design (M4).
+at a URL named by its content (`html::css_url`), so it is cached for good.
 
 A library page shows its collections as stacked cards first, then its own
 series, `html::PER_PAGE` (24) cards a page. Each card's cover is the first
@@ -830,8 +826,7 @@ itself if it has no variants. Covers are looked up only for the cards on the
 page.
 
 **Infinite scroll** (`assets/library/scroll.js`, the only script outside
-the reader, served like the stylesheet at a content-named URL; budget
-"Library JS", 4 KiB). Near the end of the grid it fetches the next
+the reader, served like the stylesheet at a content-named URL). Near the end of the grid it fetches the next
 `?page=` and appends its cards; there is no other endpoint, and without
 JavaScript the `?page=` links do the same. A card far from view keeps only
 its box, at the height every card has (measured once, so no layout per
@@ -848,8 +843,7 @@ counts books in one pass and looks up people and genres only for the rows
 shown.
 
 M3's exit check: `tests/exit_m3.rs` serves 10,000 made-up series and walks
-every grid chunk (417) and every table page (200) by their plain links:
-each under 15 KiB (the largest grid chunk 9.6 KB), with no JavaScript. In
+every grid chunk (417) and every table page (200) by their plain links. In
 a release build a grid chunk takes about 10 ms and a table page about 20 ms
 end to end. Scrolling through all 10,000 in Chromium (headless, 1400 x 900,
 a distinct cover each) with the script: no long tasks, 56 covers holding an

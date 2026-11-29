@@ -1,4 +1,4 @@
-//! Takeouts (manifesto, "Takeout"; M9, wave 2e): libraries written out as
+//! Takeouts (DIRECTION.md, "Your books stay yours"; M9, wave 2e): libraries written out as
 //! plain files, in ZIP files that any tool opens, and taken back by an
 //! import. Nothing is written on the server: a takeout is only its plan,
 //! kept in accounts.db for 7 days; each chunk is a stored ZIP made while it

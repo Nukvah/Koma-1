@@ -1,4 +1,4 @@
-// Koma-1: adding files (docs/design/upload.html). A drop is read by name
+// Koma-1: adding files (docs/prototype/design/upload.html). A drop is read by name
 // only, the server plans it, and the review sheet shows the plan; nothing is
 // sent before "add". Files go in pieces that resume after a dropped
 // connection; photo folders are sent image by image and packed on the

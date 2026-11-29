@@ -1,4 +1,4 @@
-//! The organising pages (docs/design: select, move, details, trash, jobs):
+//! The organising pages (docs/prototype/design: select, move, details, trash, jobs):
 //! what those who organise see and send. Every change is checked here (who may make
 //! it, where it may go), queued in accounts.db for the worker
 //! ([`crate::organise`]), and waited for a moment, so a quick one shows at
