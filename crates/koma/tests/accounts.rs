@@ -666,6 +666,46 @@ async fn a_user_made_a_guest_loses_and_gets_back_its_libraries() {
                 .contains("mirelle made you a guest on")
         );
         assert!(!home.contains("Harbor Lights"));
+        // Meanwhile the guest may take them out, those libraries only.
+        assert!(home.contains("href=/takeout>take them out</a>"));
+        let page = get("bram", "/takeout").body;
+        assert!(
+            page.contains("kept in the trash since you were made a guest"),
+            "{page}"
+        );
+        assert!(!page.contains("value=\"manga\""));
+        assert_eq!(post("bram", "/takeout", "l=manga").status, 400);
+        let r = post("bram", "/takeout", "l=trash");
+        assert_eq!(r.status, 303, "{}", r.body);
+        let page = get("bram", "/takeout").body;
+        let at = page
+            .find("/takeout/")
+            .map(|i| i + "/takeout/".len())
+            .unwrap();
+        let id: String = page[at..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        let chunk = request(
+            addr,
+            "GET",
+            &format!("/takeout/{id}/1"),
+            "",
+            &as_("bram"),
+            "",
+        );
+        assert_eq!(chunk.status, 200);
+        // (This helper reads bodies as text: the members' names, in their
+        // headers, are plain text in it.)
+        assert!(chunk.body.starts_with("PK"));
+        assert!(
+            chunk
+                .body
+                .contains("Notes/Harbor Lights/Harbor Lights v01.cbz")
+        );
+        assert!(chunk.body.contains("Quiet Orbit/Quiet Orbit v01.cbz"));
+        assert!(chunk.body.contains("koma-takeout.json"));
+        assert!(!chunk.body.contains("Starfall") && !chunk.body.contains("Moonforge"));
 
         // A user again: they come back, and the notice goes.
         assert_eq!(

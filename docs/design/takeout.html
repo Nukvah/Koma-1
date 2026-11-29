@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Takeout · Koma-1</title>
+<link rel="stylesheet" href="koma.css">
+</head>
+<body>
+<input type="checkbox" id="menu" class="menu" aria-label="show the menu">
+<header class="top">
+<a class="brand" href="library.html">KOMA-1</a>
+<form class="search" role="search" action="search.html">
+<label for="q">/</label>
+<input id="q" name="q" type="search" value="" placeholder="search all libraries: title, author:, tag:">
+</form>
+<label for="menu" class="menu-btn" aria-hidden="true">≡</label>
+<details class="umenu">
+<summary><span class="avatar" aria-hidden="true">M</span><span>mirelle ▾</span></summary>
+<ul>
+<li><span><small>signed in as</small> mirelle <span class="role admin">admin</span></span></li>
+<li><hr></li>
+<li><a href="account.html">account</a></li>
+<li><a href="users.html">users</a></li>
+<li><a href="settings.html">libraries</a></li>
+<li><hr></li>
+<li><form method="post" action="signin.html"><button type="submit">sign out</button></form></li>
+</ul>
+</details>
+</header>
+
+<div class="layout">
+<aside class="side" aria-label="Navigation and libraries">
+<nav aria-label="Main">
+<h2>// go</h2>
+<ul>
+<li><a href="library.html">&nbsp; library<span class="n">g l</span></a></li>
+<li><a href="#">&nbsp; recent<span class="n">g r</span></a></li>
+<li><a href="collections.html">&nbsp; collections<span class="n">g c</span></a></li>
+<li><a href="#">&nbsp; ingest<span class="n">g i</span></a></li>
+<li><a href="settings.html" aria-current="page">&gt; settings<span class="n">g s</span></a></li>
+</ul>
+</nav>
+<hr>
+<section class="tree">
+<h2>// libraries</h2>
+<ul>
+<li><a href="library.html">▸ ~/manga<span class="n">214</span></a></li>
+<li><a href="#">▸ ~/webtoons<span class="n">38</span></a></li>
+<li><a href="#">▸ ~/comics<span class="n">61</span></a></li>
+<li><a href="#">▸ ~/cosplay<span class="n">12</span></a></li>
+</ul>
+</section>
+<hr>
+<section class="tree">
+<h2>// only yours</h2>
+<ul>
+<li><a href="#">▸ ~mirelle/sketchbooks<span class="n">9</span></a></li>
+</ul>
+</section>
+<hr>
+<p class="status"><span class="ok">●</span> ingest idle · 4m ago<br>2,260 vols · <a href="#">rescan</a></p>
+</aside>
+
+<main class="main">
+<div class="toolbar"><h1>settings · <b>takeout</b></h1><nav class="seg" aria-label="Settings"><a href="settings.html">libraries</a><a href="users.html">users</a><a href="account.html">account</a><a href="takeout.html" aria-current="page">takeout</a></nav></div>
+<form class="box form" method="post" action="takeout.html"><span class="label">new takeout</span>
+<strong>Take out libraries</strong>
+<p class="hint">Each library as plain files, in ZIP files of under 4 GB that any tool opens: the folders, every book as it is, its details beside it (<code>metadata.json</code>), and your reading progress. Nothing is copied on the server: each ZIP is made while you download it, and resumes if cut off. It can be downloaded for 7 days.</p>
+<label class="check"><input type="checkbox" name="l" value="manga" checked> Manga</label>
+<label class="check"><input type="checkbox" name="l" value="~mirelle/Sketchbooks" checked> Sketchbooks (yours)</label>
+<button class="btn primary" type="submit">make the takeout</button>
+</form>
+<h2 class="section-h">your takeouts</h2>
+<div class="status"><p><b>Manga, Sketchbooks</b>: 412 books, 61.2 GB; made 29 Nov 2026, downloadable until 6 Dec 2026.</p>
+<ul>
+<li><a href="#" download>part 1 of 16</a> · 3.9 GB</li>
+<li><a href="#" download>part 2 of 16</a> · 3.9 GB</li>
+<li>…</li>
+<li><a href="#" download>part 16 of 16</a> · 2.1 GB</li>
+</ul>
+<p class="hint">Left out: Manga/Harbor Lights/Harbor Lights Omnibus.cbz: too big for a ZIP chunk: download it on its own.</p>
+<form method="post" action="takeout.html" class="acts"><input type="hidden" name="id" value="1"><button type="submit">remove</button></form></div>
+</main>
+</div>
+</body>
+</html>

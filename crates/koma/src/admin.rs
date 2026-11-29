@@ -788,3 +788,247 @@ pub async fn remove_library(
         _ => Ok(crate::curate::back_to("/settings", op)),
     }
 }
+
+// Takeouts (M9, wave 2e): see crate::takeout.
+
+/// What `me` may take out: `(value, label)`. The admin any library it sees,
+/// a user its own, a guest only its libraries kept in the trash since it
+/// was made one (while they are).
+async fn takeout_choices(
+    state: &AppState,
+    me: &Viewer,
+    all: &[Library],
+) -> Result<Vec<(String, String)>, Failure> {
+    let mine = |l: &&Library| match me.role {
+        Role::Admin => l.visible_to(me.id),
+        Role::User => l.owner() == Some(me.id),
+        Role::Guest => false,
+    };
+    let mut out: Vec<(String, String)> = all
+        .iter()
+        .filter(mine)
+        .filter(|l| l.series > 0)
+        .map(|l| {
+            let label = if l.owner().is_some() {
+                format!("{} (yours)", l.name)
+            } else {
+                l.name.clone()
+            };
+            (l.folder.clone(), label)
+        })
+        .collect();
+    if me.role == Role::Guest {
+        let id = me.id;
+        if let Some(d) = state.accounts(move |a| Ok(a.demotion(id)?)).await? {
+            let op = d.op;
+            let kept = match state.query(move |c| Ok(c.trash_of_op(op)?)).await {
+                Ok(items) => !items.is_empty(),
+                Err(Failure::NotScanned) => false,
+                Err(e) => return Err(e),
+            };
+            if kept {
+                out.push((
+                    "trash".into(),
+                    "your private libraries, kept in the trash since you were made a guest".into(),
+                ));
+            }
+        }
+    }
+    Ok(out)
+}
+
+async fn takeouts_with(
+    state: &AppState,
+    me: &Viewer,
+    note: Option<&str>,
+    error: Option<&str>,
+    status: StatusCode,
+) -> Result<Response, Failure> {
+    let all = all_libraries(state).await?;
+    let choices = takeout_choices(state, me, &all).await?;
+    let id = me.id;
+    let now = crate::accounts::now();
+    let kept = state.accounts(move |a| Ok(a.takeouts(id, now)?)).await?;
+    let blobs = crate::blobs::BlobStore::new(state.data_dir());
+    let rows: Vec<pages::TakeoutRow> = kept
+        .into_iter()
+        .filter_map(|t| {
+            let plan = crate::takeout::Plan::from_json(&t.plan)?;
+            let chunks = (0..plan.chunks.len())
+                .filter_map(|n| plan.layout(n, &blobs)?.ok().map(|l| l.len()))
+                .collect();
+            Some(pages::TakeoutRow {
+                id: t.id,
+                title: t.title,
+                made: t.made,
+                expires: t.expires,
+                chunks,
+                books: plan.books(),
+                bytes: plan.book_bytes(),
+                left_out: plan.left_out.clone(),
+            })
+        })
+        .collect();
+    let html = pages::takeouts(
+        &me.me(),
+        &visible(&all, me),
+        &pages::TakeoutView {
+            takeouts: &rows,
+            choices: &choices,
+            note,
+            error,
+        },
+    );
+    Ok((status, Html(html)).into_response())
+}
+
+/// `GET /takeout`.
+pub async fn takeout_page(
+    State(state): State<AppState>,
+    Extension(me): Extension<Viewer>,
+) -> Result<Response, Failure> {
+    takeouts_with(&state, &me, None, None, StatusCode::OK).await
+}
+
+/// `POST /takeout`: `l` (repeated): the libraries to take out (folders), or
+/// `trash` for a guest's libraries kept in the trash. Plans it and keeps
+/// the plan for 7 days; nothing else is written.
+pub async fn takeout_make(
+    State(state): State<AppState>,
+    Extension(me): Extension<Viewer>,
+    body: axum::body::Bytes,
+) -> Result<Response, Failure> {
+    let f = form(&body);
+    let asked: Vec<String> = f
+        .iter()
+        .filter(|(k, _)| k == "l")
+        .map(|(_, v)| v.clone())
+        .collect();
+    let all = all_libraries(&state).await?;
+    let choices = takeout_choices(&state, &me, &all).await?;
+    if asked.is_empty() || !asked.iter().all(|a| choices.iter().any(|(v, _)| v == a)) {
+        return takeouts_with(
+            &state,
+            &me,
+            None,
+            Some("Choose what to take out, among what is yours to take out."),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    }
+    let id = me.id;
+    let progress = state.accounts(move |a| Ok(a.positions(id)?)).await?;
+    let trash = asked.iter().any(|a| a == "trash");
+    let demotion = if trash {
+        state.accounts(move |a| Ok(a.demotion(id)?)).await?
+    } else {
+        None
+    };
+    let chosen: Vec<Library> = all
+        .iter()
+        .filter(|l| asked.contains(&l.folder) || (trash && l.owner() == Some(id)))
+        .cloned()
+        .collect();
+    let title = chosen
+        .iter()
+        .map(|l| l.name.clone())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let plan = state
+        .query(move |c| {
+            let refs: Vec<&Library> = chosen.iter().collect();
+            let names = crate::takeout::library_names(&refs);
+            let (mut books, mut missing) = (Vec::new(), Vec::new());
+            let shelves: Vec<(String, String)> = names
+                .iter()
+                .filter(|(folder, _)| !trash || asked.contains(folder))
+                .cloned()
+                .collect();
+            let (b, m) = crate::takeout::gather(c, &shelves, &progress)?;
+            books.extend(b);
+            missing.extend(m);
+            if let Some(d) = &demotion {
+                let items = c.trash_of_op(d.op)?;
+                let names: std::collections::HashMap<String, String> = names.into_iter().collect();
+                let (b, m) = crate::takeout::gather_trash(c, &items, &names, &progress)?;
+                books.extend(b);
+                missing.extend(m);
+            }
+            let mut plan = crate::takeout::plan(books, crate::takeout::CHUNK_BYTES);
+            plan.left_out.extend(missing);
+            Ok(plan)
+        })
+        .await?;
+    if plan.chunks.is_empty() {
+        return takeouts_with(
+            &state,
+            &me,
+            None,
+            Some("There is no book in that to take out."),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    }
+    let expires = crate::accounts::now() + crate::takeout::KEEP_DAYS * 86_400;
+    let json = plan.to_json();
+    let t = if title.is_empty() {
+        "Takeout".to_owned()
+    } else {
+        title
+    };
+    state
+        .accounts(move |a| {
+            a.drop_takeouts(crate::accounts::now(), None)?;
+            Ok(a.add_takeout(id, &t, expires, &json)?)
+        })
+        .await?;
+    crate::log::info("serve: takeout made", &[("by", &me.name)]);
+    Ok(see_other("/takeout?made"))
+}
+
+/// `GET /takeout/<id>/<n>`: the `n`th chunk (from 1) of one of the
+/// viewer's takeouts, made while it is sent, with byte ranges.
+pub async fn takeout_chunk(
+    State(state): State<AppState>,
+    Extension(me): Extension<Viewer>,
+    axum::extract::Path((id, n)): axum::extract::Path<(i64, usize)>,
+    headers: axum::http::HeaderMap,
+) -> Result<Response, Failure> {
+    let now = crate::accounts::now();
+    let t = state
+        .accounts(move |a| Ok(a.takeout(id, now)?))
+        .await?
+        .filter(|t| t.account == me.id)
+        .ok_or(Failure::NotFound)?;
+    let plan = crate::takeout::Plan::from_json(&t.plan).ok_or(Failure::NotFound)?;
+    let count = plan.chunks.len();
+    let layout = n
+        .checked_sub(1)
+        .and_then(|i| plan.layout(i, &crate::blobs::BlobStore::new(state.data_dir())))
+        .ok_or(Failure::NotFound)?
+        .map_err(Failure::Internal)?;
+    let name = format!("koma-takeout-{id}-part{n}of{count}.zip");
+    let len = layout.len();
+    crate::serve::ranged(
+        &headers,
+        len,
+        &name,
+        "application/zip",
+        move |from, to, out| layout.write(from, to, out),
+    )
+}
+
+/// `POST /takeout/remove`: id. Only the plan goes; nothing else was kept.
+pub async fn takeout_remove(
+    State(state): State<AppState>,
+    Extension(me): Extension<Viewer>,
+    body: axum::body::Bytes,
+) -> Result<Response, Failure> {
+    let f = form(&body);
+    let id: i64 = field(&f, "id").parse().map_err(|_| Failure::NotFound)?;
+    let account = me.id;
+    state
+        .accounts(move |a| Ok(a.drop_takeouts(crate::accounts::now(), Some((id, account)))?))
+        .await?;
+    Ok(see_other("/takeout"))
+}

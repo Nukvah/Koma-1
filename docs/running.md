@@ -231,6 +231,22 @@ it is sent: nothing is written on the server. Both resume where they were
 cut off (byte ranges), so a download manager or `curl -C -` can pick up a
 large one. Anyone who may read a library may download from it.
 
+## Takeout
+
+**Settings → takeout** writes libraries out as plain files: the folders,
+every book as it is, its details beside it (`<book>.metadata.json`), and
+`koma-takeout.json`, a manifest of every book (its size and BLAKE3) with
+your reading progress. They come in ZIP files of under 4 GB that any tool
+opens (a book of 4 GiB or more is left out, and the page says so).
+Nothing is copied on the server: each ZIP is made while it is downloaded,
+and resumes if cut off. A takeout can be downloaded for 7 days; meanwhile
+its books' bytes are kept even if the books are deleted for good.
+
+The admin takes out any library; a user their own; a guest only one made a
+guest from a user, their private libraries, while the trash keeps them (the
+notice on their home page links there). Before removing an account that
+keeps libraries, the admin is reminded it can take them out first.
+
 ## Organising and the trash
 
 The admin organises the shared libraries, and a user their own private

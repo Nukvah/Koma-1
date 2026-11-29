@@ -213,6 +213,7 @@ fn settings_tabs(m: &mut String, current: &str, me: &Me<'_>) {
         ("libraries", "/settings"),
         ("users", "/users"),
         ("account", "/account"),
+        ("takeout", "/takeout"),
     ] {
         if name == "users" && me.role != Role::Admin {
             continue;
@@ -419,7 +420,8 @@ pub fn demotion_notice(d: &crate::accounts::Demotion, now: i64) -> Option<String
     };
     Some(format!(
         "{by} made you a guest on {on}: your {what} are in the trash {kept}, where nobody sees \
-         them. Ask {by} to make you a user again before then to have them back.",
+         them. Ask {by} to make you a user again before then to have them back, or \
+         <a href=/takeout>take them out</a> meanwhile.",
         by = escape(&d.by),
         on = crate::html::date(d.at),
         what = how_much(d.libraries, d.series, d.size),
@@ -485,7 +487,11 @@ fn ask_box(m: &mut String, ask: &Ask) {
                 how_much(*libraries, *series, *size),
                 kept_for(*days)
             ),
-            "The account is removed at once: it can no longer sign in.".to_owned(),
+            format!(
+                "The account is removed at once: it can no longer sign in. To keep them, {} can \
+                 take them out first (settings, takeout), before you remove it.",
+                escape(name)
+            ),
             "/users/remove",
             format!("remove {}", escape(name)),
             String::new(),
@@ -875,6 +881,106 @@ pub fn new_library_form(me: &Me<'_>, first: bool, error: Option<&str>) -> String
 /// `/libraries/new` before any library: setup's second step.
 pub fn first_library(me: &Me<'_>, error: Option<&str>) -> String {
     gate("First library", &new_library_form(me, true, error), false)
+}
+
+/// What `/takeout` shows.
+pub struct TakeoutView<'a> {
+    /// The viewer's takeouts: id, title, made, expires, its chunks' sizes,
+    /// books and their bytes, and what was left out.
+    pub takeouts: &'a [TakeoutRow],
+    /// What the viewer may take out: `(value, label)`; a library's folder,
+    /// or `trash` for a guest's libraries kept in the trash.
+    pub choices: &'a [(String, String)],
+    pub note: Option<&'a str>,
+    pub error: Option<&'a str>,
+}
+
+/// One takeout as `/takeout` lists it.
+pub struct TakeoutRow {
+    pub id: i64,
+    pub title: String,
+    pub made: i64,
+    pub expires: i64,
+    pub chunks: Vec<u64>,
+    pub books: usize,
+    pub bytes: u64,
+    pub left_out: Vec<(String, String)>,
+}
+
+/// `/takeout`: the viewer's takeouts, and the form that makes one.
+pub fn takeouts(me: &Me<'_>, libraries: &[Library], v: &TakeoutView<'_>) -> String {
+    let mut m = String::new();
+    settings_tabs(&mut m, "takeout", me);
+    if let Some(n) = v.note {
+        let _ = write!(m, "<p class=note role=status>{}</p>", escape(n));
+    }
+    m.push_str(&error_note(v.error));
+    if v.choices.is_empty() {
+        m.push_str(
+            "<div class=status><p>There is nothing for you to take out: a takeout is of your own \
+             libraries (the admin's: any).</p></div>",
+        );
+    } else {
+        m.push_str(
+            "<form class=\"box form\" method=post action=/takeout><span class=label>new takeout</span>\
+             <strong>Take out libraries</strong><p class=hint>Each library as plain files, in ZIP files \
+             of under 4 GB that any tool opens: the folders, every book as it is, its details beside \
+             it (<code>metadata.json</code>), and your reading progress. Nothing is copied on the \
+             server: each ZIP is made while you download it, and resumes if cut off. It can be \
+             downloaded for 7 days.</p>",
+        );
+        for (value, label) in v.choices {
+            let _ = write!(
+                m,
+                "<label class=check><input type=checkbox name=l value=\"{}\" checked> {}</label>",
+                escape(value),
+                escape(label)
+            );
+        }
+        m.push_str("<button class=\"btn primary\" type=submit>make the takeout</button></form>");
+    }
+    if !v.takeouts.is_empty() {
+        m.push_str("<h2 class=section-h>your takeouts</h2>");
+    }
+    for t in v.takeouts {
+        let _ = write!(
+            m,
+            "<div class=status><p><b>{}</b>: {} book{}, {}; made {}, downloadable until {}.</p><ul>",
+            escape(&t.title),
+            t.books,
+            if t.books == 1 { "" } else { "s" },
+            crate::html::human_size(t.bytes),
+            crate::html::date(t.made),
+            crate::html::date(t.expires),
+        );
+        let n = t.chunks.len();
+        for (i, size) in t.chunks.iter().enumerate() {
+            let _ = write!(
+                m,
+                "<li><a href=\"/takeout/{}/{}\" download>part {} of {n}</a> · {}</li>",
+                t.id,
+                i + 1,
+                i + 1,
+                crate::html::human_size(*size)
+            );
+        }
+        m.push_str("</ul>");
+        for (name, why) in &t.left_out {
+            let _ = write!(
+                m,
+                "<p class=hint>Left out: {}: {}.</p>",
+                escape(name),
+                escape(why)
+            );
+        }
+        let _ = write!(
+            m,
+            "<form method=post action=/takeout/remove class=acts><input type=hidden name=id value={}>\
+             <button type=submit>remove</button></form></div>",
+            t.id
+        );
+    }
+    shell("Takeout", libraries, &here(me), &m)
 }
 
 #[cfg(test)]

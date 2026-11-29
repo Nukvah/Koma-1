@@ -255,7 +255,8 @@ pub fn fill_crcs(data: &Path, catalog: &crate::catalog::Catalog) {
 /// Frees the blobs nothing in the catalogue needs any more (M9, wave 2d):
 /// those of books erased from the trash, forgotten, or read again with
 /// other pages, and a photo folder's images once packed into one archive
-/// (their variants stay). A blob two books share stays while either is kept, the
+/// (their variants stay). The books of a takeout that can still be
+/// downloaded are kept (7 days). A blob two books share stays while either is kept, the
 /// trash's books included. Only the worker (or `koma scan`) calls it, never
 /// while it is storing: what it stores is in the catalogue by the time it
 /// calls this. Errors are logged.
@@ -264,6 +265,21 @@ pub fn free_unused(data: &Path, catalog: &crate::catalog::Catalog) {
         .forget_unused_variants()
         .map_err(|e| e.to_string())
         .and_then(|()| catalog.used_hashes().map_err(|e| e.to_string()))
+        .map(|(mut own, made)| {
+            // A takeout that can still be downloaded keeps its books' bytes,
+            // even if they were erased since.
+            if let Ok(Some(a)) =
+                crate::accounts::Accounts::open_read_only(&data.join("accounts.db"))
+                && let Ok(live) = a.live_takeouts(crate::accounts::now())
+            {
+                for t in live {
+                    if let Some(plan) = crate::takeout::Plan::from_json(&t.plan) {
+                        own.extend(plan.hashes().map(|h| *h.as_bytes()));
+                    }
+                }
+            }
+            (own, made)
+        })
         .and_then(|(own, made)| {
             BlobStore::new(data)
                 .sweep(&own, &made)

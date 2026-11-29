@@ -1855,6 +1855,28 @@ impl Catalog {
             .optional()
     }
 
+    /// A book, present or not (in the trash, say).
+    pub fn book_any(&self, id: i64) -> Result<Option<Book>, Error> {
+        self.conn
+            .prepare_cached(
+                "SELECT id, series_id, path, name, page_count, added, size, folder = path FROM books
+                 WHERE id = ?1",
+            )?
+            .query_row([id], |r| {
+                Ok(Book {
+                    id: r.get(0)?,
+                    series_id: r.get(1)?,
+                    path: r.get(2)?,
+                    name: r.get(3)?,
+                    page_count: r.get(4)?,
+                    added: r.get(5)?,
+                    size: r.get::<_, i64>(6)? as u64,
+                    photos: r.get(7)?,
+                })
+            })
+            .optional()
+    }
+
     /// The books of a series, in natural order of their file names.
     pub fn books(&self, series_id: i64) -> Result<Vec<Book>, Error> {
         let mut stmt = self.conn.prepare_cached(
