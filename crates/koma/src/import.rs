@@ -18,8 +18,11 @@ use crate::scan::{Listing, list_folder};
 /// A book found in the folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Book {
-    /// Its path in the folder, and so in the library: the layout is kept.
+    /// Its path in the folder.
     pub rel: String,
+    /// Its place in the library: `rel` inside the library chosen
+    /// ([`crate::libraries::place_in`]).
+    pub at: String,
     /// A photo folder, its images and metadata files `files`; else an archive.
     pub photos: bool,
     /// A photo folder's files, relative to the folder imported.
@@ -69,10 +72,11 @@ impl Plan {
     }
 }
 
-/// Plans the import of `source` into the library `catalog` keeps (its
-/// intake folder `library`, never imported from): every book in it, by
-/// the rules a scan finds books by, at the same place in the library.
-pub fn plan(source: &Path, library: &Path, catalog: &Catalog) -> Result<Plan, String> {
+/// Plans the import of `source` into the library `into` (its folder in the
+/// catalogue): every book in it, by the rules a scan finds books by, at the
+/// same place inside that library ([`crate::libraries::place_in`]).
+/// `library` is the intake folder, never imported from.
+pub fn plan(source: &Path, library: &Path, catalog: &Catalog, into: &str) -> Result<Plan, String> {
     let source = source
         .canonicalize()
         .map_err(|e| format!("{}: {e}", source.display()))?;
@@ -92,6 +96,7 @@ pub fn plan(source: &Path, library: &Path, catalog: &Catalog) -> Result<Plan, St
     // In reading order, whatever order the folder lists them in.
     books.sort_by(|a, b| crate::natsort::compare_paths(&a.rel, &b.rel));
     for b in &mut books {
+        b.at = crate::libraries::place_in(into, &b.rel, b.photos);
         b.state = state(&source, catalog, b);
     }
     let first = books
@@ -123,6 +128,7 @@ fn visit(source: &Path, rel: &str, books: &mut Vec<Book>) -> io::Result<()> {
             listing.images.iter().chain(&listing.meta).collect();
         books.push(Book {
             rel: rel.to_owned(),
+            at: String::new(),
             photos: true,
             size: files.iter().map(|(_, m)| m.len()).sum(),
             files: files.into_iter().map(|(p, _)| p.clone()).collect(),
@@ -133,6 +139,7 @@ fn visit(source: &Path, rel: &str, books: &mut Vec<Book>) -> io::Result<()> {
     for (path, m) in &listing.archives {
         books.push(Book {
             rel: path.clone(),
+            at: String::new(),
             photos: false,
             files: Vec::new(),
             size: m.len(),
@@ -150,11 +157,11 @@ fn visit(source: &Path, rel: &str, books: &mut Vec<Book>) -> io::Result<()> {
 fn state(source: &Path, catalog: &Catalog, b: &Book) -> State {
     if !b.photos
         && let Ok(hash) = crate::filing::hash(&source.join(&b.rel))
-        && let Ok(Some(name)) = catalog.same_original_in(crate::scan::folder_of_path(&b.rel), &hash)
+        && let Ok(Some(name)) = catalog.same_original_in(crate::scan::folder_of_path(&b.at), &hash)
     {
         return State::Already(name);
     }
-    if catalog.path_taken(&b.rel).unwrap_or(true) {
+    if catalog.path_taken(&b.at).unwrap_or(true) {
         State::Clash
     } else {
         State::New

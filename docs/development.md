@@ -351,6 +351,12 @@ something that does not exist.
 
 Books loose directly in a library folder (`manga/Ch. 12.cbz`) are a series
 named after that folder, in the default library: put them in a series folder.
+The default library `''` is left only by catalogues from before: after the
+intake's jobs, the worker moves what is in it into a shared library of its
+own, "Library" (`libraries::rehome_default`: a series folder whole, a loose
+book or a root photo folder into a series folder of its own, as
+`libraries::place_in` says; ids kept). An import goes into a library chosen
+first (`--into`), its layout inside it, placed the same way.
 
 Schema 7 is upgraded in place to 8 (one generated column and its index), so
 the catalogue and its page variants are kept; older versions are rebuilt by

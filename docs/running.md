@@ -25,18 +25,21 @@ at the very first start (see [Scanning](#scanning)).
 
 ## Importing books you already have
 
-`koma import <folder>` plans bringing a folder of books into the library and
-prints the plan: each book, new, already in the library (the same bytes,
+`koma import <folder> --into <library>` plans bringing a folder of books
+into a library, a shared one or one of the admin's own (by its name; without
+`--into`, they are listed), and prints the plan: each book, new, already in the library (the same bytes,
 left out) or with its name taken (it goes in with a “(2)”), and whether hard
 links work, or why not and how much space the copies take. Nothing changes.
-`koma import <folder> --apply` then hands it to the running worker as one
-change, under the admin's name: it shows on `/jobs`, and **undo** sends the
-books it brought to the trash. The folder is only read, never changed; the
-folder's layout is kept (its top-level folders are libraries, as below).
+`--apply` then hands it to the running worker as one change, under the
+admin's name: it shows on `/jobs`, and **undo** sends the books it brought
+to the trash. The folder is only read, never changed. Its layout is kept
+inside the library: `Starfall/Starfall v01.cbz` is the series Starfall
+there; a book or photo folder straight in the folder gets a series folder of
+its own (`Lone Comet.cbz` → `Lone Comet/Lone Comet.cbz`).
 
 ```sh
-docker compose exec worker /koma import /data/import           # the plan
-docker compose exec worker /koma import /data/import --apply   # do it
+docker compose exec worker /koma import /data/import --into Manga           # the plan
+docker compose exec worker /koma import /data/import --into Manga --apply   # do it
 ```
 
 A hard link makes the blob store's file the folder's own: the books take
@@ -60,9 +63,11 @@ as uploads, imports and the intake give them, and as moves change them.
 
 Each top-level folder of `/data/library` that holds series folders is a
 **library**; a folder of series folders inside a library is a
-**collection**. Series folders, loose books and photo folders straight in
-`/data/library` go in the default library,
-"Library", so a flat layout works as it is.
+**collection**. There is no default library: series folders, loose books
+and photo folders straight in `/data/library` go in a shared library of
+their own, "Library" (a loose book or photo folder gets a series folder:
+`Lone Comet.cbz` → `Library/Lone Comet/Lone Comet.cbz`), so a flat layout
+works as it is.
 
 ```text
 /data/library/

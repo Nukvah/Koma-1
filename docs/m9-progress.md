@@ -24,7 +24,7 @@ Each wave is a few small pull requests, each green before the next starts.
 | 2c-1 | Taking private libraries away: a user made a guest, an account removed (the warning, the trash, the guest's notice, back if made a user again) | done |
 | 2c-2a | Libraries as catalogue rows (`libraries`, schema 20), owners by account id: who sees and organises a library is its row's to say | done |
 | 2c-2b | Libraries made in the UI: setup's second step makes the first, `/settings` makes more (private, or shared for the admin), an empty one is removed; renamed in its settings | done |
-| 2c-2c | Left of 2c: an import into a library chosen first (an import still keeps its folder's layout), and no default library for books loose at the top of `/data/library` at the intake | to do |
+| 2c-2c | An import goes into a library chosen first (`--into`); no default library: what the intake finds loose at the top goes into a shared library “Library” of its own | done |
 | 2e | Takeout: stored ZIPs under 4 GiB, checksum manifest, byte ranges; the takeout offers of 2c; the exit check | to do |
 | 3a | Presets and the book converter, with kept originals and Undo | to do |
 | 3b | Auto-convert new uploads; a night window with Run now | to do |

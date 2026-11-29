@@ -325,6 +325,57 @@ impl Catalog {
         self.forget_folders(crate::scan::folder_of_path(to))
     }
 
+    /// Moves every book of the default library (books loose at the top of
+    /// the intake folder, and series and photo folders there; M9, wave
+    /// 2c-2) into the library `folder`, each as
+    /// [`crate::libraries::place_in`] says, keeping its id. Its row is made
+    /// first: the default library's settings, if it had a row, else a
+    /// shared library "Library". Returns how many books moved.
+    pub fn rehome_default(&mut self, folder: &str) -> Result<usize, Error> {
+        let books: Vec<(i64, String, bool)> = {
+            let mut stmt = self.conn.prepare(
+                "SELECT b.id, b.path, b.folder = b.path FROM books b
+                 JOIN series s ON s.id = b.series_id
+                 WHERE s.library = '' AND b.trash IS NULL ORDER BY b.id",
+            )?;
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect::<Result<_, _>>()?
+        };
+        if books.is_empty() {
+            return Ok(0);
+        }
+        let moved_row = self.conn.execute(
+            "UPDATE libraries SET folder = ?1, owner = NULL WHERE folder = ''",
+            [folder],
+        )?;
+        if moved_row == 0 {
+            self.create_library(
+                folder,
+                crate::libraries::DEFAULT_NAME,
+                crate::libraries::Kind::Manga,
+                None,
+            )?;
+        }
+        // A series folder moves whole (its id, and its books', kept); a book
+        // loose at the top, or a photo folder there, gets a folder of its own.
+        let mut series_folders: Vec<String> = Vec::new();
+        for (id, path, photos) in &books {
+            if path.contains('/') {
+                let top = path.split('/').next().unwrap_or_default().to_owned();
+                if !series_folders.contains(&top) {
+                    series_folders.push(top);
+                }
+            } else {
+                let to = crate::libraries::place_in(folder, path, *photos);
+                self.move_book(*id, &to, *photos)?;
+            }
+        }
+        for top in series_folders {
+            self.move_folder(&top, &format!("{folder}/{top}"))?;
+        }
+        Ok(books.len())
+    }
+
     /// A folder the worker moved from `old` to `new` (a series renamed or
     /// moved, or to and from the trash): every series and book under it
     /// follows, keeping their ids.
