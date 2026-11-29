@@ -10,6 +10,8 @@ first, then tablet (1600 × 2560), then phone (1216 × 2640).
 
 ## First: the UI, from the ground up
 
+Milestone U, wave by wave: [ui-progress.md](ui-progress.md).
+
 - Design pages first, for desktop QHD, approved by the owner before code;
   then tablet and phone. No size limit on CSS, JavaScript or pages, and any
   tool that makes the UI better and faster is allowed; the prototype's
