@@ -56,4 +56,17 @@
       .then(() => location.reload())
       .catch(() => say('No passkey was added.'));
   }
+
+  // A new library: its type follows its name as it is typed, until the
+  // type is chosen by hand (the server reads the name the same way).
+  const kind = $('select[data-kind]');
+  if (kind) {
+    let own = false;
+    kind.onchange = () => { own = true; };
+    kind.form.querySelector('input[name=name]').oninput = e => {
+      if (own) return;
+      const n = e.target.value.toLowerCase();
+      kind.value = /comic/.test(n) ? 'comics' : /cosplay/.test(n) ? 'cosplay' : /book|novel/.test(n) ? 'books' : 'manga';
+    };
+  }
 })();

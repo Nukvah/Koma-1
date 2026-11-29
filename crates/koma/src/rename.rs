@@ -98,7 +98,11 @@ async fn plan(state: &AppState, me: &Viewer, scope: Scope) -> Result<Plan, Failu
             let top = folder.split('/').next().unwrap_or_default().to_owned();
             let cosplay = lib.is_some_and(|l| l.kind == LibraryKind::Cosplay)
                 || naming::cosplay_libraries(c)?.contains(&top);
-            let rows = if cosplay {
+            // Books keep their own names: no naming standard for them.
+            let books = lib.is_some_and(|l| l.kind == LibraryKind::Books);
+            let rows = if books {
+                Vec::new()
+            } else if cosplay {
                 naming::tidy_rows(c, &top, &kept)?
                     .into_iter()
                     .filter(|r| {
@@ -306,6 +310,9 @@ pub async fn fixup_page(
                     continue;
                 }
                 let top = l.folder.split('/').next().unwrap_or_default().to_owned();
+                if l.kind == LibraryKind::Books {
+                    continue;
+                }
                 if l.kind == LibraryKind::Cosplay || cosplay.contains(&top) {
                     if seen_cosplay.insert(top.clone()) {
                         rows.extend(naming::tidy_rows(c, &top, &kept)?);

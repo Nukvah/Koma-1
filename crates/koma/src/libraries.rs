@@ -30,10 +30,13 @@ pub enum Kind {
     Manga,
     Comics,
     Cosplay,
+    /// Regular books (novels, non-fiction): no manga or comics naming,
+    /// read left to right.
+    Books,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 3] = [Kind::Manga, Kind::Comics, Kind::Cosplay];
+    pub const ALL: [Kind; 4] = [Kind::Manga, Kind::Comics, Kind::Cosplay, Kind::Books];
 
     pub fn parse(s: &str) -> Option<Kind> {
         Kind::ALL.into_iter().find(|k| k.as_str() == s)
@@ -44,6 +47,30 @@ impl Kind {
             Kind::Manga => "manga",
             Kind::Comics => "comics",
             Kind::Cosplay => "cosplay",
+            Kind::Books => "books",
+        }
+    }
+
+    /// The kind a library's name says: comics if it says "comic", cosplay
+    /// if "cosplay", books if "book" or "novel", else manga.
+    pub fn from_name(name: &str) -> Kind {
+        let lower = name.to_lowercase();
+        if lower.contains("comic") {
+            Kind::Comics
+        } else if lower.contains("cosplay") {
+            Kind::Cosplay
+        } else if lower.contains("book") || lower.contains("novel") {
+            Kind::Books
+        } else {
+            Kind::Manga
+        }
+    }
+
+    /// The reading direction a kind starts with: right to left for manga.
+    pub fn direction(self) -> Direction {
+        match self {
+            Kind::Manga => Direction::RightToLeft,
+            Kind::Comics | Kind::Cosplay | Kind::Books => Direction::LeftToRight,
         }
     }
 }
@@ -159,18 +186,8 @@ impl Library {
                 .map(|c| c.to_uppercase().chain(chars).collect())
                 .unwrap_or_default()
         };
-        let lower = last.to_lowercase();
-        let kind = if lower.contains("comic") {
-            Kind::Comics
-        } else if lower.contains("cosplay") {
-            Kind::Cosplay
-        } else {
-            Kind::Manga
-        };
-        let direction = match kind {
-            Kind::Manga => Direction::RightToLeft,
-            Kind::Comics | Kind::Cosplay => Direction::LeftToRight,
-        };
+        let kind = Kind::from_name(last);
+        let direction = kind.direction();
         Self {
             folder: folder.to_owned(),
             name,
@@ -408,6 +425,9 @@ mod tests {
         );
         // Webtoons and anything else are read as manga.
         assert_eq!(Library::from_folder("webtoons", 3, 1).kind, Kind::Manga);
+        let l = Library::from_folder("Light Novels", 4, 1);
+        assert_eq!((l.kind, l.direction), (Kind::Books, Direction::LeftToRight));
+        assert_eq!(Kind::from_name("My books"), Kind::Books);
         assert_eq!(Library::from_folder("ébauches", 3, 1).name, "Ébauches");
         assert_eq!(Library::from_folder("", 0, 1).name, "Library");
         // Colours go round.

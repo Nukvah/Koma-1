@@ -269,7 +269,7 @@ pub async fn users_add(
 ) -> Result<Response, Failure> {
     admin_only(&me, "add accounts")?;
     let f = form(&body);
-    let name = field(&f, "name").trim().to_lowercase();
+    let name = crate::accounts::name_of(field(&f, "name"));
     let n = name.clone();
     let made = state
         .accounts(move |a| match a.create(&n, Role::Guest, None) {
@@ -692,7 +692,7 @@ pub async fn new_library(
     let f = form(&body);
     let first = field(&f, "first") == "1";
     let name = field(&f, "name").trim().to_owned();
-    let kind = Kind::parse(field(&f, "kind")).unwrap_or(Kind::Manga);
+    let kind = Kind::parse(field(&f, "kind")).unwrap_or_else(|| Kind::from_name(&name));
     let shared = field(&f, "shared") == "1";
     if shared && !me.is_admin() {
         return Err(Failure::Forbidden(

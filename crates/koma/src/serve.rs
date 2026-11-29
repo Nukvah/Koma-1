@@ -354,17 +354,25 @@ async fn library(
                 if admin && Library::all(c.library_keys()?, &c.library_settings()?).is_empty() {
                     return Ok(None);
                 }
-                return Ok(Some(Html(html::empty(&me.me()))));
+                return Ok(Some(Ok(Html(html::empty(&me.me())))));
             }
-            shelf(c, &me, &libraries, 0, query.as_deref()).map(Some)
+            // The first library with something in it; if none has, the
+            // page that adds files to the first.
+            let at = libraries.iter().position(|l| l.series > 0).unwrap_or(0);
+            if let Some(add) = add_instead(&me, &libraries[at]) {
+                return Ok(Some(Err(add)));
+            }
+            shelf(c, &me, &libraries, at, query.as_deref()).map(|h| Some(Ok(h)))
         })
         .await;
     let page = match page {
         Err(Failure::NotScanned) if admin => None,
         other => other?,
     };
-    let Some(page) = page else {
-        return Ok(crate::auth::see_other("/libraries/new"));
+    let page = match page {
+        None => return Ok(crate::auth::see_other("/libraries/new")),
+        Some(Err(add)) => return Ok(add),
+        Some(Ok(page)) => page,
     };
     Ok(match notice {
         Some(n) => Html(html::with_notice(page.0, &n)),
@@ -392,7 +400,7 @@ async fn named_library(
     Extension(me): Extension<Viewer>,
     UrlPath(folder): UrlPath<String>,
     RawQuery(query): RawQuery,
-) -> Result<Html<String>, Failure> {
+) -> Result<Response, Failure> {
     state
         .query(move |c| {
             let libraries = libraries_for(c, &me)?;
@@ -400,9 +408,23 @@ async fn named_library(
                 .iter()
                 .position(|l| !l.folder.is_empty() && l.folder == folder)
                 .ok_or(Failure::NotFound)?;
-            shelf(c, &me, &libraries, at, query.as_deref())
+            if let Some(add) = add_instead(&me, &libraries[at]) {
+                return Ok(add);
+            }
+            Ok(shelf(c, &me, &libraries, at, query.as_deref())?.into_response())
         })
         .await
+}
+
+/// An empty library, for whoever may add to it: the page that adds files
+/// to it, instead of an empty shelf.
+fn add_instead(me: &Viewer, library: &Library) -> Option<Response> {
+    (library.series == 0 && curate::may_organise(me, &library.folder)).then(|| {
+        crate::auth::see_other(&format!(
+            "/add?l={}",
+            libraries::encode_path_part(&library.folder)
+        ))
+    })
 }
 
 /// The cards of one library page, with covers looked up only for the cards

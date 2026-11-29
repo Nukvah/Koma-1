@@ -110,11 +110,25 @@ pub(crate) fn shell(title: &str, libraries: &[Library], here: &Here<'_>, main: &
          <input id=q name=q type=search value=\"{}\" \
          placeholder=\"search all libraries: title, author:, tag:\"></form>\
          <label for=menu class=menu-btn aria-hidden=true>≡</label>{}</header>\
-         <div class=layout><aside class=side aria-label=\"Navigation and libraries\">\
-         <nav aria-label=Main><h2>// go</h2><ul>",
+         <div class=layout><aside class=side aria-label=\"Libraries and navigation\">",
         escape(here.query),
         crate::pages::user_menu(here.me)
     );
+    // The libraries first, shared then one's own (each heading only if it
+    // has any); then where to go.
+    let (shared, own): (Vec<&Library>, Vec<&Library>) =
+        libraries.iter().partition(|l| l.owner().is_none());
+    for (heading, list) in [("// libraries", shared), ("// only yours", own)] {
+        if list.is_empty() {
+            continue;
+        }
+        let _ = write!(b, "<section class=tree><h2>{heading}</h2><ul>");
+        for l in list {
+            tree_entry(&mut b, l, here);
+        }
+        b.push_str("</ul></section><hr>");
+    }
+    b.push_str("<nav aria-label=Main><h2>// go</h2><ul>");
     for (name, href) in [
         ("library", "/"),
         ("add files", "/add"),
@@ -130,21 +144,7 @@ pub(crate) fn shell(title: &str, libraries: &[Library], here: &Here<'_>, main: &
             if on { "&gt;" } else { "&nbsp;" }
         );
     }
-    b.push_str("</ul></nav><hr><section class=tree><h2>// libraries</h2><ul>");
-    let (shared, own): (Vec<&Library>, Vec<&Library>) =
-        libraries.iter().partition(|l| l.owner().is_none());
-    for (i, list) in [shared, own].into_iter().enumerate() {
-        if i == 1 {
-            if list.is_empty() {
-                break;
-            }
-            b.push_str("</ul></section><hr><section class=tree><h2>// only yours</h2><ul>");
-        }
-        for l in list {
-            tree_entry(&mut b, l, here);
-        }
-    }
-    b.push_str("</ul></section></aside><main>");
+    b.push_str("</ul></nav></aside><main>");
     b.push_str(main);
     b.push_str("</main></div>");
     document(

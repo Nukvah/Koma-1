@@ -297,6 +297,17 @@ impl From<Error> for CreateError {
 
 /// An account name: 1 to 32 of `a-z 0-9 . _ -`, starting with a letter or
 /// digit. It is also the name of the account's folder, `/library/~name`.
+/// The account name typed: an email means the name before its "@", so a
+/// password manager can keep the email (`mirelle@example.com` is
+/// `mirelle`). The email itself is kept nowhere. Trimmed, lower-case.
+pub fn name_of(typed: &str) -> String {
+    let t = typed.trim();
+    t.split_once('@')
+        .map_or(t, |(name, _)| name)
+        .trim()
+        .to_lowercase()
+}
+
 pub fn valid_name(name: &str) -> bool {
     let b = name.as_bytes();
     !b.is_empty()
@@ -1374,6 +1385,14 @@ mod tests {
         a.succeeded("mirelle").unwrap();
         assert_eq!(a.wait("mirelle").unwrap(), 0);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_email_is_its_name() {
+        assert_eq!(name_of("  Mirelle@Example.com "), "mirelle");
+        assert_eq!(name_of("bram"), "bram");
+        assert_eq!(name_of("a@b@c"), "a");
+        assert!(!valid_name(&name_of("@example.com")));
     }
 
     #[test]

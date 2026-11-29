@@ -91,7 +91,7 @@ fn error_note(error: Option<&str>) -> String {
 pub fn signin(error: Option<&str>, name: &str, next: &str) -> String {
     let body = format!(
         "<form class=\"box form\" method=post action=/signin data-kept><strong>Sign in</strong>{}\
-         <label>name<input name=name value=\"{}\" autocomplete=\"username webauthn\" required autofocus \
+         <label>name or email<input name=name value=\"{}\" autocomplete=\"username webauthn\" required autofocus \
          autocapitalize=none></label>\
          <label>password<input name=password type=password autocomplete=current-password required></label>\
          <input type=hidden name=next value=\"{}\"><input type=hidden name=kept value=\"\">\
@@ -117,8 +117,8 @@ pub fn setup(error: Option<&str>, name: &str) -> String {
          <label>setup code<input name=code autocomplete=one-time-code required autocapitalize=characters>\
          <small>Printed in the log when <code>koma serve</code> starts (<code>docker logs koma</code>), \
          so only whoever runs the server can claim it.</small></label>\
-         <label>name<input name=name value=\"{}\" autocomplete=username required autocapitalize=none \
-         pattern=\"[a-z0-9][a-z0-9._\\-]{{0,31}}\"><small>Lower-case letters, digits, . _ -.</small></label>\
+         <label>name or email<input name=name value=\"{}\" autocomplete=username required autocapitalize=none>\
+         <small>Lower-case letters, digits, . _ -; or your email: the name is what comes before its @.</small></label>\
          <label>password<input name=password type=password autocomplete=new-password minlength=10 required>\
          <small>At least 10 characters.</small></label>\
          <label>password again<input name=again type=password autocomplete=new-password required></label>\
@@ -606,9 +606,8 @@ pub fn users(
     m.push_str("</tbody></table></div><div class=pair>");
     m.push_str(
         "<form class=\"box form\" method=post action=/users/add><h2>add an account</h2>\
-         <label>name<input name=name required autocapitalize=none pattern=\"[a-z0-9][a-z0-9._\\-]{0,31}\">\
-         <small>Lower-case letters, digits, . _ -; also the name of its folder, \
-         <code>/library/~name</code>.</small></label>\
+         <label>name or email<input name=name required autocapitalize=none>\
+         <small>Lower-case letters, digits, . _ -; or an email: the name is what comes before its @.</small></label>\
          <p class=hint>It starts as a guest; make it a user in the table to let it keep libraries.</p>\
          <button class=\"btn primary\" type=submit>add and make a sign-in link</button></form>",
     );
@@ -723,7 +722,19 @@ pub fn settings(
          no file is renamed. <code>koma serve</code> queues them and the worker writes them, so the \
          worker stays the catalogue's only writer.</p></div>",
     );
-    shell("Settings", libraries, &here(me), &m)
+    let page = shell("Settings", libraries, &here(me), &m);
+    // The new library's type follows its name (the account script).
+    if me.role >= Role::User {
+        return page.replacen(
+            "</head>",
+            &format!(
+                "<script defer src=\"{}\"></script></head>",
+                account_js_url()
+            ),
+            1,
+        );
+    }
+    page
 }
 
 /// A library's variant widths as the settings show them.
@@ -843,7 +854,9 @@ fn library_row(m: &mut String, l: &Library, editable: bool, queued: bool) {
 /// The form that makes a library: its name and kind, and for the admin
 /// whether it is shared. `first`: setup's second step, before any library.
 pub fn new_library_form(me: &Me<'_>, first: bool, error: Option<&str>) -> String {
-    let mut kinds = String::new();
+    // "From its name" unless chosen: the server reads the name as the
+    // script does (Kind::from_name).
+    let mut kinds = String::from("<option value=\"\" selected>from its name</option>");
     for k in Kind::ALL {
         let _ = write!(kinds, "<option>{}</option>", k.as_str());
     }
@@ -858,8 +871,9 @@ pub fn new_library_form(me: &Me<'_>, first: bool, error: Option<&str>) -> String
         "<form class=\"box form\" method=post action=/libraries/new{}>\
          <span class=label>{}</span><strong>{}</strong>{}\
          <label>name<input name=name maxlength=64 required placeholder=Manga></label>\
-         <label>type<select name=kind>{kinds}</select>\
-         <small>How file names are read, and the reading direction: right to left for manga.</small></label>\
+         <label>type<select name=kind data-kind>{kinds}</select>\
+         <small>How file names are read, and the reading direction: right to left for manga. \
+         Books keep their own names.</small></label>\
          {shared}<input type=hidden name=first value={}>\
          <button class=\"btn primary\" type=submit>make the library</button></form>",
         if first { "" } else { " id=new" },
@@ -880,7 +894,7 @@ pub fn new_library_form(me: &Me<'_>, first: bool, error: Option<&str>) -> String
 
 /// `/libraries/new` before any library: setup's second step.
 pub fn first_library(me: &Me<'_>, error: Option<&str>) -> String {
-    gate("First library", &new_library_form(me, true, error), false)
+    gate("First library", &new_library_form(me, true, error), true)
 }
 
 /// What `/takeout` shows.
