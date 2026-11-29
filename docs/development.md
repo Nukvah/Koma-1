@@ -591,8 +591,14 @@ docs/design (select, move, jobs, trash, details).
 - **The trash** is the paths `.koma-trash/<change>/<old path>` in the
   catalogue. A trashed book stays there, gone and marked with its trash
   item (`books.trash`), so it is not forgotten; restoring puts its path
-  back keeping its id. Erasing forgets its rows; its blobs stay until wave
-  2d-3 frees what nothing else needs. The worker erases items past the keep time
+  back keeping its id. Erasing forgets its rows, and then
+  `blobs::free_unused` removes every blob whose hash no book (in the
+  library or the trash) still has: originals, pages, chapters, and the
+  variants made from them (`BlobStore::sweep`, by the hash in the name).
+  It runs after an erase or an empty, after the keep time erases, and
+  once when the worker starts. A blob two books share stays while either
+  is kept, and is never mentioned to anyone (a duplicate is reported only
+  in the folder it is added to). The worker erases items past the keep time
   (accounts.db `meta` `trash-days`, 30 by default, 0 for never) once a
   minute.
 - **Edits** are `edits (book, field, JSON value)`, written over the
