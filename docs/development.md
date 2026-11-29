@@ -417,7 +417,21 @@ and the progress; the same in every chunk). `Plan::layout(n)` is the
 chunk's `zipstream::Layout`. The plan lives `KEEP_DAYS` (7): until then
 `blobs::free_unused` keeps its books' blobs (`Plan::hashes`), so an erase
 meanwhile does not break a download. Expired plans are dropped when a
-takeout is made.
+takeout is made. The manifest also lists the libraries (`takeout::Shelf`:
+name, kind, shared).
+
+**A takeout imported back** (2e-3): `koma import <folder>` finds
+`koma-takeout.json` at its top (`import::manifest`) and imports each
+library's folder into the library of that name, shared or the admin's own
+(`lib::import_takeout`); one there is none of is made first, a `library`
+change queued before the import's. `import::unlike` checks every book
+against the manifest's size and BLAKE3, and `--apply` is refused if one
+differs. Details come back through each book's `metadata.json`, read at
+index as the strongest layer. `tests/takeout.rs` is M9's storage exit
+check: a library with an edit, taken out, unpacked and imported into an
+empty Koma-1, gives the same books by hash, names and details, its library
+made as it was, the books hard-linked. Reading progress (in the manifest)
+is not restored: the worker would have to write accounts.db.
 
 ## Reader
 

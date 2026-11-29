@@ -88,8 +88,18 @@ fn meta_name(name: &str) -> String {
     }
 }
 
+/// A library in a takeout, as its manifest has it: the name it goes under,
+/// its kind, and whether it was shared (else private): an import makes it
+/// again so if there is none of that name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shelf {
+    pub name: String,
+    pub kind: crate::libraries::Kind,
+    pub shared: bool,
+}
+
 /// The manifest, given each book's chunk.
-fn manifest(books: &[Book], chunk_of: &[usize], chunks: usize) -> String {
+fn manifest(books: &[Book], shelves: &[Shelf], chunk_of: &[usize], chunks: usize) -> String {
     let list: Vec<Value> = books
         .iter()
         .zip(chunk_of)
@@ -109,10 +119,15 @@ fn manifest(books: &[Book], chunk_of: &[usize], chunks: usize) -> String {
             Some((b.name.as_str(), json!({ k.as_str(): v })))
         })
         .collect();
+    let libraries: Vec<Value> = shelves
+        .iter()
+        .map(|l| json!({ "name": l.name, "kind": l.kind.as_str(), "shared": l.shared }))
+        .collect();
     let v = json!({
         "koma": "takeout",
         "version": 1,
         "chunks": chunks,
+        "libraries": libraries,
         "books": list,
         "progress": progress,
     });
@@ -122,7 +137,7 @@ fn manifest(books: &[Book], chunk_of: &[usize], chunks: usize) -> String {
 /// Plans a takeout of `books`, in this order: each chunk is filled up to
 /// `limit` bytes and [`CHUNK_ENTRIES`] entries, a book and its
 /// `metadata.json` always together.
-pub fn plan(books: Vec<Book>, limit: u64) -> Plan {
+pub fn plan(books: Vec<Book>, shelves: &[Shelf], limit: u64) -> Plan {
     let mut left_out = Vec::new();
     let books: Vec<Book> = books
         .into_iter()
@@ -139,7 +154,7 @@ pub fn plan(books: Vec<Book>, limit: u64) -> Plan {
         .collect();
     // Room for the manifest in every chunk: its size with the largest
     // chunk numbers there could be.
-    let reserve = manifest(&books, &vec![999_999; books.len()], 999_999).len() as u64
+    let reserve = manifest(&books, shelves, &vec![999_999; books.len()], 999_999).len() as u64
         + overhead(MANIFEST)
         + 22
         + 98;
@@ -158,7 +173,7 @@ pub fn plan(books: Vec<Book>, limit: u64) -> Plan {
         entries += 2;
     }
     let count = if books.is_empty() { 0 } else { chunk + 1 };
-    let text = manifest(&books, &chunk_of, count);
+    let text = manifest(&books, shelves, &chunk_of, count);
     let mut chunks: Vec<Vec<Part>> = vec![Vec::new(); count];
     for (b, &c) in books.iter().zip(&chunk_of) {
         chunks[c].push(Part::Blob {
@@ -483,7 +498,7 @@ mod tests {
             book("Manga/Starfall/Starfall v02.cbz", 600),
             book("Manga/Moonforge/Moonforge v01.cbz", 600),
         ];
-        let p = plan(books.clone(), 2_200);
+        let p = plan(books.clone(), &[], 2_200);
         assert!(p.chunks.len() >= 2, "{}", p.chunks.len());
         assert!(p.left_out.is_empty());
         for c in &p.chunks {
@@ -515,7 +530,7 @@ mod tests {
         assert_eq!(m["books"].as_array().unwrap().len(), 3);
         assert_eq!(m["chunks"].as_u64().unwrap() as usize, p.chunks.len());
         // One chunk when it all fits; kept and read back the same.
-        let one = plan(books, CHUNK_BYTES);
+        let one = plan(books, &[], CHUNK_BYTES);
         assert_eq!(one.chunks.len(), 1);
         assert_eq!(Plan::from_json(&one.to_json()), Some(one.clone()));
         assert_eq!(one.books(), 3);
@@ -529,6 +544,7 @@ mod tests {
                 book("Manga/Big/Big v01.cbz", 5_000_000_000),
                 book("Manga/Small/Small.cbz", 10),
             ],
+            &[],
             CHUNK_BYTES,
         );
         assert_eq!(p.left_out.len(), 1);

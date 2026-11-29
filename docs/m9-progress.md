@@ -26,7 +26,7 @@ Each wave is a few small pull requests, each green before the next starts.
 | 2c-2b | Libraries made in the UI: setup's second step makes the first, `/settings` makes more (private, or shared for the admin), an empty one is removed; renamed in its settings | done |
 | 2c-2c | An import goes into a library chosen first (`--into`); no default library: what the intake finds loose at the top goes into a shared library “Library” of its own | done |
 | 2d-4 | One file per book: a folder of images the intake or an import finds is packed by the worker into one stored archive (CBZ, or ZIP in a cosplay library), as uploads already are; its loose images freed | done |
-| 2e | Takeout: stored ZIPs under 4 GiB streamed, nothing written; checksum manifest, byte ranges; the takeout offers of 2c; the exit check (three pull requests, below) | doing |
+| 2e | Takeout: stored ZIPs under 4 GiB streamed, nothing written; checksum manifest, byte ranges; the takeout offers of 2c; the exit check (three pull requests, below) | done |
 | 3a | Presets and the book converter, with kept originals and Undo | to do |
 | 3b | Auto-convert new uploads; a night window with Run now | to do |
 | 4a | The optimize sheet: per series, collection, selection or library; estimates per preset from sample pages; a before-and-after compare | to do |
@@ -359,7 +359,7 @@ The 2e pull requests:
 |---|---|---|
 | 2e-1 | CRC-32 per original (schema 21); `zipstream`: a stored ZIP laid out from the catalogue, any byte range written at once; byte ranges on book downloads; a series download | done |
 | 2e-2 | Takeouts: the plan (chunks under 4 GB), the chunks streamed with `metadata.json`, progress and a manifest, the 7-day keep, who may take out what, the offers of 2c | done |
-| 2e-3 | A takeout imported back; M9's storage exit check | next |
+| 2e-3 | A takeout imported back (`koma import` of the unpacked parts: libraries made as they were, books checked against the manifest); M9's storage exit check (`tests/takeout.rs`). Reading progress in the manifest is not restored yet | done |
 
 **Exit check.** A made-up library imported by hard links takes no new space
 for originals; its takeout, imported into an empty Koma-1, gives the same

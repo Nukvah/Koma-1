@@ -127,6 +127,16 @@ fn import(
     into: Option<&str>,
     apply: bool,
 ) -> ExitCode {
+    // An unpacked takeout: its manifest says the libraries.
+    if let Some(m) = crate::import::manifest(folder) {
+        return match m {
+            Ok(m) => import_takeout(paths, folder, &m, apply),
+            Err(e) => {
+                eprintln!("koma import: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let planned = (|| -> Result<(crate::import::Plan, String), String> {
         let admin = auth::open(&paths.data)
             .map_err(|e| e.to_string())?
@@ -243,6 +253,165 @@ fn import(
         Ok(id) => {
             println!(
                 "\nQueued for the worker, as change {id}: follow it on /jobs, where it can be undone."
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("koma import: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `koma import <folder>` of an unpacked takeout (M9, wave 2e-3): each
+/// library of its manifest goes into the library of that name (shared, or
+/// the admin's own, as it was), made first if there is none, its books
+/// checked against the manifest first. One change per library to make,
+/// one import per library, all the admin's, in that order.
+fn import_takeout(
+    paths: &cli::Paths,
+    folder: &std::path::Path,
+    m: &crate::import::Manifest,
+    apply: bool,
+) -> ExitCode {
+    let planned = (|| -> Result<_, String> {
+        let a = auth::open(&paths.data).map_err(|e| e.to_string())?;
+        let admin = a
+            .all()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|x| x.role == accounts::Role::Admin)
+            .ok_or("there is no admin yet: make the first account first")?;
+        let c = catalog::Catalog::open(&paths.data.join("koma.db")).map_err(|e| e.to_string())?;
+        let all = libraries::Library::all(
+            c.library_keys().map_err(|e| e.to_string())?,
+            &c.library_settings().map_err(|e| e.to_string())?,
+        );
+        let mut steps = Vec::new();
+        let mut made: Vec<String> = Vec::new();
+        for shelf in &m.libraries {
+            let owner = (!shelf.shared).then_some(admin.id);
+            let found = all.iter().find(|l| {
+                !l.folder.is_empty()
+                    && l.owner() == owner
+                    && l.name.to_lowercase() == shelf.name.to_lowercase()
+            });
+            let (into, new) = match found {
+                Some(l) => (l.folder.clone(), false),
+                None => {
+                    let taken =
+                        |f: &str| made.iter().any(|m| m == f) || c.library_taken(f).unwrap_or(true);
+                    let f = libraries::folder_for(
+                        &shelf.name,
+                        (!shelf.shared).then_some(admin.name.as_str()),
+                        &taken,
+                    )
+                    .ok_or_else(|| format!("{} cannot be a library's name", shelf.name))?;
+                    made.push(f.clone());
+                    (f, true)
+                }
+            };
+            let source = folder.join(&shelf.name);
+            let plan = crate::import::plan(&source, &paths.library, &c, &into)?;
+            steps.push((shelf.clone(), into, new, source, plan));
+        }
+        Ok((admin, steps))
+    })();
+    let (admin, steps) = match planned {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("koma import: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    println!(
+        "A takeout: {} librar{}, {} book{}.",
+        m.libraries.len(),
+        if m.libraries.len() == 1 { "y" } else { "ies" },
+        m.books.len(),
+        if m.books.len() == 1 { "" } else { "s" }
+    );
+    for (shelf, _, new, source, plan) in &steps {
+        println!(
+            "\n{} ({}{}):",
+            shelf.name,
+            if shelf.shared { "shared" } else { "yours" },
+            if *new { ", made first" } else { "" },
+        );
+        print!("{}", import_text(source, plan));
+    }
+    let unlike = crate::import::unlike(folder, m);
+    if !unlike.is_empty() {
+        println!("\nNot as the takeout made them:");
+        for (path, why) in &unlike {
+            println!("  {path}  {why}");
+        }
+    }
+    if !apply {
+        println!(
+            "\nNothing has changed. To import, run again with --apply: the worker does it, \
+             shown on /jobs, and it can be undone there."
+        );
+        return ExitCode::SUCCESS;
+    }
+    if !unlike.is_empty() {
+        eprintln!(
+            "koma import: {} book{} not as the takeout made them: nothing queued",
+            unlike.len(),
+            if unlike.len() == 1 { " is" } else { "s are" }
+        );
+        return ExitCode::FAILURE;
+    }
+    let queued = auth::open(&paths.data)
+        .map_err(|e| e.to_string())
+        .and_then(|a| {
+            let mut ids = Vec::new();
+            for (shelf, into, new, source, plan) in &steps {
+                if *new {
+                    let payload = serde_json::json!({
+                        "action": "make", "folder": into, "name": shelf.name,
+                        "kind": shelf.kind.as_str(),
+                        "owner": (!shelf.shared).then_some(admin.id),
+                    });
+                    ids.push(
+                        a.queue_op(
+                            admin.id,
+                            &admin.name,
+                            "library",
+                            &payload.to_string(),
+                            &format!("Make the library {}", shelf.name),
+                        )
+                        .map_err(|e| e.to_string())?,
+                    );
+                }
+                if plan.new_books().next().is_none() {
+                    continue;
+                }
+                let source = source.canonicalize().unwrap_or_else(|_| source.clone());
+                let payload =
+                    serde_json::json!({ "source": source.to_string_lossy(), "into": into });
+                ids.push(
+                    a.queue_op(
+                        admin.id,
+                        &admin.name,
+                        "import",
+                        &payload.to_string(),
+                        &format!("import of {} (takeout)", shelf.name),
+                    )
+                    .map_err(|e| e.to_string())?,
+                );
+            }
+            Ok(ids)
+        });
+    match queued {
+        Ok(ids) => {
+            println!(
+                "\nQueued for the worker, as change{} {}: follow them on /jobs, where they can be undone.",
+                if ids.len() == 1 { "" } else { "s" },
+                ids.iter()
+                    .map(i64::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
             );
             ExitCode::SUCCESS
         }

@@ -250,3 +250,76 @@ mod tests {
         assert!(eperm.contains("protected_hardlinks"), "{eperm}");
     }
 }
+
+/// A takeout's manifest (`koma-takeout.json`, [`crate::takeout`]), as an
+/// import reads it from the folder a takeout was unpacked into (its parts
+/// all unpacked into one folder: they make one tree).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Manifest {
+    /// Its libraries: the name of their top-level folder, kind, shared.
+    pub libraries: Vec<crate::takeout::Shelf>,
+    /// Every book: its path, size and BLAKE3.
+    pub books: Vec<(String, u64, blake3::Hash)>,
+}
+
+/// The manifest at the top of `folder`, if it is an unpacked takeout.
+pub fn manifest(folder: &Path) -> Option<Result<Manifest, String>> {
+    let path = folder.join(crate::takeout::MANIFEST);
+    let bytes = fs::read(&path).ok()?;
+    let read = (|| -> Option<Manifest> {
+        let v: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+        if v.get("koma")?.as_str()? != "takeout" {
+            return None;
+        }
+        let libraries = v
+            .get("libraries")?
+            .as_array()?
+            .iter()
+            .filter_map(|l| {
+                Some(crate::takeout::Shelf {
+                    name: l.get("name")?.as_str()?.to_owned(),
+                    kind: crate::libraries::Kind::parse(l.get("kind")?.as_str()?)?,
+                    shared: l.get("shared")?.as_bool()?,
+                })
+            })
+            .collect();
+        let books = v
+            .get("books")?
+            .as_array()?
+            .iter()
+            .filter_map(|b| {
+                Some((
+                    b.get("path")?.as_str()?.to_owned(),
+                    b.get("size")?.as_u64()?,
+                    blake3::Hash::from_hex(b.get("blake3")?.as_str()?).ok()?,
+                ))
+            })
+            .collect();
+        Some(Manifest { libraries, books })
+    })();
+    Some(read.ok_or_else(|| format!("{} is not a takeout's manifest", path.display())))
+}
+
+/// The books of the manifest that are not in `folder` as the takeout made
+/// them (missing, or other bytes): `(path, why)`. Each book is read once.
+pub fn unlike(folder: &Path, m: &Manifest) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for (path, size, hash) in &m.books {
+        let file = folder.join(path);
+        match fs::metadata(&file) {
+            Err(_) => out.push((
+                path.clone(),
+                "missing: unpack every part into one folder".into(),
+            )),
+            Ok(meta) if meta.len() != *size => {
+                out.push((path.clone(), "not the size it was".into()))
+            }
+            Ok(_) => match crate::filing::hash(&file) {
+                Ok(h) if h == *hash => {}
+                Ok(_) => out.push((path.clone(), "not the bytes it was".into())),
+                Err(e) => out.push((path.clone(), e.to_string())),
+            },
+        }
+    }
+    out
+}

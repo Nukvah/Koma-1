@@ -949,12 +949,24 @@ pub async fn takeout_make(
             missing.extend(m);
             if let Some(d) = &demotion {
                 let items = c.trash_of_op(d.op)?;
-                let names: std::collections::HashMap<String, String> = names.into_iter().collect();
+                let names: std::collections::HashMap<String, String> =
+                    names.iter().cloned().collect();
                 let (b, m) = crate::takeout::gather_trash(c, &items, &names, &progress)?;
                 books.extend(b);
                 missing.extend(m);
             }
-            let mut plan = crate::takeout::plan(books, crate::takeout::CHUNK_BYTES);
+            let shelves: Vec<crate::takeout::Shelf> = names
+                .iter()
+                .filter_map(|(folder, name)| {
+                    let l = chosen.iter().find(|l| &l.folder == folder)?;
+                    Some(crate::takeout::Shelf {
+                        name: name.clone(),
+                        kind: l.kind,
+                        shared: l.owner().is_none(),
+                    })
+                })
+                .collect();
+            let mut plan = crate::takeout::plan(books, &shelves, crate::takeout::CHUNK_BYTES);
             plan.left_out.extend(missing);
             Ok(plan)
         })
