@@ -11,6 +11,7 @@ Open any `.html` file here in a browser; they share `koma.css` and use no JavaSc
 | `search.html` | search results across libraries, grouped by kind |
 | `collections.html` | collections as stacked covers, then what one holds |
 | `settings.html` | the libraries and their settings, editable by the admin (M5), with a change queued for the worker |
+| `takeout.html` | takeouts (M9): making one of the libraries one may take out, and its parts, each a ZIP made while it is downloaded |
 | `signin.html` | sign in: name and password, or a passkey |
 | `setup.html` | first start: the admin account, claimed with a code from the server's log |
 | `join.html` | a one-time sign-in link: the new account chooses its password |

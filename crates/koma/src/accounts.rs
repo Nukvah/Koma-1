@@ -16,7 +16,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 pub use rusqlite::Error;
 
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 
 /// Schema 3 to 4: variant widths in library settings.
 const WIDTHS: &str = "ALTER TABLE setting_changes ADD COLUMN widths INTEGER NOT NULL DEFAULT 7;";
@@ -26,6 +26,18 @@ const WIDTHS: &str = "ALTER TABLE setting_changes ADD COLUMN widths INTEGER NOT 
 /// a reader is a guest.
 const ROLES: &str = "UPDATE accounts SET role = CASE role
     WHEN 'reader' THEN 'guest' WHEN 'curator' THEN 'user' ELSE role END;";
+
+/// Schema 5 to 6 (M9, wave 2e): takeouts. Only their plan is kept (which
+/// book file goes in which chunk, under which name, and the small files
+/// made for them); the chunks are made while they are downloaded.
+const TAKEOUTS: &str = "CREATE TABLE IF NOT EXISTS takeouts (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    account   INTEGER NOT NULL,
+    title     TEXT NOT NULL,          -- 'Manga, Sketchbooks'
+    made      INTEGER NOT NULL,
+    expires   INTEGER NOT NULL,       -- downloadable until then (7 days)
+    plan      TEXT NOT NULL           -- JSON: crate::takeout::Plan
+);";
 
 const SCHEMA: &str = "
 CREATE TABLE meta (
@@ -247,6 +259,28 @@ pub struct Demotion {
     pub op: i64,
 }
 
+/// A takeout kept (its plan, as JSON: `crate::takeout::Plan`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Takeout {
+    pub id: i64,
+    pub account: i64,
+    pub title: String,
+    pub made: i64,
+    pub expires: i64,
+    pub plan: String,
+}
+
+fn takeout_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Takeout> {
+    Ok(Takeout {
+        id: r.get(0)?,
+        account: r.get(1)?,
+        title: r.get(2)?,
+        made: r.get(3)?,
+        expires: r.get(4)?,
+        plan: r.get(5)?,
+    })
+}
+
 /// Why an account could not be made.
 #[derive(Debug, PartialEq, Eq)]
 pub enum CreateError {
@@ -306,19 +340,22 @@ impl Accounts {
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         match version {
             0 => conn.execute_batch(&format!(
-                "BEGIN; {SCHEMA} {OPS} {KEPT_NAMES} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN; {SCHEMA} {OPS} {KEPT_NAMES} {TAKEOUTS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))?,
             1 => conn.execute_batch(&format!(
-                "BEGIN; {OPS} {KEPT_NAMES} {WIDTHS} {ROLES} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN; {OPS} {KEPT_NAMES} {WIDTHS} {ROLES} {TAKEOUTS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))?,
             2 => conn.execute_batch(&format!(
-                "BEGIN; {KEPT_NAMES} {WIDTHS} {ROLES} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN; {KEPT_NAMES} {WIDTHS} {ROLES} {TAKEOUTS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))?,
             3 => conn.execute_batch(&format!(
-                "BEGIN; {WIDTHS} {ROLES} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN; {WIDTHS} {ROLES} {TAKEOUTS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))?,
             4 => conn.execute_batch(&format!(
-                "BEGIN; {ROLES} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN; {ROLES} {TAKEOUTS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+            ))?,
+            5 => conn.execute_batch(&format!(
+                "BEGIN; {TAKEOUTS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))?,
             SCHEMA_VERSION => {}
             _ => return Err(Error::InvalidQuery),
@@ -854,6 +891,31 @@ impl Accounts {
     }
 
     /// How many keys of `account` start with `prefix`.
+    /// Every reading position `account` keeps, by book id: `(pos|epos,
+    /// value)`, for its takeouts.
+    pub fn positions(
+        &self,
+        account: i64,
+    ) -> Result<std::collections::HashMap<i64, (String, String)>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT key, value FROM kept WHERE account = ?1
+             AND (substr(key, 1, 4) = 'pos:' OR substr(key, 1, 5) = 'epos:')",
+        )?;
+        let rows = stmt.query_map([account], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
+        let mut out = std::collections::HashMap::new();
+        for row in rows {
+            let (key, value) = row?;
+            if let Some((kind, id)) = key.split_once(':')
+                && let Ok(id) = id.parse::<i64>()
+            {
+                out.insert(id, (kind.to_owned(), value));
+            }
+        }
+        Ok(out)
+    }
+
     pub fn kept_count(&self, account: i64, prefix: &str) -> Result<i64, Error> {
         self.conn.query_row(
             "SELECT count(*) FROM kept WHERE account = ?1 AND substr(key, 1, length(?2)) = ?2",
@@ -989,6 +1051,66 @@ impl Accounts {
 
     /// Why an account's private libraries are in the trash, if it was made
     /// a guest and not made a user again since.
+    /// Keeps a takeout's plan, downloadable until `expires`. Returns its id.
+    pub fn add_takeout(
+        &self,
+        account: i64,
+        title: &str,
+        expires: i64,
+        plan: &str,
+    ) -> Result<i64, Error> {
+        self.conn.execute(
+            "INSERT INTO takeouts (account, title, made, expires, plan) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![account, title, now(), expires, plan],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// The account's takeouts not expired at `at`, newest first.
+    pub fn takeouts(&self, account: i64, at: i64) -> Result<Vec<Takeout>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, account, title, made, expires, plan FROM takeouts
+             WHERE account = ?1 AND expires > ?2 ORDER BY id DESC",
+        )?;
+        stmt.query_map(params![account, at], takeout_row)?.collect()
+    }
+
+    /// One takeout, if not expired at `at`.
+    pub fn takeout(&self, id: i64, at: i64) -> Result<Option<Takeout>, Error> {
+        self.conn
+            .query_row(
+                "SELECT id, account, title, made, expires, plan FROM takeouts
+                 WHERE id = ?1 AND expires > ?2",
+                params![id, at],
+                takeout_row,
+            )
+            .optional()
+    }
+
+    /// Every takeout not expired at `at`, anyone's: the blob store keeps
+    /// what they hold.
+    pub fn live_takeouts(&self, at: i64) -> Result<Vec<Takeout>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, account, title, made, expires, plan FROM takeouts WHERE expires > ?1",
+        )?;
+        stmt.query_map([at], takeout_row)?.collect()
+    }
+
+    /// Forgets takeouts expired at `at`; and one, if `id` (its owner
+    /// removing it). Returns how many went.
+    pub fn drop_takeouts(&self, at: i64, id: Option<(i64, i64)>) -> Result<usize, Error> {
+        let mut n = self
+            .conn
+            .execute("DELETE FROM takeouts WHERE expires <= ?1", [at])?;
+        if let Some((id, account)) = id {
+            n += self.conn.execute(
+                "DELETE FROM takeouts WHERE id = ?1 AND account = ?2",
+                params![id, account],
+            )?;
+        }
+        Ok(n)
+    }
+
     pub fn demotion(&self, account: i64) -> Result<Option<Demotion>, Error> {
         let v: Option<Vec<u8>> = self
             .conn

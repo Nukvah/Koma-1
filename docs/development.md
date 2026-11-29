@@ -400,7 +400,24 @@ size and every header are known before a byte is read, and
 covers. Each original's CRC-32 is `books.original_crc` (schema 21), taken
 when it is stored (`BlobStore::store_original`, `pack`), and by
 `blobs::fill_crcs` at the worker's start for those stored before. Takeout
-chunks (2e-2) are the same layouts.
+chunks are the same layouts.
+
+**Takeouts** (`koma::takeout`, M9 wave 2e-2). Making one writes only its
+plan, in accounts.db (`takeouts`, schema 6: account, title, made, expires,
+plan as JSON), so `koma serve` makes it, as it writes other account data.
+`takeout::gather` lists the books of the libraries chosen (or, for a guest,
+`gather_trash` those of its demotion's trash items, at the place they were
+taken from), each at `<Library name>/<path in the library>`
+(`library_names`: each name once), with its `metadata.json`
+(`takeout::metadata_json`, the format `meta::metadata_json` reads) and the
+taker's position (`Accounts::positions`). `takeout::plan` fills chunks up to
+`CHUNK_BYTES` (4 GB) and `CHUNK_ENTRIES`, a book with its details, room kept
+in each for `koma-takeout.json` (every book's path, chunk, size and BLAKE3,
+and the progress; the same in every chunk). `Plan::layout(n)` is the
+chunk's `zipstream::Layout`. The plan lives `KEEP_DAYS` (7): until then
+`blobs::free_unused` keeps its books' blobs (`Plan::hashes`), so an erase
+meanwhile does not break a download. Expired plans are dropped when a
+takeout is made.
 
 ## Reader
 
@@ -821,6 +838,9 @@ round (`-<column>`, `aria-sort` says which).
 |---|---|
 | `GET /` | the default library, or the first one: its collections, then its series, natural order |
 | `GET /l/{folder}` | a library (folder name percent-encoded); both take `?c={collection}` (one collection's series), `?page={n}`, and `?view=table` with `&sort={column}` |
+| `GET /takeout`, `POST /takeout` | the viewer's takeouts, and making one (`l`: library folders, or `trash` for a guest's kept ones) |
+| `GET /takeout/<id>/<n>` | the `n`th chunk of one of the viewer's takeouts, a stored ZIP made while it is sent, with byte ranges |
+| `POST /takeout/remove` | forget a takeout's plan |
 | `GET /d/s/<series>` | the series' books in one stored ZIP made while it is sent (`zipstream`), with byte ranges |
 | `GET /settings`, `POST /settings` | the libraries and their settings; a change is queued for the worker |
 | `GET /libraries/new`, `POST /libraries/new` | make a library (name, type; shared for the admin, else private); before any library, setup's second step |

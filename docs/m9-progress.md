@@ -358,8 +358,8 @@ The 2e pull requests:
 | Wave | What | State |
 |---|---|---|
 | 2e-1 | CRC-32 per original (schema 21); `zipstream`: a stored ZIP laid out from the catalogue, any byte range written at once; byte ranges on book downloads; a series download | done |
-| 2e-2 | Takeouts: the plan (chunks under 4 GiB), the chunks streamed with `metadata.json`, progress and a manifest, the 7-day keep, who may take out what, the offers of 2c | next |
-| 2e-3 | A takeout imported back; M9's storage exit check | to do |
+| 2e-2 | Takeouts: the plan (chunks under 4 GB), the chunks streamed with `metadata.json`, progress and a manifest, the 7-day keep, who may take out what, the offers of 2c | done |
+| 2e-3 | A takeout imported back; M9's storage exit check | next |
 
 **Exit check.** A made-up library imported by hard links takes no new space
 for originals; its takeout, imported into an empty Koma-1, gives the same

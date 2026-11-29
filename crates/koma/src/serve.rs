@@ -236,6 +236,12 @@ pub fn router(state: AppState) -> Router {
             get(admin::new_library_page).post(admin::new_library),
         )
         .route("/libraries/remove", post(admin::remove_library))
+        .route(
+            "/takeout",
+            get(admin::takeout_page).post(admin::takeout_make),
+        )
+        .route("/takeout/remove", post(admin::takeout_remove))
+        .route("/takeout/{id}/{n}", get(admin::takeout_chunk))
         .route("/join/{token}", get(auth::join_page).post(auth::join))
         .route("/account", get(admin::account_page))
         .route("/account/password", post(admin::account_password))
@@ -1009,7 +1015,7 @@ async fn book_json(
 /// A download of `len` bytes named `name`: the whole, or the one byte
 /// range the request asks for (`Range`, answered 206; one outside it 416),
 /// so a download cut off resumes. `work(from, to, out)` writes those bytes.
-fn ranged(
+pub(crate) fn ranged(
     headers: &HeaderMap,
     len: u64,
     name: &str,
