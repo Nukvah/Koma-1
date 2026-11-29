@@ -25,11 +25,11 @@ use crate::organise;
 use crate::serve::{AppState, Failure};
 
 /// Whether `me` may organise what is in `library`. One rule: a shared
-/// library is the admin's, a private one (the account's folder, `~name`) its
-/// owner's, if a user or the admin: a guest keeps no library.
+/// library is the admin's, a private one its owner's (by account id, from
+/// its row), if a user or the admin: a guest keeps no library.
 pub fn may_organise(me: &Viewer, library: &str) -> bool {
-    match owner_of(library) {
-        Some(owner) => owner == me.name && me.role >= Role::User,
+    match me.owner_of(library) {
+        Some(owner) => owner == me.id && me.role >= Role::User,
         None => me.is_admin(),
     }
 }
@@ -190,7 +190,7 @@ pub async fn progress(
 pub(crate) fn libraries(c: &Catalog, me: &Viewer) -> Result<Vec<Library>, Failure> {
     Ok(Library::all(c.library_keys()?, &c.library_settings()?)
         .into_iter()
-        .filter(|l| l.visible_to(&me.name))
+        .filter(|l| l.visible_to(me.id))
         .collect())
 }
 
@@ -471,10 +471,16 @@ async fn move_data(state: &AppState, me: &Viewer, ask: &MoveAsk) -> Result<MoveD
                     .or_else(|| p.get("to").and_then(|t| t.get("library")))
                     .and_then(Value::as_str)
             {
-                if !names.contains_key(l) && !(owner_of(l) == Some(&viewer.name)) {
+                // A new private library, made by moving books into it: in
+                // the viewer's own folder, with no row yet (the worker makes
+                // it, the viewer's).
+                let new_own = !viewer.owners.contains_key(l)
+                    && owner_of(l) == Some(viewer.name.as_str())
+                    && viewer.role >= Role::User;
+                if !names.contains_key(l) && !new_own {
                     return Err(Failure::NotFound);
                 }
-                if !may_organise(&viewer, l) {
+                if !new_own && !may_organise(&viewer, l) {
                     return Err(refuse(&viewer));
                 }
             }
@@ -1617,20 +1623,34 @@ pub fn curator_js_url() -> &'static str {
 mod tests {
     use super::*;
 
-    fn viewer(name: &str, role: Role) -> Viewer {
+    /// The libraries' owners: tamsin (id 2) has `~tamsin/sketchbooks`,
+    /// mirelle (1) `~mirelle`; `~bram/notes` is bram's (3).
+    fn viewer(id: i64, name: &str, role: Role) -> Viewer {
+        let owners = [
+            ("manga", None),
+            ("~mirelle", Some(1)),
+            ("~tamsin/sketchbooks", Some(2)),
+            ("~bram/notes", Some(3)),
+            // Named for an account removed since: no one's.
+            ("~ines/old", Some(0)),
+        ]
+        .into_iter()
+        .map(|(f, o)| (f.to_owned(), o))
+        .collect();
         Viewer {
-            id: 1,
+            id,
             name: name.into(),
             role,
             session: None,
+            owners: std::sync::Arc::new(owners),
         }
     }
 
     #[test]
     fn shared_is_the_admins_private_its_owners() {
-        let admin = viewer("mirelle", Role::Admin);
-        let user = viewer("tamsin", Role::User);
-        let guest = viewer("bram", Role::Guest);
+        let admin = viewer(1, "mirelle", Role::Admin);
+        let user = viewer(2, "tamsin", Role::User);
+        let guest = viewer(3, "bram", Role::Guest);
         // Shared libraries: the admin alone.
         assert!(may_organise(&admin, "manga"));
         assert!(!may_organise(&user, "manga"));
@@ -1641,5 +1661,13 @@ mod tests {
         assert!(!may_organise(&admin, "~tamsin/sketchbooks"));
         assert!(!may_organise(&user, "~bram/notes"));
         assert!(!may_organise(&guest, "~bram/notes"));
+        assert!(user.sees("~tamsin/sketchbooks/Starfall"));
+        assert!(!admin.sees("~tamsin/sketchbooks/Starfall"));
+        // By id, not by name: a new account named as an old one gets
+        // nothing of its libraries, nor does one with no row yet.
+        let ines = viewer(4, "ines", Role::User);
+        assert!(!may_organise(&ines, "~ines/old") && !ines.sees("~ines/old/Starfall"));
+        assert!(!may_organise(&ines, "~ines/new") && !ines.sees("~ines/new/Starfall"));
+        assert!(ines.sees("manga/Starfall") && ines.sees("Starfall"));
     }
 }

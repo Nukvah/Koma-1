@@ -10,14 +10,18 @@
 //! Inside a library, a folder that holds series folders is a collection:
 //! `manga/Starfall Saga/Starfall` is in the collection `Starfall Saga`.
 //!
-//! A top-level folder named `~name` belongs to the account `name`: the
-//! libraries in it (`~mirelle/sketchbooks`) are seen by that account alone.
-//! There the library is the first two folders; a series straight in `~name`
-//! is in the library `~name`, so nothing in it ever falls into a shared one.
+//! Private libraries are kept under a top-level folder `~name`
+//! (`~mirelle/sketchbooks`): there the library is the first two folders,
+//! and a series straight in `~name` is in the library `~name`, so nothing in
+//! it ever falls into a shared one.
 //!
-//! A library's settings come from its folder name ([`Library::from_folder`])
-//! until they are changed in the UI; changes are stored in the catalogue
-//! ([`Settings`]) by the worker.
+//! Every library is a catalogue row (M9, wave 2c-2, table `libraries`):
+//! its settings, first from its folder name ([`Library::from_folder`]) and
+//! then as changed in the UI ([`Settings`]), and its owner, an account id,
+//! or none for a shared library. Who sees and organises a library is the
+//! row's to say, never the folder's name: an account removed and another
+//! made with its name sees nothing of the first one's. The worker makes the
+//! rows ([`ensure`]).
 
 /// What a library holds: sets how file names are read and the default
 /// reading direction.
@@ -101,6 +105,8 @@ pub struct Settings {
     /// The widths of page variants made for it (bits of
     /// [`crate::variants::width_bit`]).
     pub widths: u8,
+    /// The account it belongs to, by id; `None`: shared.
+    pub owner: Option<i64>,
 }
 
 /// The choices of variant widths in the settings, as `(bits, label)`:
@@ -128,6 +134,8 @@ pub struct Library {
     pub colour: (&'static str, &'static str),
     /// Variant widths, as in [`Settings::widths`].
     pub widths: u8,
+    /// The account it belongs to, by id; `None`: shared.
+    pub owner: Option<i64>,
     /// Series with a present book.
     pub series: i64,
 }
@@ -170,6 +178,7 @@ impl Library {
             direction,
             colour: COLOURS[index % COLOURS.len()],
             widths: crate::variants::ALL_WIDTHS,
+            owner: unrowed_owner(folder),
             series,
         }
     }
@@ -182,6 +191,7 @@ impl Library {
             self.direction = s.direction;
             self.colour = s.colour;
             self.widths = s.widths;
+            self.owner = s.owner;
         }
         self
     }
@@ -199,15 +209,15 @@ impl Library {
             .collect()
     }
 
-    /// The account whose folder it is in (`~name/…`), if any.
-    pub fn owner(&self) -> Option<&str> {
-        owner_of(&self.folder)
+    /// The account it belongs to, by id; `None`: shared.
+    pub fn owner(&self) -> Option<i64> {
+        self.owner
     }
 
-    /// Whether the account `name` may see it: shared libraries everyone,
-    /// one in `~name` that account alone.
-    pub fn visible_to(&self, name: &str) -> bool {
-        self.owner().is_none_or(|o| o == name)
+    /// Whether the account `id` may see it: shared libraries everyone, a
+    /// private one its owner alone (not the admin either).
+    pub fn visible_to(&self, id: i64) -> bool {
+        self.owner.is_none_or(|o| o == id)
     }
 
     /// Its page: `/` for the default library, `/l/<folder>` for the others.
@@ -253,7 +263,40 @@ pub fn collection_of(series_path: &str) -> Option<&str> {
     rest.rsplit_once('/').map(|(collection, _)| collection)
 }
 
-/// The account a library folder belongs to: `~mirelle/…` → `mirelle`.
+/// The owner of a library with no catalogue row yet, from its folder:
+/// shared, unless in an account's folder (`~name`), which is then no one's
+/// (id 0, never an account's) until the worker makes its row.
+pub fn unrowed_owner(folder: &str) -> Option<i64> {
+    owner_of(folder).map(|_| 0)
+}
+
+/// Makes the catalogue row of every library that has none (the worker's
+/// job: at its start and after changes). A library in a folder `~name`
+/// gets the account named so as its owner, by id, once there is one; the
+/// row keeps that id, so an account made later with the name of a removed
+/// one gets nothing of it. Errors are logged.
+pub fn ensure(data: &std::path::Path, catalog: &crate::catalog::Catalog) {
+    let accounts = crate::accounts::Accounts::open_read_only(&data.join("accounts.db"))
+        .ok()
+        .flatten();
+    let owner_of = |name: &str| -> Option<i64> {
+        accounts
+            .as_ref()
+            .and_then(|a| a.by_name(name).ok().flatten())
+            .map(|a| a.id)
+    };
+    match catalog.ensure_libraries(&owner_of) {
+        Ok(0) => {}
+        Ok(n) => crate::log::info("worker: libraries made", &[("libraries", &n.to_string())]),
+        Err(e) => crate::log::error(
+            "worker: cannot make the libraries",
+            &[("error", &e.to_string())],
+        ),
+    }
+}
+
+/// The account name a library folder is kept under: `~mirelle/…` →
+/// `mirelle`. Only where its row is first made: the row says who owns it.
 pub fn owner_of(folder: &str) -> Option<&str> {
     let rest = folder.strip_prefix('~')?;
     Some(rest.split_once('/').map_or(rest, |(name, _)| name))
@@ -332,10 +375,22 @@ mod tests {
         assert_eq!(owner_of("manga"), None);
         let l = Library::from_folder("~mirelle/sketch comics", 2, 1);
         assert_eq!((l.name.as_str(), l.kind), ("Sketch comics", Kind::Comics));
-        assert!(l.visible_to("mirelle"));
-        assert!(!l.visible_to("bram"));
-        assert!(Library::from_folder("manga", 1, 1).visible_to("bram"));
-        assert!(!Library::from_folder("~", 1, 1).visible_to("bram"));
+        // Before its row: no one's; the row says whose.
+        assert!(!l.visible_to(3));
+        assert!(Library::from_folder("manga", 1, 1).visible_to(4));
+        assert!(!Library::from_folder("~", 1, 1).visible_to(4));
+        let mine = Settings {
+            folder: l.folder.clone(),
+            name: l.name.clone(),
+            kind: l.kind,
+            direction: l.direction,
+            colour: l.colour,
+            widths: l.widths,
+            owner: Some(3),
+        };
+        let l = l.with(Some(&mine));
+        assert!(l.visible_to(3));
+        assert!(!l.visible_to(4));
         assert_eq!(l.url(), "/l/~mirelle%2Fsketch%20comics");
     }
 
@@ -348,6 +403,7 @@ mod tests {
             direction: Direction::LeftToRight,
             colour: colour("rose").unwrap(),
             widths: 5,
+            owner: None,
         };
         let all = Library::all(vec![("manga".into(), 1), ("webtoons".into(), 2)], &[s]);
         assert_eq!(all[0].name, "Manga");

@@ -297,7 +297,7 @@ pub fn router(state: AppState) -> Router {
 fn libraries_for(c: &Catalog, me: &Viewer) -> Result<Vec<Library>, Failure> {
     Ok(Library::all(c.library_keys()?, &c.library_settings()?)
         .into_iter()
-        .filter(|l| l.visible_to(&me.name))
+        .filter(|l| l.visible_to(me.id))
         .collect())
 }
 
@@ -587,7 +587,7 @@ async fn search(
                     plan.fts.as_deref(),
                     &likes,
                     library.map(|l| l.folder.as_str()),
-                    &me.name,
+                    me.id,
                     SEARCH_SERIES + SEARCH_BOOKS,
                 )?;
                 let name_of = |folder: &str| {
@@ -619,7 +619,7 @@ async fn search(
                 {
                     people = c.matching_terms(
                         &crate::search::like_pattern(&t.text),
-                        &me.name,
+                        me.id,
                         SEARCH_TERMS,
                     )?;
                 }

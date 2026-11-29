@@ -169,7 +169,7 @@ serving never resizes or transcodes (`koma::variants`):
   URLs.
 - Widths are a library setting (Settings, “page copies”: 720 · 1080 · 1440,
   720 · 1440, 720 · 1080, 720, or none), stored as bits (1: 720, 2: 1080,
-  4: 1440; `variants::width_bit`) in `library_settings.widths`. The
+  4: 1440; `variants::width_bit`) in `libraries.widths`. The
   thumbnail is always made. A page in books of several libraries is made
   for every width any of them keeps. `variant_pages.widths` records what a
   page was made for; once the queue is empty, books with pages made for
@@ -317,18 +317,31 @@ manga; direction right to left for manga, else left to right; colour from a
 fixed list in library order (the default first, then natural order). A change
 made on `/settings` is queued by `koma serve` in accounts.db
 (`setting_changes`); the worker copies it into the catalogue's
-`library_settings` (with the id of the last change it applied) when a pass
+`libraries` row (with the id of the last change it applied) when a pass
 starts, between jobs and every 5 seconds while idle, so the worker stays the
 catalogue's only writer. `Library::all` lays them over the folder's.
 
-**Private libraries.** A top-level folder `~name` belongs to the account
-`name`: there a library is the first two folders (`~mirelle/sketchbooks`),
-and a series straight in `~mirelle` is in the library `~mirelle`, so nothing
-in it ever lands in a shared library (`libraries::library_of`, and the same
-rule in SQL for the generated column). `Library::visible_to` decides who sees
-it; `koma serve` filters libraries, series, books, search hits and people
-counts by it, and answers 404 for anything hidden, as for something that
-does not exist.
+**Libraries are rows** (M9, wave 2c-2; schema 20 renames
+`library_settings` to `libraries` and adds `owner`). Each library's row
+holds its settings and its owner, an account id, or NULL for a shared
+library. The worker makes a row for every library that has none
+(`libraries::ensure`, at its start and after changes), its settings from
+the folder name.
+
+**Private libraries** are kept under a top-level folder `~name`: there a
+library is the first two folders (`~mirelle/sketchbooks`), and a series
+straight in `~mirelle` is in the library `~mirelle`, so nothing in it ever
+lands in a shared library (`libraries::library_of`, and the same rule in
+SQL for the generated column). The folder's name only says whose row to
+make: once the account `name` exists, its row gets that account's id, and
+from then on the row alone decides. An account removed and another made
+with its name sees nothing of the first's; a `~name` folder with no such
+account yet has no row, and no one sees it. Each request reads the rows'
+owners once (`Viewer::owners`); `Viewer::sees`, `Library::visible_to` and
+`curate::may_organise` decide by id, and the catalogue's SQL by
+`libraries.owner`. `koma serve` filters libraries, series, books, search
+hits and people counts by it, and answers 404 for anything hidden, as for
+something that does not exist.
 
 Books loose directly in a library folder (`manga/Ch. 12.cbz`) are a series
 named after that folder, in the default library: put them in a series folder.
@@ -561,8 +574,8 @@ catalogue's side), `koma::curate` (pages and requests); design in
 docs/design (select, move, jobs, trash, details).
 
 - **One write path.** `koma serve` checks who may make a change
-  (`curate::may_organise`: curators and the admin in shared libraries, the
-  owner in a `~name` folder), shows its plan, and queues it in accounts.db
+  (`curate::may_organise`: the admin in shared libraries, the owner, by
+  account id, in a private one), shows its plan, and queues it in accounts.db
   (`ops`: kind, JSON payload, title, and a `control` the pages set to pause
   or cancel). The worker looks every 250 ms (between scan jobs too, on a
   second connection) and carries out each change in order

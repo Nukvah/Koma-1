@@ -132,7 +132,7 @@ fn schema_7_is_upgraded_in_place() {
          DROP INDEX series_names;
          ALTER TABLE series DROP COLUMN collection;
          DROP TABLE search;
-         DROP TABLE library_settings;
+         DROP TABLE libraries;
          DROP INDEX series_library;
          ALTER TABLE series DROP COLUMN library;
          ALTER TABLE variant_pages DROP COLUMN formats;
@@ -152,7 +152,7 @@ fn schema_7_is_upgraded_in_place() {
     let version: i64 = conn
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 19);
+    assert_eq!(version, 20);
     let formats: i64 = conn
         .query_row("SELECT formats FROM variant_pages", [], |r| r.get(0))
         .unwrap();
@@ -488,5 +488,58 @@ async fn the_table_view_sorts_by_any_column() {
     .unwrap();
     stop.send(()).unwrap();
     server.await.unwrap().unwrap();
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Every library a row (M9, wave 2c-2): shared ones at once, one in an
+/// account's folder once that account exists, owned by its id from then on.
+#[test]
+fn libraries_are_rows_owned_by_account_id() {
+    let root = std::env::temp_dir().join(format!("koma-libraries-rows-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let lib = root.join("library");
+    book(&lib.join("manga/Moonforge/Moonforge v01.cbz"), 1);
+    book(
+        &lib.join("~bram/notes/Harbor Lights/Harbor Lights v01.cbz"),
+        2,
+    );
+    book(
+        &lib.join("~ines/sketches/Quiet Orbit/Quiet Orbit v01.cbz"),
+        3,
+    );
+    fs::create_dir_all(root.join("data")).unwrap();
+    let mut c = Catalog::open(&root.join("data/koma.db")).unwrap();
+    koma::scan::scan(&lib, &root.join("data"), &mut c).unwrap();
+    // Before any row: shared, and an account's folder no one's.
+    assert_eq!(c.library_owner("manga").unwrap(), None);
+    assert_eq!(c.library_owner("~bram/notes").unwrap(), Some(0));
+
+    // bram is account 7; there is no ines yet.
+    let bram = |name: &str| (name == "bram").then_some(7);
+    assert_eq!(c.ensure_libraries(&bram).unwrap(), 2);
+    assert_eq!(c.library_owner("manga").unwrap(), None);
+    assert_eq!(c.library_owner("~bram/notes").unwrap(), Some(7));
+    assert_eq!(c.library_owner("~ines/sketches").unwrap(), Some(0));
+    assert_eq!(c.owned_series(7).unwrap().0.len(), 1);
+    assert!(c.owned_series(0).unwrap().0.is_empty());
+
+    // bram removed and another account made with the name (id 9): the row
+    // keeps the first one's id. ines made (id 8): hers now.
+    let later = |name: &str| match name {
+        "bram" => Some(9),
+        "ines" => Some(8),
+        _ => None,
+    };
+    assert_eq!(c.ensure_libraries(&later).unwrap(), 1);
+    assert_eq!(c.library_owner("~bram/notes").unwrap(), Some(7));
+    assert_eq!(c.library_owner("~ines/sketches").unwrap(), Some(8));
+    assert!(c.owned_series(9).unwrap().0.is_empty());
+    let all = Library::all(c.library_keys().unwrap(), &c.library_settings().unwrap());
+    let seen: Vec<&str> = all
+        .iter()
+        .filter(|l| l.visible_to(9))
+        .map(|l| l.folder.as_str())
+        .collect();
+    assert_eq!(seen, ["manga"]);
     let _ = fs::remove_dir_all(&root);
 }

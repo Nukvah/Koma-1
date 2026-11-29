@@ -14,7 +14,7 @@ pub use crate::archive::size::Size;
 
 pub use rusqlite::Error;
 
-const SCHEMA_VERSION: i64 = 19;
+const SCHEMA_VERSION: i64 = 20;
 
 /// A job claimed this many times without finishing is given up: the worker
 /// died on it each time (crash, out of memory), so it would only die again.
@@ -169,7 +169,7 @@ const WANTED_WIDTHS: &str =
               + MAX(COALESCE(ls.widths, 7) & 4)
      FROM pages wp JOIN books wb ON wb.id = wp.book_id AND wb.gone IS NULL
      JOIN series ws ON ws.id = wb.series_id
-     LEFT JOIN library_settings ls ON ls.folder = ws.library
+     LEFT JOIN libraries ls ON ls.folder = ws.library
      WHERE wp.hash = pages.hash)";
 
 /// Pages of present books wider than ?2 (or of unknown size) whose
@@ -354,6 +354,13 @@ const MIGRATE_16_TO_17: &str = "DELETE FROM variants WHERE width = 240;";
 const MIGRATE_17_TO_18: &str = "ALTER TABLE books ADD COLUMN original BLOB;
 ALTER TABLE books ADD COLUMN original_ext TEXT;";
 
+/// Schema 19 to 20 (M9, wave 2c-2): every library a row, its settings and
+/// its owner, an account id (NULL: shared). The worker makes the rows
+/// (`Catalog::ensure_libraries`); until then a library with none is read
+/// by its folder, as before.
+const MIGRATE_19_TO_20: &str = "ALTER TABLE library_settings RENAME TO libraries;
+ALTER TABLE libraries ADD COLUMN owner INTEGER;";
+
 /// Schema 18 to 19: what the catalogue remembers of itself, such as
 /// whether the library folder's one-time intake is done (M9, wave 2d).
 const META: &str = "CREATE TABLE IF NOT EXISTS meta (
@@ -385,6 +392,7 @@ DROP TABLE IF EXISTS variants;
 DROP TABLE IF EXISTS variant_pages;
 DROP TABLE IF EXISTS search;
 DROP TABLE IF EXISTS library_settings;
+DROP TABLE IF EXISTS libraries;
 DROP TABLE IF EXISTS ops;
 DROP TABLE IF EXISTS journal;
 DROP TABLE IF EXISTS trash;
@@ -394,11 +402,13 @@ DROP TABLE IF EXISTS sqlite_sequence;
 ";
 
 /// SQL that is true when the library `column` may be seen by the account
-/// whose folder (`~name`) is parameter `?n`: shared libraries, and those in
-/// its own folder.
+/// whose id is parameter `?n`: shared libraries, and its own. A library
+/// with no row yet (before the worker makes it) is shared unless it is in
+/// an account's folder (`~name`), which then no one sees.
 fn visible(column: &str, n: usize) -> String {
     format!(
-        "(substr({column}, 1, 1) <> '~' OR {column} = ?{n} OR substr({column}, 1, length(?{n}) + 1) = ?{n} || '/')"
+        "({column} IN (SELECT folder FROM libraries WHERE owner IS NULL OR owner = ?{n})
+          OR ({column} NOT IN (SELECT folder FROM libraries) AND substr({column}, 1, 1) <> '~'))"
     )
 }
 
@@ -633,7 +643,7 @@ impl Catalog {
         match version {
             // From 7 on the catalogue is upgraded in place, one step at a
             // time: remaking page variants is too costly to start over.
-            7..=18 => {
+            7..=19 => {
                 let mut steps = String::new();
                 if version == 7 {
                     steps.push_str(&migrate_7_to_8());
@@ -703,6 +713,14 @@ impl Catalog {
                 if !has_original {
                     steps.push_str(MIGRATE_17_TO_18);
                 }
+                let has_libraries: bool = self.conn.query_row(
+                    "SELECT count(*) > 0 FROM sqlite_master WHERE name = 'libraries'",
+                    [],
+                    |r| r.get(0),
+                )?;
+                if !has_libraries {
+                    steps.push_str(MIGRATE_19_TO_20);
+                }
                 steps.push_str(ORGANISE);
                 steps.push_str(NAMING);
                 steps.push_str(META);
@@ -718,6 +736,7 @@ impl Catalog {
                     .replace("{LIBRARY_OF_PATH}", LIBRARY_OF_PATH)
                     .replace("{COLLECTION_OF_PATH}", COLLECTION_OF_PATH)
                     + LIBRARY_SETTINGS
+                    + MIGRATE_19_TO_20
                     + ORGANISE
                     + NAMING
                     + META;
@@ -1236,7 +1255,7 @@ impl Catalog {
     pub fn library_settings(&self) -> Result<Vec<crate::libraries::Settings>, Error> {
         use crate::libraries::{Direction, Kind, Settings, colour};
         let mut stmt = self.conn.prepare_cached(
-            "SELECT folder, name, kind, direction, colour, widths FROM library_settings",
+            "SELECT folder, name, kind, direction, colour, widths, owner FROM libraries",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok((
@@ -1246,11 +1265,12 @@ impl Catalog {
                 r.get::<_, String>(3)?,
                 r.get::<_, String>(4)?,
                 r.get::<_, u8>(5)?,
+                r.get::<_, Option<i64>>(6)?,
             ))
         })?;
         let mut out = Vec::new();
         for row in rows {
-            let (folder, name, kind, direction, c, widths) = row?;
+            let (folder, name, kind, direction, c, widths, owner) = row?;
             out.push(Settings {
                 folder,
                 name,
@@ -1258,9 +1278,77 @@ impl Catalog {
                 direction: Direction::from_code(&direction).unwrap_or(Direction::RightToLeft),
                 colour: colour(&c).unwrap_or(crate::libraries::COLOURS[0]),
                 widths: widths & crate::variants::ALL_WIDTHS,
+                owner,
             });
         }
         Ok(out)
+    }
+
+    /// Every library row's owner, by folder (`None`: shared).
+    pub fn library_owners(&self) -> Result<std::collections::HashMap<String, Option<i64>>, Error> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT folder, owner FROM libraries")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect()
+    }
+
+    /// The account a library belongs to, by id; `None`: shared. A library
+    /// with no row yet is read by its folder: shared, unless in an
+    /// account's folder (`~name`), which is then no one's (id 0).
+    pub fn library_owner(&self, folder: &str) -> Result<Option<i64>, Error> {
+        let row: Option<Option<i64>> = self
+            .conn
+            .query_row(
+                "SELECT owner FROM libraries WHERE folder = ?1",
+                [folder],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(match row {
+            Some(owner) => owner,
+            None => crate::libraries::unrowed_owner(folder),
+        })
+    }
+
+    /// Makes a row for every library that has none (the worker's job, after
+    /// the intake and after changes): its settings from its folder name, at
+    /// its place in library order, and its owner: the account `~name`'s
+    /// folder is named after (`owner_of`, by name, then kept by id), else
+    /// shared. A `~name` folder with no such account yet gets no row: no one
+    /// sees it until there is one. Returns how many.
+    pub fn ensure_libraries(&self, owner_of: &dyn Fn(&str) -> Option<i64>) -> Result<usize, Error> {
+        let rows = self.library_settings()?;
+        let mut made = 0;
+        for (i, (folder, _)) in self.library_keys()?.into_iter().enumerate() {
+            if rows.iter().any(|r| r.folder == folder) {
+                continue;
+            }
+            let l = crate::libraries::Library::from_folder(&folder, i, 0);
+            let owner = match crate::libraries::owner_of(&folder) {
+                None => None,
+                Some(name) => match owner_of(name) {
+                    Some(id) => Some(id),
+                    None => continue,
+                },
+            };
+            self.conn.execute(
+                "INSERT OR IGNORE INTO libraries
+                   (folder, name, kind, direction, colour, change, widths, owner)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7)",
+                params![
+                    folder,
+                    l.name,
+                    l.kind.as_str(),
+                    l.direction.code(),
+                    l.colour.0,
+                    l.widths,
+                    owner
+                ],
+            )?;
+            made += 1;
+        }
+        Ok(made)
     }
 
     /// The settings of one library, if changed in the UI.
@@ -1296,18 +1384,17 @@ impl Catalog {
 
     /// The id of the last queued settings change applied; 0 if none.
     pub fn settings_applied(&self) -> Result<i64, Error> {
-        self.conn.query_row(
-            "SELECT coalesce(max(change), 0) FROM library_settings",
-            [],
-            |r| r.get(0),
-        )
+        self.conn
+            .query_row("SELECT coalesce(max(change), 0) FROM libraries", [], |r| {
+                r.get(0)
+            })
     }
 
     /// Writes a queued settings change (the worker's job).
     pub fn apply_setting(&self, c: &crate::accounts::SettingChange) -> Result<(), Error> {
         self.conn.execute(
-            "INSERT INTO library_settings (folder, name, kind, direction, colour, change, widths)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            "INSERT INTO libraries (folder, name, kind, direction, colour, change, widths, owner)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT (folder) DO UPDATE SET name = ?2, kind = ?3, direction = ?4,
                colour = ?5, change = ?6, widths = ?7",
             params![
@@ -1317,7 +1404,10 @@ impl Catalog {
                 c.direction,
                 c.colour,
                 c.id,
-                c.widths
+                c.widths,
+                // A row made here (none yet) is owned as one with none is
+                // read; a setting never changes the owner.
+                crate::libraries::unrowed_owner(&c.folder)
             ],
         )?;
         Ok(())
@@ -1436,14 +1526,14 @@ impl Catalog {
     /// Runs a search built by [`crate::search`]: `fts` is an FTS5 query (or
     /// none), each of `likes` a `(column, LIKE pattern)` every hit must also
     /// match (for terms too short for trigrams), all in `library` if given,
-    /// and only in libraries the account `viewer` may see.
+    /// and only in libraries the account `viewer` (by id) may see.
     /// Returns `(kind, id)`, best first: `'s'` for series, `'b'` for books.
     pub fn search(
         &self,
         fts: Option<&str>,
         likes: &[(&str, String)],
         library: Option<&str>,
-        viewer: &str,
+        viewer: i64,
         limit: usize,
     ) -> Result<Vec<(String, i64)>, Error> {
         let mut sql = String::from(
@@ -1479,7 +1569,7 @@ impl Catalog {
                 args.len()
             ));
         }
-        args.push(format!("~{viewer}").into());
+        args.push(viewer.into());
         sql.push_str(&format!(
             " AND {}",
             visible("coalesce(series.library, bs.library)", args.len())
@@ -1500,11 +1590,11 @@ impl Catalog {
 
     /// People, genres and tags whose name contains `pattern` (a LIKE
     /// pattern), as `(kind, name, books)`, most books first, counting only
-    /// books the account `viewer` may see.
+    /// books the account `viewer` (by id) may see.
     pub fn matching_terms(
         &self,
         pattern: &str,
-        viewer: &str,
+        viewer: i64,
         limit: usize,
     ) -> Result<Vec<(String, String, i64)>, Error> {
         let mut stmt = self.conn.prepare_cached(&format!(
@@ -1515,7 +1605,7 @@ impl Catalog {
              GROUP BY kind, name ORDER BY n DESC, name COLLATE natsort LIMIT ?2",
             visible("series.library", 3)
         ))?;
-        let rows = stmt.query_map(params![pattern, limit as i64, format!("~{viewer}")], |r| {
+        let rows = stmt.query_map(params![pattern, limit as i64, viewer], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?))
         })?;
         rows.collect()
@@ -1916,7 +2006,7 @@ impl Catalog {
     /// Cheap when no library's widths were ever changed. Returns how many.
     pub fn queue_other_widths(&self, version: i64, min_width: u32) -> Result<usize, Error> {
         let changed: bool = self.conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM library_settings WHERE widths <> 7)
+            "SELECT EXISTS (SELECT 1 FROM libraries WHERE widths <> 7)
                  OR EXISTS (SELECT 1 FROM variant_pages WHERE widths <> 7)",
             [],
             |r| r.get(0),
@@ -2132,18 +2222,18 @@ impl Catalog {
         rows.collect()
     }
 
-    /// The series in the account `name`'s private libraries (its folder,
-    /// `~name`), with a present book outside the trash: their ids, how many
-    /// libraries they are in, and their books' bytes.
-    pub fn owned_series(&self, name: &str) -> Result<(Vec<i64>, usize, u64), Error> {
+    /// The series in the private libraries of the account `owner` (by id),
+    /// with a present book outside the trash: their ids, how many libraries
+    /// they are in, and their books' bytes.
+    pub fn owned_series(&self, owner: i64) -> Result<(Vec<i64>, usize, u64), Error> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT s.id, s.library, SUM(b.size) FROM series s
              JOIN books b ON b.series_id = s.id AND b.gone IS NULL AND b.trash IS NULL
-             WHERE s.library = '~' || ?1 OR substr(s.library, 1, length(?1) + 2) = '~' || ?1 || '/'
-             GROUP BY s.id ORDER BY s.id",
+             WHERE s.library IN (SELECT folder FROM libraries WHERE owner = ?1)
+             GROUP BY s.id ORDER BY s.library, s.id",
         )?;
         let rows: Vec<(i64, String, i64)> = stmt
-            .query_map([name], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .query_map([owner], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect::<Result<_, _>>()?;
         let mut libraries: Vec<&str> = rows.iter().map(|(_, l, _)| l.as_str()).collect();
         libraries.dedup();
