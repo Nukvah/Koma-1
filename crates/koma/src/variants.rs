@@ -49,7 +49,7 @@ pub const WIDTHS: [u32; 3] = [720, 1080, 1440];
 pub const THUMB: u32 = 240;
 
 /// JPEG variants through jpegli, progressive: at 85 every made-up page of
-/// docs/m9-progress.md looked as good as `jpeg-encoder`'s at 82 or better,
+/// docs/prototype/m9-progress.md looked as good as `jpeg-encoder`'s at 82 or better,
 /// gray ones 6% smaller and photos a quarter to a third.
 pub const JPEG_QUALITY: f32 = 85.0;
 pub const WEBP_QUALITY: f32 = 80.0;

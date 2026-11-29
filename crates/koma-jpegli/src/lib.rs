@@ -1,7 +1,7 @@
 //! JPEG encoding through jpegli, behind one safe function.
 //!
 //! jpegli (from libjxl) writes JPEGs any decoder reads, smaller than other
-//! encoders at the same visual quality (docs/m9-progress.md has the
+//! encoders at the same visual quality (docs/prototype/m9-progress.md has the
 //! measurements). The `jpegli` crate holds the FFI; it reports libjpeg's
 //! errors by unwinding, which [`encode`] catches, so a failure is an
 //! [`Error`] and never a panic. That needs unwinding panics (the default):

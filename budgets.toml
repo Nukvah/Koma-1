@@ -1,10 +1,16 @@
 # Koma-1 budgets: the single source of truth, checked by `cargo xtask budgets`
 # on every pull request. A budget that is exceeded fails CI.
 #
+# What matters, in order (MANIFESTO, "Requirements"): the speed of the UI and
+# of every interaction, then memory, then size. So the server's speed and its
+# memory are judged here; the size of the UI's CSS, JavaScript and pages is
+# only shown (no `max_kib`), and the UI's speed in a browser at 2560 x 1440 is
+# measured on every pull request and shown (xtask/speed/speed.cjs; its budgets
+# are set once the new UI exists).
+#
 # A budget protects speed; it does not block a feature. A pull request may
 # raise a number here if its description says why, in a line starting with
-# "Budget change:". The reader-facing speed targets (TTFB, cold start, page
-# size) never move.
+# "Budget change:".
 #
 # Units: KiB = 1024 bytes, MiB = 1024 KiB. Asset sizes are raw bytes on disk.
 
@@ -27,57 +33,48 @@ cold_start_ms = 200   # process start to first successful health check (median o
 # minute, at 2 CPUs and at all of them, are shown alongside.
 busy_min = 0.75
 
-# Static assets, summed per group. Groups with no files yet pass at 0.
+# Static assets, summed per group: shown, not judged.
 [[assets]]
 name = "Library CSS"  # every page but the readers: library, series, search, settings, accounts, organising
 dir = "crates/koma/assets"
 suffix = "koma.css"
-max_kib = 14
 
 [[assets]]
 name = "Reader CSS"   # the picture reader; also under the EPUB reader
 dir = "crates/koma/assets/reader"
 suffix = ".css"
-max_kib = 6
 
 [[assets]]
 name = "EPUB reader CSS"  # on EPUB chapter pages only, with the reader's
 dir = "crates/koma/assets/epub"
 suffix = ".css"
-max_kib = 3
 
 [[assets]]
 name = "Reader JS"
 dir = "crates/koma/assets/reader"
 suffix = ".js"
-max_kib = 18
 
 [[assets]]
 name = "EPUB reader JS"  # loaded only on EPUB chapter pages
 dir = "crates/koma/assets/epub"
 suffix = ".js"
-max_kib = 16
 
 [[assets]]
 name = "Library JS"   # infinite scroll on library pages; they work without it
 dir = "crates/koma/assets/library"
 suffix = ".js"
-max_kib = 4
 
 [[assets]]
 name = "Account JS"   # passkeys, on the sign-in and account pages only; forms work without it
 dir = "crates/koma/assets/account"
 suffix = ".js"
-max_kib = 4
 
 [[assets]]
 name = "Curator pages JS"  # the jobs page live, select mode
 dir = "crates/koma/assets/curator"
 suffix = ".js"
-max_kib = 24
 
 # Server-rendered pages, fetched from the running image serving the made-up
-# test library. Each must stay under 15 KiB with or without JavaScript.
+# test library: their size shown, not judged.
 [[pages]]
 path = "/"
-max_kib = 15

@@ -1,0 +1,110 @@
+// How fast the UI feels, measured in a real browser (Chromium, through
+// Playwright) at desktop QHD, 2560 x 1440: the first target device
+// (MANIFESTO, "Requirements"). `cargo xtask budgets` runs it against the
+// image serving the made-up library and reports what it prints; no budget
+// is set on these numbers yet (owner's choice: measure first).
+//
+// Usage: node speed.cjs <base URL> <sign-in header> <account> (Playwright
+// found through NODE_PATH, or installed beside it).
+// Prints one JSON object a line: {"name", "ms", "note"}.
+const { chromium } = require('playwright');
+
+const [base, header, user] = process.argv.slice(2);
+if (!base || !header || !user) {
+  console.error('usage: node speed.cjs <base URL> <sign-in header> <account>');
+  process.exit(2);
+}
+const say = (name, ms, note) => console.log(JSON.stringify({ name, ms: Math.round(ms * 10) / 10, note }));
+const median = xs => { const s = [...xs].sort((a, b) => a - b); return s[Math.floor(s.length / 2)]; };
+
+(async () => {
+const browser = await chromium.launch();
+const context = await browser.newContext({
+  viewport: { width: 2560, height: 1440 },
+  extraHTTPHeaders: { [header]: user },
+});
+
+// The slowest interaction the browser saw on a page (the Event Timing
+// API's duration: input to the next paint, what INP is made of).
+const watchInteractions = () => {
+  window.__slowest = 0;
+  new PerformanceObserver(list => {
+    for (const e of list.getEntries()) if (e.interactionId) window.__slowest = Math.max(window.__slowest, e.duration);
+  }).observe({ type: 'event', buffered: true, durationThreshold: 16 });
+};
+await context.addInitScript(watchInteractions);
+
+try {
+  // The library page, opened cold (a new page, nothing cached in it).
+  const page = await context.newPage();
+  await page.goto(base + '/', { waitUntil: 'load' });
+  const paints = () => page.evaluate(() => new Promise(done => {
+    const nav = performance.getEntriesByType('navigation')[0];
+    let fcp = 0;
+    let lcp = 0;
+    new PerformanceObserver(l => { for (const e of l.getEntries()) if (e.name === 'first-contentful-paint') fcp = e.startTime; })
+      .observe({ type: 'paint', buffered: true });
+    new PerformanceObserver(l => { for (const e of l.getEntries()) lcp = e.startTime; })
+      .observe({ type: 'largest-contentful-paint', buffered: true });
+    setTimeout(() => done({
+      origin: performance.timeOrigin, ttfb: nav.responseStart, fcp, lcp,
+      ready: nav.domContentLoadedEventEnd,
+    }), 500);
+  }));
+  const t = await paints();
+  say('library: first byte', t.ttfb, '/');
+  say('library: first paint', t.fcp, '/');
+  say('library: largest paint', t.lcp, '/ (covers)');
+  say('library: ready (DOMContentLoaded)', t.ready, '/');
+
+  // A click to the next screen painted: a series from the library (the
+  // click's time, then the new page's first paint, on one clock).
+  const clicked = Date.now();
+  await page.locator('a[href^="/s/"]').first().click();
+  await page.waitForLoadState('load');
+  const s = await paints();
+  say('click to the next screen painted: a series', s.origin + s.fcp - clicked, page.url().replace(base, ''));
+
+  // The reader: each turn timed from the key's own time to the frame
+  // after the new page is on screen.
+  await page.locator('a[href^="/r/"]').first().click();
+  await page.waitForLoadState('load');
+  await page.waitForTimeout(800);
+  const turns = [];
+  for (let i = 0; i < 10; i++) {
+    const before = page.url();
+    const done = page.evaluate(() => new Promise(resolve => {
+      const last = location.pathname;
+      const visible = im => { const r = im.getBoundingClientRect(); return r.width > 100 && r.right > 0 && r.left < innerWidth; };
+      const old = new Set([...document.images].filter(visible).map(im => im.currentSrc));
+      addEventListener('keydown', e => {
+        const start = e.timeStamp;
+        // A page on screen that was not there before, loaded.
+        const shown = () => [...document.images]
+          .some(im => visible(im) && im.complete && im.naturalWidth && !old.has(im.currentSrc));
+        const wait = () => {
+          if (location.pathname !== last && shown()) requestAnimationFrame(() => resolve(performance.now() - start));
+          else if (performance.now() - start > 3000) resolve(-1);
+          else requestAnimationFrame(wait);
+        };
+        wait();
+      }, { once: true });
+    }));
+    await page.waitForTimeout(50);
+    await page.keyboard.press('ArrowRight');
+    const took = await done;
+    if (took < 0 || page.url() === before) break;
+    turns.push(took);
+    await page.waitForTimeout(150);
+  }
+  if (turns.length) {
+    say('reader: page turn, median', median(turns), turns.length + ' turns, key to the new page in place for the next frame');
+    say('reader: page turn, slowest', Math.max(...turns), turns.length + ' turns');
+  } else {
+    say('reader: page turn', -1, 'no turn happened');
+  }
+  say('slowest interaction (Event Timing)', await page.evaluate(() => window.__slowest), 'input to next paint, on the reader; 0: all under 16 ms');
+} finally {
+  await browser.close();
+}
+})().catch(e => { console.error(e); process.exit(1); });

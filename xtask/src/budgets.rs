@@ -47,21 +47,26 @@ pub struct Worker {
 }
 
 /// All files under `dir` whose names end in `suffix`, summed (raw bytes).
+/// Without `max_kib` the size is shown, not judged (size comes last:
+/// MANIFESTO, "Requirements").
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AssetGroup {
     pub name: String,
     pub dir: String,
     pub suffix: String,
-    pub max_kib: f64,
+    #[serde(default)]
+    pub max_kib: Option<f64>,
 }
 
-/// A server-rendered page, fetched from the running image.
+/// A server-rendered page, fetched from the running image; its size shown,
+/// or judged against `max_kib` if set.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Page {
     pub path: String,
-    pub max_kib: f64,
+    #[serde(default)]
+    pub max_kib: Option<f64>,
 }
 
 impl Budgets {

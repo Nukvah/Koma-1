@@ -29,11 +29,21 @@ docker build -t koma:dev . && cargo xtask budgets --image koma:dev
 ## Budgets
 
 [budgets.toml](../budgets.toml) holds every budget: image size, idle memory, time
-to first byte, cold start, CSS and JavaScript sizes, page size, and how the
-worker's speed grows with CPUs. CI builds the
-image on ARM64 and x86_64 and runs `cargo xtask budgets` in a container capped
-at 2 CPUs and 1 GB; any budget exceeded fails the pull request. A budget may be
-raised only with a `Budget change:` line in the pull request saying why.
+to first byte, cold start, and how the worker's speed grows with CPUs. CI builds
+the image on ARM64 and x86_64 and runs `cargo xtask budgets` in a container
+capped at 2 CPUs and 1 GB; any budget exceeded fails the pull request. A budget
+may be raised only with a `Budget change:` line in the pull request saying why.
+
+The size of the CSS, the JavaScript and the pages is shown in the report, not
+judged (size comes last; MANIFESTO, "Requirements"). The UI's speed is measured
+in a real browser at 2560 × 1440 and shown too: `xtask/speed/speed.cjs`
+(Playwright), run by `cargo xtask budgets` when `KOMA_SPEED_SCRIPT` names it,
+against the image serving the made-up library: the library's first byte, first
+and largest paint, a click to the next screen painted, reader page turns (key
+to the new page in place), and the slowest interaction the browser saw (Event
+Timing). Its budgets are set once the new UI exists. To run it locally against
+any server: `NODE_PATH=<where playwright is> node xtask/speed/speed.cjs
+http://127.0.0.1:8080 Remote-User <account>` (with `--trust-header Remote-User`).
 
 The image checks run on real data. `koma worker` scans the made-up test library
 (below) into a data folder, then `koma serve` reads the same library and data

@@ -43,7 +43,14 @@ pub fn assets(root: &Path, budgets: &Budgets, report: &mut Report) -> Result<(),
             1 => "1 file".to_owned(),
             n => format!("{n} files"),
         };
-        report.budget(&group.name, bytes as f64 / KIB, group.max_kib, "KiB", &note);
+        match group.max_kib {
+            Some(max) => report.budget(&group.name, bytes as f64 / KIB, max, "KiB", &note),
+            // Size comes last (MANIFESTO, "Requirements"): shown, not judged.
+            None => report.info(
+                &group.name,
+                format!("{:.1} KiB ({note})", bytes as f64 / KIB),
+            ),
+        }
     }
     Ok(())
 }
@@ -232,13 +239,18 @@ fn serve_container(
             return Err(format!("GET {}: status {}", page.path, response.status));
         }
         let name = format!("Page {}", page.path);
-        report.budget(
-            &name,
-            response.body.len() as f64 / KIB,
-            page.max_kib,
-            "KiB",
-            "",
-        );
+        let kib = response.body.len() as f64 / KIB;
+        match page.max_kib {
+            Some(max) => report.budget(&name, kib, max, "KiB", ""),
+            None => report.info(&name, format!("{kib:.1} KiB")),
+        }
+    }
+
+    // How fast the UI feels in a browser at desktop QHD: shown, not judged
+    // yet (owner's choice: measure first). Run when KOMA_SPEED_SCRIPT names
+    // xtask/speed/speed.cjs (CI installs Playwright for it).
+    if let Ok(script) = std::env::var("KOMA_SPEED_SCRIPT") {
+        speed(&script, addr, report)?;
     }
 
     thread::sleep(Duration::from_secs(1));
@@ -269,6 +281,35 @@ fn serve_container(
     );
 
     stop_cleanly(&c, "koma serve stops on SIGTERM", report)
+}
+
+/// Runs the browser speed script against `addr` and shows each number it
+/// prints (`{"name", "ms", "note"}` a line).
+fn speed(script: &str, addr: SocketAddr, report: &mut Report) -> Result<(), String> {
+    eprintln!("measuring the UI's speed in a browser at 2560 x 1440...");
+    let out = std::process::Command::new("node")
+        .arg(script)
+        .arg(format!("http://{addr}"))
+        .arg(http::BENCH_USER)
+        .arg("bench")
+        .output()
+        .map_err(|e| format!("node {script}: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "node {script}: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let name = v["name"].as_str().unwrap_or("?");
+        let ms = v["ms"].as_f64().unwrap_or(-1.0);
+        let note = v["note"].as_str().unwrap_or("");
+        report.info(&format!("Speed: {name}"), format!("{ms:.1} ms ({note})"));
+    }
+    Ok(())
 }
 
 /// Runs `koma worker` on the made-up test library (in the data folder), waits for the
