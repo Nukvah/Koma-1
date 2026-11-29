@@ -1,4 +1,4 @@
-//! Account pages (docs/design: signin, setup, join, account, users,
+//! Account pages (docs/prototype/design: signin, setup, join, account, users,
 //! settings): server-rendered like the library, in the same shell, with
 //! one small script for passkeys ([`ACCOUNT_JS`]). Every form works without
 //! it; passkeys need it.

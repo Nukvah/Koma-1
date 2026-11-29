@@ -1,9 +1,9 @@
 //! Server-rendered pages: libraries, series, settings and the bare reader.
 //!
-//! Plain HTML with no JavaScript. Library pages follow docs/design and share
-//! one stylesheet, `assets/koma.css`, served at a content-addressed URL
-//! ([`css_url`]) and cached for good. The reader keeps a few inline rules
-//! until its own design (M4).
+//! The prototype's UI, rendered on the server (to be rebuilt: docs/GOALS.md).
+//! Library pages follow docs/prototype/design and share one stylesheet,
+//! `assets/koma.css`, served at a content-addressed URL ([`css_url`]) and
+//! cached for good.
 
 use std::fmt::Write;
 
@@ -256,8 +256,8 @@ pub(crate) fn cover_with(
             (false, false) => format!("/p/{}.{}", c.hash.to_hex(), c.format),
         };
         out.push_str("<picture>");
-        // No AVIF source: a 240-wide WebP is a few KB already, and a source
-        // more on every card costs the library page's 15 KiB.
+        // No AVIF source: at 240 wide WebP is a few KB already, so AVIF
+        // saves little.
         if has(Format::Webp) && has(Format::Jpeg) {
             let _ = write!(
                 out,

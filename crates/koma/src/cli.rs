@@ -276,7 +276,7 @@ fn concurrency(flag: Option<&String>, env: Option<OsString>) -> Result<usize, St
 }
 
 /// The data folder, and the library in it: Koma-1 keeps the books, and
-/// nothing else writes there (manifesto, principle 9).
+/// nothing else writes there (DIRECTION.md, "Your books stay yours").
 fn paths_from(opts: &HashMap<&'static str, String>, env: Env) -> Result<Paths, String> {
     let data: PathBuf = pick(opts.get("--data"), env.data, "KOMA_DATA", DEFAULT_DATA)?.into();
     Ok(Paths::in_data(data))

@@ -1,5 +1,5 @@
 /* Koma-1 EPUB reader: a column of text on paper, in the reader's own
-   typography; bars and contents over it. Design: docs/design/reader-epub.html. */
+   typography; bars and contents over it. Design: docs/prototype/design/reader-epub.html. */
 :root{--s:19px;--w:34em;--l:1.65}
 .reader.book{height:auto;overflow:visible;background:#F4F1EA;color:#222}
 .book main{max-width:var(--w);margin:0 auto;padding:8px 24px 32px;font:var(--s)/var(--l) Georgia,"Iowan Old Style",serif;overflow-wrap:break-word}

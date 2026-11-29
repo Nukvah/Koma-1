@@ -1,4 +1,4 @@
-//! Importing a folder of books once (manifesto, "Managed storage"): Koma-1
+//! Importing a folder of books once (DIRECTION.md, "Your books stay yours"): Koma-1
 //! keeps the library and follows no folder, so books already on disk come
 //! in this way. [`plan`] is the dry run (`koma import <folder>`); applied
 //! (`--apply`), the import is a change the worker carries out like an

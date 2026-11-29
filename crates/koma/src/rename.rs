@@ -1,4 +1,4 @@
-//! The naming pages (docs/design: rename, fixup): a series' or a library's
+//! The naming pages (docs/prototype/design: rename, fixup): a series' or a library's
 //! rename plan as a dry run, applied as one journaled change, and the
 //! fix-up queue of what cannot be named safely. See [`crate::naming`].
 

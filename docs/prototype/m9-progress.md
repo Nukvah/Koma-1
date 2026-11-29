@@ -263,7 +263,7 @@ folder: name, kind (manga, comics, cosplay: how names are read, the reading
 direction) and either an owner (an account id) or shared. The folder rules
 of `libraries.rs` go: the default `""` library for books loose at the top,
 `~name` folders for private libraries, the kind read from the folder name.
-- Setup (`docs/design/setup.html`): after the admin's account, a second step
+- Setup (`docs/prototype/design/setup.html`): after the admin's account, a second step
   makes its first library, private by default with "shared" as a choice;
   until then every page leads there, as for the account today. Then the
   library page offers upload, or import into it.
@@ -372,7 +372,7 @@ books (hashes), names and metadata.
 
 One pull request a row, each green and leaving Koma-1 working, in this
 order. Each screen that is new or changed gets its design page in
-`docs/design/` first, in the same pull request (the roadmap's "design
+`docs/prototype/design/` first, in the same pull request (the roadmap's "design
 before build").
 
 1. **1d, parallel worker** and **1e, its throughput budget** (both done):

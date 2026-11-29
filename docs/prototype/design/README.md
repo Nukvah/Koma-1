@@ -1,4 +1,9 @@
-# UI design proposal
+# UI design proposal (the prototype's)
+
+> The prototype's design, made under its old rules (CSS and page size
+> budgets, no JavaScript). It does not bind the new UI: see
+> [../../../DIRECTION.md](../../../DIRECTION.md) and
+> [../../GOALS.md](../../GOALS.md).
 
 Static mockups of the chosen direction for every screen, the reader included.
 Open any `.html` file here in a browser; they share `koma.css` and use no JavaScript.

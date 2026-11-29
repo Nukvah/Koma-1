@@ -1,4 +1,4 @@
-/* Koma-1. System fonts, one accent, no icon fonts, no animation. Design: docs/design. */
+/* Koma-1, the prototype's stylesheet (to be rebuilt: docs/GOALS.md). Design: docs/prototype/design. */
 :root{--bg:#0F1215;--panel:#14181C;--raised:#1A1F25;--line:#2A313A;--line2:#3A424C;--text:#D6DCE1;--dim:#8A949E;--faint:#7A848E;--bright:#FFF;--accent:#F2A33A;--on-accent:#0F1215;--ok:#7FC79A;--side:260px;color-scheme:dark}
 @media (prefers-color-scheme:light){:root{--bg:#F4F5F6;--panel:#EBEDEF;--raised:#E1E4E7;--line:#C9CED4;--line2:#A9B1BA;--text:#1B2026;--dim:#4F5862;--faint:#59626C;--bright:#000;--accent:#B86E00;--on-accent:#FFF;color-scheme:light}}
 *{box-sizing:border-box}

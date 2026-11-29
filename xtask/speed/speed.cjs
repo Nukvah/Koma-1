@@ -1,6 +1,6 @@
 // How fast the UI feels, measured in a real browser (Chromium, through
 // Playwright) at desktop QHD, 2560 x 1440: the first target device
-// (MANIFESTO, "Requirements"). `cargo xtask budgets` runs it against the
+// (DIRECTION.md). `cargo xtask budgets` runs it against the
 // image serving the made-up library and reports what it prints; no budget
 // is set on these numbers yet (owner's choice: measure first).
 //

@@ -11,10 +11,6 @@ pub struct Budgets {
     pub memory: Memory,
     pub latency: Latency,
     pub worker: Worker,
-    #[serde(default)]
-    pub assets: Vec<AssetGroup>,
-    #[serde(default)]
-    pub pages: Vec<Page>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -46,29 +42,6 @@ pub struct Worker {
     pub busy_min: f64,
 }
 
-/// All files under `dir` whose names end in `suffix`, summed (raw bytes).
-/// Without `max_kib` the size is shown, not judged (size comes last:
-/// MANIFESTO, "Requirements").
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AssetGroup {
-    pub name: String,
-    pub dir: String,
-    pub suffix: String,
-    #[serde(default)]
-    pub max_kib: Option<f64>,
-}
-
-/// A server-rendered page, fetched from the running image; its size shown,
-/// or judged against `max_kib` if set.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Page {
-    pub path: String,
-    #[serde(default)]
-    pub max_kib: Option<f64>,
-}
-
 impl Budgets {
     pub fn load(path: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -91,7 +64,6 @@ mod tests {
         assert!(b.image.max_mib > 0.0);
         assert!(b.latency.ttfb_p99_ms > 0.0);
         assert!((0.0..=1.0).contains(&b.worker.busy_min));
-        assert!(b.assets.iter().any(|a| a.suffix == ".css"));
     }
 
     #[test]

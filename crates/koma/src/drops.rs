@@ -1,4 +1,4 @@
-//! What a drop of files and folders becomes (docs/design/README.md,
+//! What a drop of files and folders becomes (docs/prototype/design/README.md,
 //! "Uploads"). The browser sends the dropped paths and sizes, and the text of
 //! any metadata file among them; the server answers with the plan, so the
 //! rules live here only. Nothing here touches the disk: the plan is a pure

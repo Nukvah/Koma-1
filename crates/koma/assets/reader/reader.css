@@ -1,5 +1,5 @@
 /* Koma-1 reader: the page, nothing else, until a tap shows the bars.
-   Design: docs/design/reader*.html. */
+   Design: docs/prototype/design/reader*.html. */
 .reader{touch-action:manipulation;margin:0;height:100vh;overflow:hidden;background:#000;color:#D6DCE1;font:13px/1.4 ui-monospace,"SF Mono",Menlo,Consolas,monospace}
 .reader a{color:inherit}
 .stage{height:100vh;display:flex;justify-content:center;align-items:center}

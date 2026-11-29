@@ -13,13 +13,12 @@ use crate::docker::{self, Container};
 use crate::http;
 use crate::report::Report;
 
-const KIB: f64 = 1024.0;
 const MIB: f64 = 1024.0 * 1024.0;
 
 /// The smallest hardware Koma-1 must keep working on (the floor, not the
 /// target): 2 CPUs and 1 GB of memory.
 const LIMITS: [&str; 4] = ["--cpus", "2", "--memory", "1g"];
-/// Matches the hardening the manifesto asks of a deployment.
+/// Matches the hardening a deployment should have (docs/running.md).
 const HARDENING: [&str; 5] = [
     "--read-only",
     "--cap-drop",
@@ -32,52 +31,6 @@ const COLD_START_RUNS: usize = 5;
 const LOAD_CONNECTIONS: usize = 4;
 const LOAD_REQUESTS: usize = 1000;
 const LOAD_WARMUP: usize = 100;
-
-pub fn assets(root: &Path, budgets: &Budgets, report: &mut Report) -> Result<(), String> {
-    for group in &budgets.assets {
-        let dir = root.join(&group.dir);
-        let (bytes, files) =
-            asset_bytes(&dir, &group.suffix).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let note = match files {
-            0 => "no files yet".to_owned(),
-            1 => "1 file".to_owned(),
-            n => format!("{n} files"),
-        };
-        match group.max_kib {
-            Some(max) => report.budget(&group.name, bytes as f64 / KIB, max, "KiB", &note),
-            // Size comes last (MANIFESTO, "Requirements"): shown, not judged.
-            None => report.info(
-                &group.name,
-                format!("{:.1} KiB ({note})", bytes as f64 / KIB),
-            ),
-        }
-    }
-    Ok(())
-}
-
-/// Total size and count of files under `dir` ending in `suffix`. A missing
-/// directory counts as empty.
-fn asset_bytes(dir: &Path, suffix: &str) -> io::Result<(u64, usize)> {
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((0, 0)),
-        Err(e) => return Err(e),
-    };
-    let (mut bytes, mut files) = (0, 0);
-    for entry in entries {
-        let entry = entry?;
-        let kind = entry.file_type()?;
-        if kind.is_dir() {
-            let (b, f) = asset_bytes(&entry.path(), suffix)?;
-            bytes += b;
-            files += f;
-        } else if entry.file_name().to_string_lossy().ends_with(suffix) {
-            bytes += entry.metadata()?.len();
-            files += 1;
-        }
-    }
-    Ok((bytes, files))
-}
 
 pub fn image(image: &str, budgets: &Budgets, report: &mut Report) -> Result<(), String> {
     let size: u64 = docker::inspect(image, "{{.Size}}")?
@@ -232,20 +185,6 @@ fn serve_container(
         );
     }
 
-    for page in &budgets.pages {
-        let mut conn = http::Conn::open(addr, Duration::from_secs(2))?;
-        let response = conn.get(&page.path)?;
-        if response.status != 200 {
-            return Err(format!("GET {}: status {}", page.path, response.status));
-        }
-        let name = format!("Page {}", page.path);
-        let kib = response.body.len() as f64 / KIB;
-        match page.max_kib {
-            Some(max) => report.budget(&name, kib, max, "KiB", ""),
-            None => report.info(&name, format!("{kib:.1} KiB")),
-        }
-    }
-
     // How fast the UI feels in a browser at desktop QHD: shown, not judged
     // yet (owner's choice: measure first). Run when KOMA_SPEED_SCRIPT names
     // xtask/speed/speed.cjs (CI installs Playwright for it).
@@ -377,7 +316,7 @@ const THROUGHPUT_SIZE: (u32, u32) = (1600, 2400);
 /// library at 2 CPUs, then at all of the host's, with 1 GB each time. Judged:
 /// the share of the CPUs it keeps busy with all of them (its CPU time over
 /// the time taken, over the CPUs), held to `budgets.worker.busy_min`. That
-/// is what manifesto principle 10 asks, and unlike the speed-up it does not
+/// is what DIRECTION.md asks ("Use the whole machine"), and unlike the speed-up it does not
 /// depend on whether the CPUs are cores or hyperthreads. Shown: pages a
 /// minute at each, and the speed-up.
 pub fn throughput(image: &str, budgets: &Budgets, report: &mut Report) -> Result<(), String> {
@@ -751,19 +690,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sums_assets_by_suffix_recursively() {
-        let dir = std::env::temp_dir().join(format!("koma-xtask-test-{}", std::process::id()));
-        fs::create_dir_all(dir.join("reader")).unwrap();
-        fs::write(dir.join("koma.css"), [0u8; 300]).unwrap();
-        fs::write(dir.join("reader/reader.css"), [0u8; 200]).unwrap();
-        fs::write(dir.join("reader/reader.js"), [0u8; 999]).unwrap();
-        assert_eq!(asset_bytes(&dir, ".css").unwrap(), (500, 2));
-        assert_eq!(asset_bytes(&dir.join("reader"), ".js").unwrap(), (999, 1));
-        assert_eq!(asset_bytes(&dir.join("missing"), ".js").unwrap(), (0, 0));
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
     fn a_floor_passes_at_or_above_it() {
         let mut report = Report::default();
         report.at_least("speed-up", 0.7, 0.7, "", "");
@@ -779,23 +705,6 @@ mod tests {
         assert!(a.starts_with(b"\x89PNG") && b.starts_with(b"\x89PNG"));
         assert_ne!(line_art(64, 96, 1), line_art(64, 96, 2));
         assert_ne!(colour_page(64, 96, 1), colour_page(64, 96, 2));
-    }
-
-    #[test]
-    fn oversized_asset_fails_the_budget() {
-        let root = std::env::temp_dir().join(format!("koma-xtask-over-{}", std::process::id()));
-        fs::create_dir_all(root.join("assets")).unwrap();
-        fs::write(root.join("assets/big.css"), vec![b' '; 11 * 1024]).unwrap();
-        let budgets = Budgets::parse(
-            "[image]\nmax_mib = 1\n[memory]\nserve_idle_mib = 1\nworker_idle_mib = 1\n\
-             [latency]\nttfb_p99_ms = 1\ncold_start_ms = 1\n[worker]\nbusy_min = 0.5\n\
-             [[assets]]\nname = \"CSS\"\ndir = \"assets\"\nsuffix = \".css\"\nmax_kib = 10\n",
-        )
-        .unwrap();
-        let mut report = Report::default();
-        assets(&root, &budgets, &mut report).unwrap();
-        assert!(!report.passed());
-        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

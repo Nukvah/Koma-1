@@ -17,7 +17,7 @@ blob store are on the same volume, so filing an upload takes no copy. Run
 them as two containers on the same volume, or run `koma scan` once and then
 only `serve`.
 
-Koma-1 keeps the library (manifesto, "Managed storage"): books come in by
+Koma-1 keeps the library (DIRECTION.md, "Your books stay yours"): books come in by
 upload, or, for books you already have, by an import, once. Moving,
 renaming and deleting books change the catalogue, never a file: a book's
 bytes stay where they are in the blob store. `/data/library` is read only

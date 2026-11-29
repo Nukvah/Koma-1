@@ -383,8 +383,8 @@ pub fn ensure(data: &std::path::Path, catalog: &crate::catalog::Catalog) {
     }
 }
 
-/// There is no default library (manifesto, "Managed storage"): books
-/// the intake found loose at the top of `/data/library` (and series and
+/// There is no default library (docs/prototype/m9-progress.md, "Managed
+/// storage"): books the intake found loose at the top of `/data/library` (and series and
 /// photo folders there) are moved into a shared library "Library" of their
 /// own, keeping their ids. The worker's job, after the intake's jobs; once
 /// done, nothing is left to move. Errors are logged.
