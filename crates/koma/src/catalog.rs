@@ -412,6 +412,9 @@ fn visible(column: &str, n: usize) -> String {
     )
 }
 
+/// A set of BLAKE3 hashes, as bytes.
+pub type Hashes = std::collections::HashSet<[u8; 32]>;
+
 /// A file's size and modification time (nanoseconds since the epoch): if
 /// both are unchanged, the file is not read again.
 pub type Stamp = (u64, i64);
@@ -2205,22 +2208,29 @@ impl Catalog {
         rows.collect()
     }
 
-    /// Every hash a blob is kept under for a book the catalogue knows, in
-    /// the library or in the trash: originals, pages and EPUB chapters.
-    pub fn used_hashes(&self) -> Result<std::collections::HashSet<[u8; 32]>, Error> {
-        let mut stmt = self.conn.prepare(
-            "SELECT original FROM books WHERE original IS NOT NULL
-             UNION SELECT hash FROM pages
-             UNION SELECT hash FROM chapters",
-        )?;
-        let rows = stmt.query_map([], |r| r.get::<_, Vec<u8>>(0))?;
-        let mut out = std::collections::HashSet::new();
-        for h in rows {
-            if let Ok(h) = <[u8; 32]>::try_from(h?.as_slice()) {
-                out.insert(h);
+    /// What the blob store keeps for the books the catalogue knows, in the
+    /// library or the trash: `(own, made)`. `own`: hashes whose blob itself
+    /// is needed (originals, EPUB chapters, pages read from the blob store
+    /// rather than from inside their book's file). `made`: every page's
+    /// hash, whose variants (`<hash>.<width>.v<n>.<format>`) are needed.
+    pub fn used_hashes(&self) -> Result<(Hashes, Hashes), Error> {
+        let set = |sql: &str| -> Result<Hashes, Error> {
+            let mut stmt = self.conn.prepare(sql)?;
+            let rows = stmt.query_map([], |r| r.get::<_, Vec<u8>>(0))?;
+            let mut out = Hashes::new();
+            for h in rows {
+                if let Ok(h) = <[u8; 32]>::try_from(h?.as_slice()) {
+                    out.insert(h);
+                }
             }
-        }
-        Ok(out)
+            Ok(out)
+        };
+        Ok((
+            set("SELECT original FROM books WHERE original IS NOT NULL
+                 UNION SELECT hash FROM pages WHERE offset IS NULL OR file IS NOT NULL
+                 UNION SELECT hash FROM chapters")?,
+            set("SELECT hash FROM pages")?,
+        ))
     }
 
     /// Forgets the variants of pages no book has any more (their files go

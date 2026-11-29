@@ -62,13 +62,20 @@ impl Plan {
             .filter(|b| !matches!(b.state, State::Already(_)))
     }
 
-    /// The disk a copy of the books that go in would take; nothing if they
-    /// are hard-linked.
+    /// The disk the books that go in take: a photo folder is packed into
+    /// one new archive (one file per book), so it takes its size again;
+    /// an archive nothing, if it is hard-linked, else its size too.
     pub fn copy_bytes(&self) -> u64 {
-        match self.links {
-            Ok(()) => 0,
-            Err(_) => self.new_books().map(|b| b.size).sum(),
-        }
+        self.new_books()
+            .filter(|b| b.photos || self.links.is_err())
+            .map(|b| b.size)
+            .sum()
+    }
+
+    /// The disk photo folders take once packed (included in
+    /// [`Plan::copy_bytes`]).
+    pub fn pack_bytes(&self) -> u64 {
+        self.new_books().filter(|b| b.photos).map(|b| b.size).sum()
     }
 }
 

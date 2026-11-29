@@ -127,7 +127,10 @@ fn a_folder_is_planned_imported_by_hard_links_and_undone() {
     );
     assert!(plan.books[1].photos && plan.books[1].files.len() == 2);
     assert_eq!(plan.links, Ok(()));
-    assert_eq!(plan.copy_bytes(), 0);
+    // Hard links: the archives take no more space; the photo folder is
+    // packed into one new archive, its size again.
+    assert_eq!(plan.copy_bytes(), plan.books[1].size);
+    assert_eq!(plan.pack_bytes(), plan.books[1].size);
     assert_eq!(plan.new_books().count(), 5);
     // Planning changes nothing.
     assert_eq!(files(&source), source_before);
@@ -156,7 +159,7 @@ fn a_folder_is_planned_imported_by_hard_links_and_undone() {
         present_books(&catalog),
         [
             "manga/Lone Comet/Lone Comet.cbz",
-            "manga/Mirelle/Moon Maid",
+            "manga/Mirelle/Moon Maid.cbz",
             "manga/Moonforge/Moonforge v01.cbz",
             "manga/Starfall/Starfall v01.cbz",
             "manga/Starfall/Starfall v02.cbz",
@@ -195,11 +198,27 @@ fn a_folder_is_planned_imported_by_hard_links_and_undone() {
             "{at}"
         );
     }
-    let page = &catalog.pages(id("manga/Mirelle/Moon Maid")).unwrap()[0];
-    assert_eq!(page.file.as_deref(), Some("manga/Mirelle/Moon Maid/01.png"));
+    // The photo folder, packed into one stored CBZ (one file per book):
+    // its pages read from inside it, its loose images freed.
+    let set = id("manga/Mirelle/Moon Maid.cbz");
+    let (hash, ext) = catalog.original(set).unwrap().unwrap();
+    assert_eq!(ext, "cbz");
+    let packed = fs::read(blobs.path(&hash, &ext)).unwrap();
+    for page in catalog.pages(set).unwrap() {
+        let at = page.offset.expect("in the archive") as usize;
+        let bytes = &packed[at..at + page.length as usize];
+        assert_eq!(blake3::hash(bytes), page.hash);
+        assert_eq!(page.file, None);
+        assert!(!blobs.path(&page.hash, &page.format).exists(), "freed");
+    }
     assert_eq!(
-        ino(&source.join("Mirelle/Moon Maid/01.png")),
-        ino(&blobs.path(&page.hash, &page.format))
+        fs::read(source.join("Mirelle/Moon Maid/01.png")).unwrap(),
+        &packed[catalog.pages(set).unwrap()[0].offset.unwrap() as usize..][..fs::metadata(
+            source.join("Mirelle/Moon Maid/01.png")
+        )
+        .unwrap()
+        .len()
+            as usize]
     );
     assert_eq!(files(&library).len(), 2);
     // The folder is as it was, and can go: the books are read from the

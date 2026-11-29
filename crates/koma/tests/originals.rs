@@ -232,3 +232,100 @@ fn erasing_frees_the_bytes_no_other_book_has() {
     assert!(lib.join("Moonforge/Moonforge v02.cbz").is_file());
     let _ = fs::remove_dir_all(&root);
 }
+
+/// One file per book (M9, wave 2d-4): a photo folder is packed into one
+/// stored archive (a ZIP in a cosplay library, else a CBZ), its pages read
+/// from inside it in the same order, any reader's order too; the same
+/// images pack to the same bytes, stored once; the loose images go.
+#[test]
+fn photo_folders_are_packed_into_one_file() {
+    let root = temp_root("pack");
+    let data = root.join("data");
+    let lib = data.join("library");
+    for set in ["cosplay/Mirelle/Bunny", "cosplay/Mirelle/Bunny Again"] {
+        let at = lib.join(set);
+        fs::create_dir_all(&at).unwrap();
+        fs::write(at.join("cover.png"), png::page(60, 90, 8)).unwrap();
+        fs::write(at.join("01.png"), png::page(60, 90, 9)).unwrap();
+    }
+    let ch = lib.join("manga/Starfall/Chapter 1");
+    fs::create_dir_all(&ch).unwrap();
+    fs::write(ch.join("1.png"), png::page(40, 60, 10)).unwrap();
+    fs::write(ch.join("2.png"), png::page(40, 60, 11)).unwrap();
+    let mut c = Catalog::open(&data.join("koma.db")).unwrap();
+    koma::scan::scan(&lib, &data, &mut c).unwrap();
+    let before = books(&c);
+    let order = |c: &Catalog, id: i64| -> Vec<blake3::Hash> {
+        c.pages(id).unwrap().iter().map(|p| p.hash).collect()
+    };
+    let orders: Vec<Vec<blake3::Hash>> = before.iter().map(|(_, id)| order(&c, *id)).collect();
+    let loose: Vec<std::path::PathBuf> = before
+        .iter()
+        .flat_map(|(_, id)| c.pages(*id).unwrap())
+        .map(|p| BlobStore::new(&data).path(&p.hash, &p.format))
+        .collect();
+
+    assert_eq!(koma::pack::pack_photo_books(&data, &mut c), 3);
+    assert!(c.photo_books().unwrap().is_empty());
+    let after = books(&c);
+    let paths: Vec<&str> = after.iter().map(|(p, _)| p.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "cosplay/Mirelle/Bunny Again.zip",
+            "cosplay/Mirelle/Bunny.zip",
+            "manga/Starfall/Chapter 1.cbz"
+        ]
+    );
+    // Same ids, same pages in the same order, read from the archive.
+    let blobs = BlobStore::new(&data);
+    for ((_, id), was) in before.iter().zip(&orders) {
+        assert!(after.iter().any(|(_, a)| a == id));
+        assert_eq!(&order(&c, *id), was);
+        let (hash, ext) = c.original(*id).unwrap().unwrap();
+        let file = fs::read(blobs.path(&hash, &ext)).unwrap();
+        for p in c.pages(*id).unwrap() {
+            let at = p.offset.unwrap() as usize;
+            assert_eq!(blake3::hash(&file[at..at + p.length as usize]), p.hash);
+        }
+        // Any reader, sorting by name, reads them in that order too.
+        let entries = koma::archive::zip::read_file_index(
+            &blobs.path(&hash, &ext),
+            &koma::archive::zip::Limits::default(),
+        )
+        .unwrap();
+        let mut names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        let stored = names.clone();
+        names.sort_by(|a, b| koma::natsort::compare_paths(a, b));
+        assert_eq!(names, stored);
+    }
+    let bunny = after
+        .iter()
+        .find(|(p, _)| p.ends_with("Bunny.zip"))
+        .unwrap()
+        .1;
+    let again = after
+        .iter()
+        .find(|(p, _)| p.ends_with("Again.zip"))
+        .unwrap()
+        .1;
+    assert_eq!(
+        c.original(bunny).unwrap(),
+        c.original(again).unwrap(),
+        "stored once"
+    );
+    let (hash, ext) = c.original(bunny).unwrap().unwrap();
+    let entries = koma::archive::zip::read_file_index(
+        &blobs.path(&hash, &ext),
+        &koma::archive::zip::Limits::default(),
+    )
+    .unwrap();
+    let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, ["001 cover.png", "002 01.png"], "the cover first");
+
+    // The loose images are freed; nothing is packed twice.
+    koma::blobs::free_unused(&data, &c);
+    assert!(loose.iter().all(|p| !p.exists()));
+    assert_eq!(koma::pack::pack_photo_books(&data, &mut c), 0);
+    let _ = fs::remove_dir_all(&root);
+}

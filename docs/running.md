@@ -35,7 +35,11 @@ admin's name: it shows on `/jobs`, and **undo** sends the books it brought
 to the trash. The folder is only read, never changed. Its layout is kept
 inside the library: `Starfall/Starfall v01.cbz` is the series Starfall
 there; a book or photo folder straight in the folder gets a series folder of
-its own (`Lone Comet.cbz` → `Lone Comet/Lone Comet.cbz`).
+its own (`Lone Comet.cbz` → `Lone Comet/Lone Comet.cbz`). A folder of images
+is packed into one archive, as an upload is (`Chapter 1/` → `Chapter 1.cbz`,
+or `.zip` in a cosplay library): every book is one file. That archive is new
+bytes, so it takes the folder's size again (the plan says how much); the
+folder can be deleted once the import is done.
 
 ```sh
 docker compose exec worker /koma import /data/import --into Manga           # the plan

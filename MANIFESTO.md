@@ -80,7 +80,7 @@ Cache-Control: public, max-age=31536000, immutable
 
 No cache invalidation, ever. Duplicate pages and archives are stored once.
 
-**Zero-copy serving from CBZ files.** Most CBZ archives store JPEGs uncompressed. At ingest, the zip central directory is indexed to `(file, offset, length)` per page. Original-quality pages are served with `sendfile()` on a byte range of the archive: no extraction, no temp files. CBR and PDF are extracted once at ingest.
+**Zero-copy serving from CBZ files.** Most CBZ archives store JPEGs uncompressed. At ingest, the zip central directory is indexed to `(file, offset, length)` per page. Original-quality pages are served with `sendfile()` on a byte range of the archive: no extraction, no temp files. CBR and PDF are extracted once at ingest, so their pages are served like any other; the file itself is kept as the book's original, for downloads and takeouts.
 
 **Derived variants, made once at ingest:**
 - Widths 720, 1080, 1440 and original, and a 240 thumbnail for the reader's strip and scrubber. Never upscale.
