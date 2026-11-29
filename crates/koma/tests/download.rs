@@ -1,6 +1,7 @@
 //! Downloading originals: a book file comes back byte for byte with its
-//! name and type; a photo folder comes back as a valid stored ZIP of its
-//! images, in reading order; a file changed since the scan cuts the
+//! name and type, and resumes from any byte; a series comes back as one
+//! stored ZIP of its books, resumable too; a photo folder comes back as a
+//! valid stored ZIP of its images, in reading order; a file changed since the scan cuts the
 //! download short instead of sending something broken.
 
 use std::fs;
@@ -29,13 +30,18 @@ impl Response {
 }
 
 fn get(addr: SocketAddr, path: &str) -> Response {
+    get_with(addr, path, "")
+}
+
+/// A GET with `extra` headers (each ending in `\r\n`).
+fn get_with(addr: SocketAddr, path: &str, extra: &str) -> Response {
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();
     write!(
         stream,
-        "GET {path} HTTP/1.1\r\nHost: localhost\r\nRemote-User: mirelle\r\nConnection: close\r\n\r\n"
+        "GET {path} HTTP/1.1\r\nHost: localhost\r\nRemote-User: mirelle\r\n{extra}Connection: close\r\n\r\n"
     )
     .unwrap();
     let mut raw = Vec::new();
@@ -118,6 +124,7 @@ async fn originals_come_back_as_they_are() {
     let cbz = book_id(&c, "Starfall v01");
     let cb7 = book_id(&c, "Starfall v02");
     let photos = book_id(&c, "Mirelle Set");
+    let series = c.book(cbz).unwrap().unwrap().series_id;
     drop(c);
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -161,6 +168,57 @@ async fn originals_come_back_as_they_are() {
             r.body,
             fs::read(lib.join("Starfall/Starfall v02.cb7")).unwrap()
         );
+
+        // Resumed: a byte range, then the rest, is the whole.
+        let r = get_with(addr, &format!("/d/{cbz}"), "Range: bytes=0-99\r\n");
+        assert_eq!(r.status, 206);
+        assert_eq!(r.header("accept-ranges"), Some("bytes"));
+        let total = original.len();
+        let expected_range = format!("bytes 0-99/{total}");
+        assert_eq!(r.header("content-range"), Some(expected_range.as_str()));
+        let mut joined = r.body.clone();
+        let r = get_with(addr, &format!("/d/{cbz}"), "Range: bytes=100-\r\n");
+        assert_eq!(r.status, 206);
+        joined.extend(r.body);
+        assert_eq!(joined, original);
+        let r = get_with(
+            addr,
+            &format!("/d/{cbz}"),
+            &format!("Range: bytes={total}-\r\n"),
+        );
+        assert_eq!(r.status, 416);
+
+        // A whole series in one ZIP, made while it is sent, each book as it is.
+        let r = get(addr, &format!("/d/s/{series}"));
+        assert_eq!(r.status, 200, "{}", String::from_utf8_lossy(&r.body));
+        assert!(
+            r.header("content-disposition")
+                .unwrap()
+                .contains("Starfall.zip")
+        );
+        let whole = r.body.clone();
+        let entries = zip::read_index(&whole, whole.len() as u64, &zip::Limits::default()).unwrap();
+        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["Starfall/Starfall v01.cbz", "Starfall/Starfall v02.cb7"]
+        );
+        for e in &entries {
+            assert_eq!(e.method, Method::Stored);
+            let data = &whole[e.data_range().start as usize..e.data_range().end as usize];
+            assert_eq!(data, fs::read(lib.join(&e.name)).unwrap());
+            assert_eq!(e.crc32, koma::archive::crc32::checksum(data));
+        }
+        // And resumed anywhere in it.
+        let cut = whole.len() / 3;
+        let r = get_with(
+            addr,
+            &format!("/d/s/{series}"),
+            &format!("Range: bytes={cut}-\r\n"),
+        );
+        assert_eq!(r.status, 206);
+        assert_eq!(r.body, whole[cut..]);
+        assert_eq!(get(addr, "/d/s/999999").status, 404);
 
         // A photo folder: a stored ZIP, read back with Koma-1's own reader.
         let r = get(addr, &format!("/d/{photos}"));

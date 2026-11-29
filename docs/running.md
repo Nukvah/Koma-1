@@ -223,6 +223,14 @@ every device. What a browser kept before accounts (M4 kept them in the
 browser) is added to the account at its first sign-in there, where the
 account has nothing for that book or series, then cleared from the browser.
 
+## Downloads
+
+A book downloads as its file, exactly as it was added (`/d/<book>`); a
+series as one ZIP of its books (**download all** on its page), made while
+it is sent: nothing is written on the server. Both resume where they were
+cut off (byte ranges), so a download manager or `curl -C -` can pick up a
+large one. Anyone who may read a library may download from it.
+
 ## Organising and the trash
 
 The admin organises the shared libraries, and a user their own private

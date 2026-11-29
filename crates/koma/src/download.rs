@@ -215,6 +215,28 @@ pub fn copy_file(path: &std::path::Path, len: u64, out: &mut dyn Write) -> io::R
     Ok(())
 }
 
+/// Copies bytes `from..to` of the file at `path`, which must be `len` bytes
+/// long (a book's original: changed or gone is an error, never other bytes).
+pub fn copy_range(
+    path: &std::path::Path,
+    len: u64,
+    from: u64,
+    to: u64,
+    out: &mut dyn Write,
+) -> io::Result<()> {
+    use std::io::{Seek, SeekFrom};
+    let mut file = File::open(path)?;
+    if file.metadata()?.len() != len {
+        return Err(io::Error::other("file changed since it was scanned"));
+    }
+    file.seek(SeekFrom::Start(from))?;
+    let copied = io::copy(&mut file.take(to - from), out)?;
+    if copied != to - from {
+        return Err(io::Error::other("file changed since it was scanned"));
+    }
+    Ok(())
+}
+
 /// `Content-Disposition` for a download named `name`: an ASCII fallback and
 /// the exact name (RFC 6266, RFC 5987).
 pub fn disposition(name: &str) -> String {

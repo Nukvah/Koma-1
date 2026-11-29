@@ -776,6 +776,16 @@ pub fn series(
             "<a class=btn href=\"/s/{}?select\">select</a>",
             series.id
         );
+        // Every book of it in one ZIP, made while it is sent.
+        if books.len() > 1 {
+            let size: u64 = books.iter().map(|(b, _)| b.size).sum();
+            let _ = write!(
+                m,
+                "<a class=btn href=\"/d/s/{}\" download>download all · {}</a>",
+                series.id,
+                human_size(size)
+            );
+        }
     }
     if view.organise && !view.select {
         let _ = write!(
