@@ -1,0 +1,346 @@
+//! The new UI's static files: its stylesheet and its fonts, each at a URL
+//! named by its content (`/a/<name>.<hash>.<ext>`), so they are cached for
+//! good and a new version gets a new URL.
+
+use std::collections::HashMap;
+use std::fmt::Write;
+use std::sync::LazyLock;
+
+/// The token stylesheet: the six themes and what every theme shares.
+pub const TOKENS_CSS: &str = include_str!("../../assets/ui/tokens.css");
+
+/// What every new page starts from: resets, the body, icons.
+pub const BASE_CSS: &str = include_str!("../../assets/ui/base.css");
+
+/// A font file: its family, style, the characters it has, and its bytes.
+pub struct Font {
+    pub family: &'static str,
+    pub style: &'static str,
+    pub unicode_range: &'static str,
+    /// Its file name in assets/ui/fonts.
+    pub file: &'static str,
+    pub bytes: &'static [u8],
+}
+
+// The character ranges of each subset, as the fonts were cut
+// (Fontsource's variable fonts, weights 100 to 900).
+const LATIN: &str = "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,\
+    U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD";
+const LATIN_EXT: &str = "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,\
+    U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,\
+    U+2C60-2C7F,U+A720-A7FF";
+const CYRILLIC: &str = "U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116";
+const CYRILLIC_EXT: &str = "U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F";
+const GREEK: &str = "U+0370-0377,U+037A-037F,U+0384-038A,U+038C,U+038E-03A1,U+03A3-03FF";
+const GREEK_EXT: &str = "U+1F00-1FFF";
+const VIETNAMESE: &str = "U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,\
+    U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB";
+
+macro_rules! font {
+    ($family:literal, $style:literal, $range:ident, $file:literal) => {
+        Font {
+            family: $family,
+            style: $style,
+            unicode_range: $range,
+            file: $file,
+            bytes: include_bytes!(concat!("../../assets/ui/fonts/", $file)),
+        }
+    };
+}
+
+/// Inter Tight (the interface), Literata (EPUB text, with its italics) and
+/// JetBrains Mono (paths and file names), all under the SIL Open Font
+/// License (assets/ui/fonts/OFL-*.txt). A browser downloads only the
+/// subsets a page's text needs.
+pub static FONTS: &[Font] = &[
+    font!(
+        "Inter Tight",
+        "normal",
+        LATIN,
+        "inter-tight-latin-wght-normal.woff2"
+    ),
+    font!(
+        "Inter Tight",
+        "normal",
+        LATIN_EXT,
+        "inter-tight-latin-ext-wght-normal.woff2"
+    ),
+    font!(
+        "Inter Tight",
+        "normal",
+        CYRILLIC,
+        "inter-tight-cyrillic-wght-normal.woff2"
+    ),
+    font!(
+        "Inter Tight",
+        "normal",
+        CYRILLIC_EXT,
+        "inter-tight-cyrillic-ext-wght-normal.woff2"
+    ),
+    font!(
+        "Inter Tight",
+        "normal",
+        GREEK,
+        "inter-tight-greek-wght-normal.woff2"
+    ),
+    font!(
+        "Inter Tight",
+        "normal",
+        GREEK_EXT,
+        "inter-tight-greek-ext-wght-normal.woff2"
+    ),
+    font!(
+        "Inter Tight",
+        "normal",
+        VIETNAMESE,
+        "inter-tight-vietnamese-wght-normal.woff2"
+    ),
+    font!(
+        "Literata",
+        "normal",
+        LATIN,
+        "literata-latin-wght-normal.woff2"
+    ),
+    font!(
+        "Literata",
+        "normal",
+        LATIN_EXT,
+        "literata-latin-ext-wght-normal.woff2"
+    ),
+    font!(
+        "Literata",
+        "normal",
+        CYRILLIC,
+        "literata-cyrillic-wght-normal.woff2"
+    ),
+    font!(
+        "Literata",
+        "normal",
+        CYRILLIC_EXT,
+        "literata-cyrillic-ext-wght-normal.woff2"
+    ),
+    font!(
+        "Literata",
+        "normal",
+        GREEK,
+        "literata-greek-wght-normal.woff2"
+    ),
+    font!(
+        "Literata",
+        "normal",
+        GREEK_EXT,
+        "literata-greek-ext-wght-normal.woff2"
+    ),
+    font!(
+        "Literata",
+        "normal",
+        VIETNAMESE,
+        "literata-vietnamese-wght-normal.woff2"
+    ),
+    font!(
+        "Literata",
+        "italic",
+        LATIN,
+        "literata-latin-wght-italic.woff2"
+    ),
+    font!(
+        "Literata",
+        "italic",
+        LATIN_EXT,
+        "literata-latin-ext-wght-italic.woff2"
+    ),
+    font!(
+        "Literata",
+        "italic",
+        CYRILLIC,
+        "literata-cyrillic-wght-italic.woff2"
+    ),
+    font!(
+        "Literata",
+        "italic",
+        CYRILLIC_EXT,
+        "literata-cyrillic-ext-wght-italic.woff2"
+    ),
+    font!(
+        "Literata",
+        "italic",
+        GREEK,
+        "literata-greek-wght-italic.woff2"
+    ),
+    font!(
+        "Literata",
+        "italic",
+        GREEK_EXT,
+        "literata-greek-ext-wght-italic.woff2"
+    ),
+    font!(
+        "Literata",
+        "italic",
+        VIETNAMESE,
+        "literata-vietnamese-wght-italic.woff2"
+    ),
+    font!(
+        "JetBrains Mono",
+        "normal",
+        LATIN,
+        "jetbrains-mono-latin-wght-normal.woff2"
+    ),
+    font!(
+        "JetBrains Mono",
+        "normal",
+        LATIN_EXT,
+        "jetbrains-mono-latin-ext-wght-normal.woff2"
+    ),
+    font!(
+        "JetBrains Mono",
+        "normal",
+        CYRILLIC,
+        "jetbrains-mono-cyrillic-wght-normal.woff2"
+    ),
+    font!(
+        "JetBrains Mono",
+        "normal",
+        CYRILLIC_EXT,
+        "jetbrains-mono-cyrillic-ext-wght-normal.woff2"
+    ),
+    font!(
+        "JetBrains Mono",
+        "normal",
+        GREEK,
+        "jetbrains-mono-greek-wght-normal.woff2"
+    ),
+    font!(
+        "JetBrains Mono",
+        "normal",
+        VIETNAMESE,
+        "jetbrains-mono-vietnamese-wght-normal.woff2"
+    ),
+];
+
+/// A static file: its URL, type and bytes.
+pub struct Asset {
+    pub url: String,
+    pub content_type: &'static str,
+    pub body: &'static [u8],
+}
+
+fn named(stem: &str, ext: &str, bytes: &[u8]) -> String {
+    let hex = blake3::hash(bytes).to_hex();
+    format!("/a/{stem}.{}.{ext}", &hex[..16])
+}
+
+/// A font's URL.
+pub fn font_url(font: &Font) -> String {
+    let stem = font.file.strip_suffix(".woff2").unwrap_or(font.file);
+    named(stem, "woff2", font.bytes)
+}
+
+/// The stylesheet: the fonts' @font-face rules, the tokens, the base.
+static CSS: LazyLock<String> = LazyLock::new(|| {
+    let mut css = String::with_capacity(TOKENS_CSS.len() + BASE_CSS.len() + 8192);
+    for f in FONTS {
+        let _ = writeln!(
+            css,
+            "@font-face{{font-family:\"{}\";font-style:{};font-weight:100 900;\
+             font-display:swap;src:url({}) format(\"woff2\");unicode-range:{}}}",
+            f.family,
+            f.style,
+            font_url(f),
+            f.unicode_range
+        );
+    }
+    css.push_str(TOKENS_CSS);
+    css.push_str(BASE_CSS);
+    css
+});
+
+static CSS_URL: LazyLock<String> = LazyLock::new(|| named("ui", "css", CSS.as_bytes()));
+
+/// The stylesheet's URL.
+pub fn css_url() -> &'static str {
+    &CSS_URL
+}
+
+/// The fonts a page asks for before its stylesheet has said so: the
+/// interface's Latin, which almost every page shows at once.
+pub fn preloads() -> impl Iterator<Item = String> {
+    FONTS
+        .iter()
+        .filter(|f| f.file == "inter-tight-latin-wght-normal.woff2")
+        .map(font_url)
+}
+
+static ASSETS: LazyLock<HashMap<String, Asset>> = LazyLock::new(|| {
+    let css = Asset {
+        url: css_url().to_owned(),
+        content_type: "text/css; charset=utf-8",
+        body: CSS.as_bytes(),
+    };
+    let fonts = FONTS.iter().map(|f| Asset {
+        url: font_url(f),
+        content_type: "font/woff2",
+        body: f.bytes,
+    });
+    std::iter::once(css)
+        .chain(fonts)
+        .map(|a| (a.url.clone(), a))
+        .collect()
+});
+
+/// The file served at `url`, if it is one of the new UI's.
+pub fn get(url: &str) -> Option<&'static Asset> {
+    ASSETS.get(url)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::Theme;
+
+    #[test]
+    fn every_file_is_served_at_its_own_url() {
+        assert_eq!(get(css_url()).unwrap().body, CSS.as_bytes());
+        for f in FONTS {
+            let a = get(&font_url(f)).unwrap();
+            assert_eq!(a.body, f.bytes);
+            assert_eq!(a.content_type, "font/woff2");
+            assert!(f.bytes.starts_with(b"wOF2"), "{}", f.file);
+        }
+        assert_eq!(ASSETS.len(), FONTS.len() + 1);
+        assert!(get("/a/ui.0000000000000000.css").is_none());
+    }
+
+    #[test]
+    fn the_stylesheet_names_every_font_and_preloads_one() {
+        for f in FONTS {
+            assert!(CSS.contains(&font_url(f)), "{}", f.file);
+        }
+        let preloads: Vec<String> = preloads().collect();
+        assert_eq!(preloads.len(), 1);
+        assert!(get(&preloads[0]).is_some());
+    }
+
+    #[test]
+    fn every_theme_sets_the_same_eight_properties() {
+        const PROPERTIES: [&str; 8] = [
+            "--bg:",
+            "--surface:",
+            "--raised:",
+            "--line:",
+            "--text:",
+            "--dim:",
+            "--accent:",
+            "--on-accent:",
+        ];
+        for t in Theme::ALL {
+            let start = TOKENS_CSS
+                .find(&format!("[data-theme=\"{}\"]", t.name()))
+                .unwrap_or_else(|| panic!("{} has no rule", t.name()));
+            let rule = &TOKENS_CSS[start..];
+            let rule = &rule[..rule.find('}').unwrap()];
+            for p in PROPERTIES {
+                assert_eq!(rule.matches(p).count(), 1, "{} {p}", t.name());
+            }
+        }
+    }
+}

@@ -1,0 +1,125 @@
+/* Koma-1 UI: design tokens (docs/UI/README.md, Afterglow).
+ *
+ * Every colour theme sets the same eight properties; `data-theme` on <html>
+ * picks one, written by the server (no flash, no script). `data-follow` on
+ * <html> follows the system: Paper when it is light, the chosen theme
+ * otherwise. The @font-face rules come before this file (ui::assets). */
+
+:root,
+[data-theme="afterglow"] {
+  --bg: #0B0C10;
+  --surface: #15171D;
+  --raised: #1A1D25;
+  --line: #2A2E39;
+  --text: #EDEEF2;
+  --dim: #9097A3;
+  --accent: #8EA2FF;
+  --on-accent: #0B0C10;
+  color-scheme: dark;
+}
+[data-theme="ember"] {
+  --bg: #0F0B09;
+  --surface: #1A1411;
+  --raised: #221A16;
+  --line: #3A2D26;
+  --text: #F2ECE8;
+  --dim: #A3958C;
+  --accent: #FF9A5C;
+  --on-accent: #170C05;
+  color-scheme: dark;
+}
+[data-theme="moss"] {
+  --bg: #090D0B;
+  --surface: #121915;
+  --raised: #18211C;
+  --line: #2A3830;
+  --text: #E8F0EB;
+  --dim: #8FA197;
+  --accent: #6FD8A0;
+  --on-accent: #06130C;
+  color-scheme: dark;
+}
+[data-theme="sakura"] {
+  --bg: #0E0A0D;
+  --surface: #1A1318;
+  --raised: #221920;
+  --line: #3A2C35;
+  --text: #F3EBF0;
+  --dim: #A694A0;
+  --accent: #F59AC4;
+  --on-accent: #1A0711;
+  color-scheme: dark;
+}
+[data-theme="ink"] {
+  --bg: #000000;
+  --surface: #0E0E10;
+  --raised: #151518;
+  --line: #26262B;
+  --text: #F2F2F4;
+  --dim: #8E8E96;
+  --accent: #E8C468;
+  --on-accent: #141006;
+  color-scheme: dark;
+}
+[data-theme="paper"] {
+  --bg: #EFEDE8;
+  --surface: #FFFFFF;
+  --raised: #F5F3EF;
+  --line: #DEDAD3;
+  --text: #1E1F24;
+  --dim: #5E616B;
+  --accent: #3D55D6;
+  --on-accent: #FFFFFF;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: light) {
+  [data-follow] {
+    --bg: #EFEDE8;
+    --surface: #FFFFFF;
+    --raised: #F5F3EF;
+    --line: #DEDAD3;
+    --text: #1E1F24;
+    --dim: #5E616B;
+    --accent: #3D55D6;
+    --on-accent: #FFFFFF;
+    color-scheme: light;
+  }
+}
+
+/* The same in every theme. */
+:root {
+  /* Library colours. */
+  --manga: #FF8A65;
+  --comics: #8EA2FF;
+  --webtoon: #5DD39E;
+  --cosplay: #E58FE0;
+
+  /* Status: text on its own background. */
+  --ok: #5DD39E;
+  --ok-bg: #1E2A22;
+  --warn: #E8C468;
+  --warn-bg: #2A2416;
+  --danger: #FF8F80;
+  --danger-bg: #2A1A1A;
+
+  /* The reader's stage, and the bars that float over it. */
+  --stage: #050608;
+  --bar: rgba(21, 23, 29, .86);
+  --bar-blur: 20px;
+
+  /* A search match, or the new part of a name. */
+  --mark: color-mix(in srgb, var(--accent) 25%, transparent);
+
+  --font: "Inter Tight", system-ui, sans-serif;
+  --font-text: "Literata", Georgia, serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --r-cover: 12px;
+  --r-card: 16px;
+  --r-card-l: 20px;
+  --r-panel: 24px;
+  --r-panel-l: 32px;
+  --r-pill: 999px;
+
+  --touch: 44px;
+}

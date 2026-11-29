@@ -809,6 +809,31 @@ from the disk, so the plan the browser shows is the one the worker carries out.
 - `tests/drops.rs` is half of M8's exit check: the golden set `tests/drops_golden.json` (25 made-up drops)
   gives exactly the expected plans; it also checks the standard names.
 
+## The new UI
+
+Milestone U ([ui-progress.md](ui-progress.md)) rebuilds the UI to the design
+pages in [UI/](UI/README.md), one screen at a time; `koma::ui` holds it, and
+each screen it takes over leaves `koma::html`.
+
+- **Pages** are maud templates (`html!`, checked when the code compiles).
+  `ui::page::document` is every page: `<html>` with the account's theme
+  (`data-theme`, and `data-follow` to follow the system), the font preload,
+  the stylesheet and the Speculation Rules that fetch a page when the
+  pointer rests on a link to it (not downloads, page images, assets,
+  uploads, live events or takeouts; not a link marked `data-no-prefetch`).
+- **One stylesheet**, `ui::assets::css_url()`: the `@font-face` rules,
+  `assets/ui/tokens.css` (the six themes, each setting the same eight
+  properties, and the tokens every theme shares) and `assets/ui/base.css`.
+  Screens add their own stylesheets and scripts next to it.
+- **Fonts** in `assets/ui/fonts`: Inter Tight, Literata (with italics) and
+  JetBrains Mono, Fontsource's variable cuts (weights 100 to 900) in Latin,
+  Latin Extended, Cyrillic, Greek and Vietnamese subsets; a browser fetches
+  only the subsets a page's text needs. Each is served at
+  `/a/<file>.<hash>.woff2`, cached for good.
+- **Icons**: Lucide's, in `assets/ui/icons` (only those used), written into
+  the page as inline SVG by `ui::icons::icon`. To add one, copy its file
+  from the `lucide-static` package and name it in `icons!`.
+
 ## Serving
 
 `koma serve` (`koma::serve`) opens the catalogue read-only and renders HTML

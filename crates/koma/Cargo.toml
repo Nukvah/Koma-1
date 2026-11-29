@@ -24,6 +24,8 @@ bytes = "1.12"
 fast_image_resize = { version = "6.2", default-features = false, features = ["std"] }
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 http-body = "1.1"
+# The new UI's pages (src/ui): HTML templates checked when the code compiles.
+maud = "0.27"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
 koma-jpegli = { path = "../koma-jpegli" }
 koma-webp = { path = "../koma-webp" }
