@@ -865,12 +865,20 @@ fn an_idle_worker_makes_what_a_change_calls_for_at_once() {
     until("the page's copies", &|| {
         widths_of_the_page() == [variants::THUMB, 720]
     });
+    // Loose at the top, the series goes into a library of its own (there
+    // is no default library), once the intake's jobs are done.
+    until("the library Library", &|| {
+        Catalog::open_read_only(&db_path)
+            .ok()
+            .and_then(|c| all_pages(&c).into_iter().next())
+            .is_some_and(|(path, _)| path.starts_with("Library/"))
+    });
 
     accounts
         .queue_change(
             &koma::accounts::SettingChange {
                 id: 0,
-                folder: String::new(),
+                folder: "Library".into(),
                 name: "Library".into(),
                 kind: "manga".into(),
                 direction: "rtl".into(),

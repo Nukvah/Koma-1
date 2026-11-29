@@ -765,8 +765,20 @@ impl Run<'_> {
     /// added already are not added twice.
     fn import(&mut self, p: &Value) -> Result<(), Stop> {
         let source = PathBuf::from(p.get("source").and_then(Value::as_str).unwrap_or_default());
+        let into = p.get("into").and_then(Value::as_str).unwrap_or_default();
+        // Into a library that is still there, and shared or the own of
+        // whoever queued it.
+        let owner = self.catalog.library_owner(into)?;
+        if into.is_empty()
+            || !self.catalog.library_taken(into)?
+            || owner.is_some_and(|o| Some(o) != self.op.account)
+        {
+            return Err(Stop::Failed(format!(
+                "there is no library {into} to import into"
+            )));
+        }
         let plan =
-            crate::import::plan(&source, self.library, self.catalog).map_err(Stop::Failed)?;
+            crate::import::plan(&source, self.library, self.catalog, into).map_err(Stop::Failed)?;
         let source = source.canonicalize()?;
         let placed: Vec<String> = self
             .catalog
@@ -792,11 +804,12 @@ impl Run<'_> {
                 already += 1;
                 continue;
             }
-            if !safe_path(&b.rel) {
+            let series = crate::scan::place_of(&b.at, b.photos).2.0;
+            if !safe_path(&b.rel) || crate::libraries::library_of(&series) != into {
                 failed.push((b.rel.clone(), "not a place in the library".into()));
                 continue;
             }
-            let (to, _) = free(self.catalog, &b.rel, b.photos, &[]);
+            let (to, _) = free(self.catalog, &b.at, b.photos, &[]);
             match crate::scan::index_now(&source, &b.rel, self.data, self.catalog, &to) {
                 Ok(book) => {
                     let series = self.catalog.book(book)?.map(|x| x.series_id);

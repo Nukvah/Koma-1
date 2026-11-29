@@ -65,8 +65,9 @@ where
         Ok(Command::Import {
             paths,
             folder,
+            into,
             apply,
-        }) => import(&paths, &folder, apply),
+        }) => import(&paths, &folder, into.as_deref(), apply),
         Ok(Command::Worker { paths, concurrency }) => {
             variants::set_workers(concurrency);
             worker(paths)
@@ -112,14 +113,85 @@ where
 /// shell (a lost admin password, or the first account without the setup
 /// code). An account of that name is made if there is none: the admin if
 /// it is the first.
-/// `koma import <folder> [--apply]`: the plan, printed; applied, queued
-/// for the worker as a change of the admin's (the server's shell is the
-/// admin's), shown on `/jobs` and undoable there.
-fn import(paths: &cli::Paths, folder: &std::path::Path, apply: bool) -> ExitCode {
-    let plan = match catalog::Catalog::open(&paths.data.join("koma.db"))
-        .map_err(|e| e.to_string())
-        .and_then(|c| crate::import::plan(folder, &paths.library, &c))
-    {
+/// `koma import <folder> --into <library> [--apply]`: the plan, printed;
+/// applied, queued for the worker as a change of the admin's (the server's
+/// shell is the admin's), shown on `/jobs` and undoable there. Into a
+/// shared library or one of the admin's own, by name (or folder); with no
+/// `--into`, those libraries are listed.
+fn import(
+    paths: &cli::Paths,
+    folder: &std::path::Path,
+    into: Option<&str>,
+    apply: bool,
+) -> ExitCode {
+    let planned = (|| -> Result<(crate::import::Plan, String), String> {
+        let admin = auth::open(&paths.data)
+            .map_err(|e| e.to_string())?
+            .all()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|x| x.role == accounts::Role::Admin)
+            .ok_or("there is no admin yet: make the first account first")?;
+        let c = catalog::Catalog::open(&paths.data.join("koma.db")).map_err(|e| e.to_string())?;
+        let libraries: Vec<libraries::Library> = libraries::Library::all(
+            c.library_keys().map_err(|e| e.to_string())?,
+            &c.library_settings().map_err(|e| e.to_string())?,
+        )
+        .into_iter()
+        .filter(|l| l.visible_to(admin.id) && !l.folder.is_empty())
+        .collect();
+        let list = || {
+            libraries
+                .iter()
+                .map(|l| {
+                    format!(
+                        "  {}{}",
+                        l.name,
+                        if l.owner.is_some() { " (private)" } else { "" }
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let Some(into) = into else {
+            return Err(if libraries.is_empty() {
+                "choose the library to import into with --into <library>; there is none yet: \
+                 make one first (/settings)"
+                    .to_owned()
+            } else {
+                format!(
+                    "choose the library to import into with --into <library>:\n{}",
+                    list()
+                )
+            });
+        };
+        let found: Vec<&libraries::Library> = libraries
+            .iter()
+            .filter(|l| l.folder == into || l.name.to_lowercase() == into.to_lowercase())
+            .collect();
+        let library = match found[..] {
+            [l] => l,
+            [] => {
+                return Err(format!(
+                    "there is no library {into}; there are:\n{}",
+                    list()
+                ));
+            }
+            _ => {
+                return Err(format!(
+                    "two libraries are named {into}: give its folder instead ({})",
+                    found
+                        .iter()
+                        .map(|l| l.folder.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+        };
+        let plan = crate::import::plan(folder, &paths.library, &c, &library.folder)?;
+        Ok((plan, library.folder.clone()))
+    })();
+    let (plan, into) = match planned {
         Ok(p) => p,
         Err(e) => {
             eprintln!("koma import: {e}");
@@ -153,7 +225,8 @@ fn import(paths: &cli::Paths, folder: &std::path::Path, apply: bool) -> ExitCode
             let name = source
                 .file_name()
                 .map_or_else(|| source.to_string_lossy(), |n| n.to_string_lossy());
-            let payload = serde_json::json!({ "source": source.to_string_lossy() }).to_string();
+            let payload =
+                serde_json::json!({ "source": source.to_string_lossy(), "into": into }).to_string();
             a.queue_op(
                 admin.id,
                 &admin.name,
@@ -450,6 +523,8 @@ fn pass(
         log::error("scan: failed", &[("error", &e.to_string())]);
     })?;
     scan::log_report(&report, started);
+    // No default library: what the intake found loose at the top gets one.
+    libraries::rehome_default(catalog);
     // Every library a row, with its owner.
     libraries::ensure(&paths.data, catalog);
     // Bytes nothing needs any more (books forgotten or read again since).

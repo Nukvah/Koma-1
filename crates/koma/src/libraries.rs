@@ -291,6 +291,24 @@ pub fn folder_for(name: &str, owner: Option<&str>, taken: &dyn Fn(&str) -> bool)
         .find(|f| !taken(f))
 }
 
+/// Where a book found at `rel` (in a folder imported, or loose at the top
+/// of the intake) goes in the library `library`: the same path inside it,
+/// except that a book or photo folder with no folder of its own gets one,
+/// so that it is a series of the library and not the library itself:
+/// `Lone Comet.cbz` → `<library>/Lone Comet/Lone Comet.cbz` (the series
+/// its name says), the photo folder `Moon Maid` → `<library>/Moon Maid/Moon Maid`.
+pub fn place_in(library: &str, rel: &str, photos: bool) -> String {
+    if rel.contains('/') {
+        return format!("{library}/{rel}");
+    }
+    let series = if photos {
+        rel.to_owned()
+    } else {
+        crate::scan::place_of(rel, false).2.1
+    };
+    format!("{library}/{series}/{rel}")
+}
+
 /// The owner of a library with no catalogue row yet, from its folder:
 /// shared, unless in an account's folder (`~name`), which is then no one's
 /// (id 0, never an account's) until the worker makes its row.
@@ -318,6 +336,29 @@ pub fn ensure(data: &std::path::Path, catalog: &crate::catalog::Catalog) {
         Ok(n) => crate::log::info("worker: libraries made", &[("libraries", &n.to_string())]),
         Err(e) => crate::log::error(
             "worker: cannot make the libraries",
+            &[("error", &e.to_string())],
+        ),
+    }
+}
+
+/// There is no default library (manifesto, "Managed storage"): books
+/// the intake found loose at the top of `/data/library` (and series and
+/// photo folders there) are moved into a shared library "Library" of their
+/// own, keeping their ids. The worker's job, after the intake's jobs; once
+/// done, nothing is left to move. Errors are logged.
+pub fn rehome_default(catalog: &mut crate::catalog::Catalog) {
+    let taken = |f: &str| catalog.library_taken(f).unwrap_or(true);
+    let Some(folder) = folder_for(DEFAULT_NAME, None, &taken) else {
+        return;
+    };
+    match catalog.rehome_default(&folder) {
+        Ok(0) => {}
+        Ok(n) => crate::log::info(
+            "worker: loose books given a library",
+            &[("library", &folder), ("books", &n.to_string())],
+        ),
+        Err(e) => crate::log::error(
+            "worker: cannot give loose books a library",
             &[("error", &e.to_string())],
         ),
     }

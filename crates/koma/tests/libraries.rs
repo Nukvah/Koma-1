@@ -583,3 +583,88 @@ fn libraries_are_rows_owned_by_account_id() {
     }
     let _ = fs::remove_dir_all(&root);
 }
+
+/// A series' path and id, and its books' paths and ids.
+type Shelf = (String, i64, Vec<(String, i64)>);
+
+/// No default library (M9, wave 2c-2): what the intake found loose at the
+/// top (a series folder, a loose book, a photo folder) moves into a shared
+/// library "Library", each book and series keeping its id; done once.
+#[test]
+fn loose_books_get_a_library_of_their_own() {
+    let root = std::env::temp_dir().join(format!("koma-libraries-loose-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let lib = library(&root);
+    fs::create_dir_all(root.join("data")).unwrap();
+    let mut c = Catalog::open(&root.join("data/koma.db")).unwrap();
+    koma::scan::scan(&lib, &root.join("data"), &mut c).unwrap();
+    let ids = |c: &Catalog| -> Vec<Shelf> {
+        let mut out: Vec<_> = c
+            .series()
+            .unwrap()
+            .into_iter()
+            .map(|s| {
+                let books = c
+                    .books(s.id)
+                    .unwrap()
+                    .into_iter()
+                    .map(|b| (b.path, b.id))
+                    .collect();
+                (s.path, s.id, books)
+            })
+            .collect();
+        out.sort();
+        out
+    };
+    let before = ids(&c);
+    let in_default = before
+        .iter()
+        .filter(|(p, ..)| koma::libraries::library_of(p).is_empty())
+        .count();
+    assert_eq!(in_default, 3);
+
+    koma::libraries::rehome_default(&mut c);
+    let after = ids(&c);
+    let paths: Vec<&str> = after.iter().map(|(p, ..)| p.as_str()).collect();
+    assert!(
+        paths
+            .iter()
+            .all(|p| !koma::libraries::library_of(p).is_empty()),
+        "{paths:?}"
+    );
+    let books = |all: &[Shelf]| -> Vec<(String, i64)> {
+        let mut b: Vec<_> = all.iter().flat_map(|(.., b)| b.clone()).collect();
+        b.sort_by_key(|x| x.1);
+        b
+    };
+    let moved: Vec<(String, i64)> = books(&after);
+    assert_eq!(moved.len(), books(&before).len());
+    for (path, _) in &moved {
+        assert!(
+            path.starts_with("Library/")
+                || path.starts_with("manga/")
+                || path.starts_with("My Comics/"),
+            "{path}"
+        );
+    }
+    let at = |p: &str| moved.iter().find(|(x, _)| x == p).map(|x| x.1);
+    let was = |p: &str| books(&before).iter().find(|(x, _)| x == p).map(|x| x.1);
+    assert_eq!(
+        at("Library/Starfall/Starfall v01.cbz"),
+        was("Starfall/Starfall v01.cbz")
+    );
+    assert_eq!(
+        at("Library/Lone Comet/Lone Comet.cbz"),
+        was("Lone Comet.cbz")
+    );
+    assert_eq!(at("Library/Mirelle Set/Mirelle Set"), was("Mirelle Set"));
+    // The series folder kept its id.
+    let sid = |all: &[Shelf], p: &str| all.iter().find(|(x, ..)| x == p).map(|x| x.1);
+    assert_eq!(sid(&after, "Library/Starfall"), sid(&before, "Starfall"));
+    // A shared library row, listed with the others; nothing left to move.
+    assert_eq!(c.library_owner("Library").unwrap(), None);
+    let all = Library::all(c.library_keys().unwrap(), &c.library_settings().unwrap());
+    assert!(all.iter().all(|l| !l.folder.is_empty()));
+    assert_eq!(c.rehome_default("Library").unwrap(), 0);
+    let _ = fs::remove_dir_all(&root);
+}

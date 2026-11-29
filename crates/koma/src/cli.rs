@@ -17,8 +17,8 @@ Commands:
   worker       Index the library once at start, then make page copies and
                carry out the changes made in the UI, until stopped
   scan         Index the library and make its page copies once, then exit
-  import <folder> [--apply]
-               Plan bringing the books in a folder into the library, once:
+  import <folder> --into <library> [--apply]
+               Plan bringing the books in a folder into a library, once:
                prints what goes in, and whether hard links work or a copy is
                made. --apply hands it to the running worker (on /jobs,
                undoable); the folder is only read
@@ -68,10 +68,13 @@ pub enum Command {
         /// As for the worker.
         concurrency: usize,
     },
-    /// `koma import <folder> [--apply]`.
+    /// `koma import <folder> --into <library> [--apply]`.
     Import {
         paths: Paths,
         folder: PathBuf,
+        /// The library it goes into, by name (or folder); `None`: not
+        /// chosen yet, so the libraries are listed.
+        into: Option<String>,
         /// Queue it for the worker; otherwise only the plan is printed.
         apply: bool,
     },
@@ -212,11 +215,12 @@ where
             let (folder, rest) = rest
                 .split_first()
                 .filter(|(f, _)| !f.starts_with("--"))
-                .ok_or("import needs a folder: koma import <folder> [--apply]")?;
-            let opts = options(rest, &["--data"])?;
+                .ok_or("import needs a folder: koma import <folder> --into <library> [--apply]")?;
+            let opts = options(rest, &["--data", "--into"])?;
             Ok(Command::Import {
                 paths: paths_from(&opts, env)?,
                 folder: folder.into(),
+                into: opts.get("--into").cloned(),
                 apply,
             })
         }
@@ -414,16 +418,30 @@ mod tests {
             Ok(Command::Import {
                 paths: Paths::in_data(DEFAULT_DATA.into()),
                 folder: "/data/import".into(),
+                into: None,
                 apply: false,
             })
         );
-        match p(&["import", "--apply", "/srv/books", "--data", "/d"], None) {
+        match p(
+            &[
+                "import",
+                "--apply",
+                "/srv/books",
+                "--into",
+                "Manga",
+                "--data",
+                "/d",
+            ],
+            None,
+        ) {
             Ok(Command::Import {
                 folder,
+                into,
                 apply,
                 paths,
             }) => {
                 assert_eq!(folder, std::path::Path::new("/srv/books"));
+                assert_eq!(into.as_deref(), Some("Manga"));
                 assert!(apply);
                 assert_eq!(paths.data, std::path::Path::new("/d"));
             }

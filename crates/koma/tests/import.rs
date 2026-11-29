@@ -69,12 +69,14 @@ fn a_folder_is_planned_imported_by_hard_links_and_undone() {
     cbz(&library.join("manga/Starfall/Starfall v01.cbz"), 1);
     cbz(&library.join("manga/Starfall/Starfall v03.cbz"), 3);
     // The folder, on the same mount (a hard link works).
+    // Imported into the library "manga": its layout inside it.
     let source = data.join("import");
-    cbz(&source.join("manga/Starfall/Starfall v01.cbz"), 1);
-    cbz(&source.join("manga/Starfall/Starfall v02.cbz"), 2);
-    cbz(&source.join("manga/Starfall/Starfall v03.cbz"), 33);
-    cbz(&source.join("manga/Moonforge/Moonforge v01.cbz"), 4);
-    let set = source.join("cosplay/Mirelle/Moon Maid");
+    cbz(&source.join("Starfall/Starfall v01.cbz"), 1);
+    cbz(&source.join("Starfall/Starfall v02.cbz"), 2);
+    cbz(&source.join("Starfall/Starfall v03.cbz"), 33);
+    cbz(&source.join("Moonforge/Moonforge v01.cbz"), 4);
+    cbz(&source.join("Lone Comet.cbz"), 7);
+    let set = source.join("Mirelle/Moon Maid");
     fs::create_dir_all(&set).unwrap();
     fs::write(set.join("01.png"), png::page(60, 90, 5)).unwrap();
     fs::write(set.join("02.png"), png::page(60, 90, 6)).unwrap();
@@ -85,29 +87,48 @@ fn a_folder_is_planned_imported_by_hard_links_and_undone() {
     koma::scan::scan(&library, &data, &mut catalog).unwrap();
 
     // The dry run.
-    let plan = import::plan(&source, &library, &catalog).unwrap();
-    let states: Vec<(&str, &State)> = plan
+    let plan = import::plan(&source, &library, &catalog, "manga").unwrap();
+    let states: Vec<(&str, &str, &State)> = plan
         .books
         .iter()
-        .map(|b| (b.rel.as_str(), &b.state))
+        .map(|b| (b.rel.as_str(), b.at.as_str(), &b.state))
         .collect();
     assert_eq!(
         states,
         [
-            ("cosplay/Mirelle/Moon Maid", &State::New),
-            ("manga/Moonforge/Moonforge v01.cbz", &State::New),
+            // Loose at the top: a series folder of its own.
             (
+                "Lone Comet.cbz",
+                "manga/Lone Comet/Lone Comet.cbz",
+                &State::New
+            ),
+            ("Mirelle/Moon Maid", "manga/Mirelle/Moon Maid", &State::New),
+            (
+                "Moonforge/Moonforge v01.cbz",
+                "manga/Moonforge/Moonforge v01.cbz",
+                &State::New
+            ),
+            (
+                "Starfall/Starfall v01.cbz",
                 "manga/Starfall/Starfall v01.cbz",
                 &State::Already("Starfall v01.cbz".into())
             ),
-            ("manga/Starfall/Starfall v02.cbz", &State::New),
-            ("manga/Starfall/Starfall v03.cbz", &State::Clash),
+            (
+                "Starfall/Starfall v02.cbz",
+                "manga/Starfall/Starfall v02.cbz",
+                &State::New
+            ),
+            (
+                "Starfall/Starfall v03.cbz",
+                "manga/Starfall/Starfall v03.cbz",
+                &State::Clash
+            ),
         ]
     );
-    assert!(plan.books[0].photos && plan.books[0].files.len() == 2);
+    assert!(plan.books[1].photos && plan.books[1].files.len() == 2);
     assert_eq!(plan.links, Ok(()));
     assert_eq!(plan.copy_bytes(), 0);
-    assert_eq!(plan.new_books().count(), 4);
+    assert_eq!(plan.new_books().count(), 5);
     // Planning changes nothing.
     assert_eq!(files(&source), source_before);
     assert_eq!(files(&library).len(), 2);
@@ -115,7 +136,8 @@ fn a_folder_is_planned_imported_by_hard_links_and_undone() {
     // Applied: queued as the admin's change, carried out by the worker.
     let accounts = Accounts::open(&data.join("accounts.db")).unwrap();
     let admin = accounts.create("mirelle", Role::Admin, None).unwrap();
-    let payload = serde_json::json!({ "source": source.to_string_lossy() }).to_string();
+    let payload =
+        serde_json::json!({ "source": source.to_string_lossy(), "into": "manga" }).to_string();
     let op = accounts
         .queue_op(admin.id, "mirelle", "import", &payload, "import of import")
         .unwrap();
@@ -125,7 +147,7 @@ fn a_folder_is_planned_imported_by_hard_links_and_undone() {
     assert!(
         state
             .message
-            .starts_with("4 added, 1 already in the library"),
+            .starts_with("5 added, 1 already in the library"),
         "{}",
         state.message
     );
@@ -133,7 +155,8 @@ fn a_folder_is_planned_imported_by_hard_links_and_undone() {
     assert_eq!(
         present_books(&catalog),
         [
-            "cosplay/Mirelle/Moon Maid",
+            "manga/Lone Comet/Lone Comet.cbz",
+            "manga/Mirelle/Moon Maid",
             "manga/Moonforge/Moonforge v01.cbz",
             "manga/Starfall/Starfall v01.cbz",
             "manga/Starfall/Starfall v02.cbz",
@@ -157,11 +180,11 @@ fn a_folder_is_planned_imported_by_hard_links_and_undone() {
     };
     for (from, at) in [
         (
-            "manga/Starfall/Starfall v02.cbz",
+            "Starfall/Starfall v02.cbz",
             "manga/Starfall/Starfall v02.cbz",
         ),
         (
-            "manga/Starfall/Starfall v03.cbz",
+            "Starfall/Starfall v03.cbz",
             "manga/Starfall/Starfall v03 (2).cbz",
         ),
     ] {
@@ -172,13 +195,10 @@ fn a_folder_is_planned_imported_by_hard_links_and_undone() {
             "{at}"
         );
     }
-    let page = &catalog.pages(id("cosplay/Mirelle/Moon Maid")).unwrap()[0];
+    let page = &catalog.pages(id("manga/Mirelle/Moon Maid")).unwrap()[0];
+    assert_eq!(page.file.as_deref(), Some("manga/Mirelle/Moon Maid/01.png"));
     assert_eq!(
-        page.file.as_deref(),
-        Some("cosplay/Mirelle/Moon Maid/01.png")
-    );
-    assert_eq!(
-        ino(&source.join("cosplay/Mirelle/Moon Maid/01.png")),
+        ino(&source.join("Mirelle/Moon Maid/01.png")),
         ino(&blobs.path(&page.hash, &page.format))
     );
     assert_eq!(files(&library).len(), 2);
@@ -212,7 +232,21 @@ fn a_folder_is_planned_imported_by_hard_links_and_undone() {
             "manga/Starfall/Starfall v03.cbz"
         ]
     );
-    assert_eq!(catalog.trash_items().unwrap().len(), 4);
+    assert_eq!(catalog.trash_items().unwrap().len(), 5);
+    // Into a library there is not: refused, nothing added.
+    let payload =
+        serde_json::json!({ "source": source.to_string_lossy(), "into": "nowhere" }).to_string();
+    let op = accounts
+        .queue_op(admin.id, "mirelle", "import", &payload, "import of import")
+        .unwrap();
+    assert!(koma::organise::run(&library, &data, &mut catalog));
+    let state = catalog.op_state(op).unwrap().unwrap();
+    assert_eq!(state.state, "failed");
+    assert!(
+        state.message.contains("no library nowhere"),
+        "{}",
+        state.message
+    );
     assert_eq!(files(&source), source_before);
     let _ = fs::remove_dir_all(&root);
 }
@@ -224,10 +258,10 @@ fn the_library_is_not_imported_into_itself() {
     cbz(&library.join("manga/Starfall/Starfall v01.cbz"), 1);
     let catalog = Catalog::open(&root.join("data/koma.db")).unwrap();
     for folder in [library.clone(), library.join("manga"), root.join("data")] {
-        let e = import::plan(&folder, &library, &catalog).unwrap_err();
+        let e = import::plan(&folder, &library, &catalog, "manga").unwrap_err();
         assert!(e.contains("import a folder outside it"), "{e}");
     }
-    assert!(import::plan(&root.join("missing"), &library, &catalog).is_err());
+    assert!(import::plan(&root.join("missing"), &library, &catalog, "manga").is_err());
     let _ = fs::remove_dir_all(&root);
 }
 
