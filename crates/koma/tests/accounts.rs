@@ -402,7 +402,8 @@ async fn readers_are_refused_and_accounts_stay_apart() {
             addr,
             "/signin",
             "",
-            "name=bram&password=harbor+lights&next=%2F",
+            // An email is its name: what comes before the @.
+            "name=Bram%40example.com&password=harbor+lights&next=%2F",
         );
         assert_eq!(r.status, 303);
         let phone = r.cookie();
@@ -787,6 +788,7 @@ async fn libraries_are_made_in_the_ui_and_removed_when_empty() {
     let server = tokio::spawn(serve(listener, state, async {
         let _ = stopped.await;
     }));
+    let data = paths.data.clone();
     tokio::task::spawn_blocking(move || {
         let as_ = |who: &str| format!("Remote-User: {who}\r\nOrigin: http://koma.local:8080\r\n");
         let get = |who: &str, path: &str| request(addr, "GET", path, "", &as_(who), "");
@@ -817,8 +819,26 @@ async fn libraries_are_made_in_the_ui_and_removed_when_empty() {
         assert_eq!(r.status, 303, "{}", r.body);
         let mine = r.header("location").unwrap();
         assert_eq!(mine, "/l/~mirelle%2FSketchbooks");
-        assert_eq!(get("mirelle", &mine).status, 200);
+        // Empty: whoever may add to it is led to add files.
+        let r = get("mirelle", &mine);
+        assert_eq!(
+            (r.status, r.header("location").as_deref()),
+            (303, Some("/add?l=~mirelle%2FSketchbooks"))
+        );
         assert_eq!(get("bram", &mine).status, 404);
+        // Its type from its name when none is chosen.
+        let r = post("mirelle", "/libraries/new", "name=Night+Cosplay&kind=");
+        assert_eq!(r.status, 303, "{}", r.body);
+        let c = Catalog::open_read_only(&data.join("koma.db")).unwrap();
+        let kind = c
+            .library_settings()
+            .unwrap()
+            .into_iter()
+            .find(|l| l.name == "Night Cosplay")
+            .unwrap()
+            .kind;
+        assert_eq!(kind, koma::libraries::Kind::Cosplay);
+        drop(c);
         // A shared one, for everyone.
         let r = post(
             "mirelle",
@@ -861,7 +881,7 @@ async fn libraries_are_made_in_the_ui_and_removed_when_empty() {
         let r = post("bram", "/libraries/remove", "folder=~bram%2FManga");
         assert_eq!(r.status, 303);
         assert_eq!(get("bram", "/l/~bram%2FManga").status, 404);
-        assert_eq!(get("mirelle", "/l/Manga").status, 200);
+        assert_eq!(get("mirelle", "/l/Manga").status, 303, "empty: add files");
     })
     .await
     .unwrap();

@@ -174,7 +174,14 @@ Every page needs an account; only page images, stylesheets and scripts, and
   the server first. `koma account link <name>` (below) works too. Then the
   admin makes the first library (private unless ticked shared); until there
   is one, `/` leads there. More are made on `/settings`, and an empty one can
-  be removed there.
+  be removed there; an empty library opens on the page that adds files to it.
+  A library's type follows its name unless chosen (comics if it says
+  "comic", cosplay if "cosplay", books if "book" or "novel", else manga);
+  books keep their own names, read left to right.
+- **Names and emails.** Wherever a name is typed (setup, sign-in, adding an
+  account), an email stands for the name before its @, so a password
+  manager can keep the email: `mirelle@example.com` signs in as `mirelle`.
+  The email itself is not kept.
 - **Adding people.** The admin adds an account on `/users` and gets a sign-in
   link to pass on; it works once, for 24 hours, and lets the person choose
   their password. A forgotten password: a new link. Roles: **guest** (read and

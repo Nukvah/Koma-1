@@ -313,7 +313,7 @@ pub async fn gate(State(state): State<AppState>, mut req: Request, next: Next) -
     let addr = client_addr(&state, peer, req.headers());
     let proxied = match (&state.auth().header, peer) {
         (Some(h), Some(ip)) if state.auth().trusts(ip) => header(req.headers(), h)
-            .map(|n| n.trim().to_lowercase())
+            .map(crate::accounts::name_of)
             .filter(|n| !n.is_empty()),
         _ => None,
     };
@@ -543,7 +543,7 @@ pub async fn signin(
 ) -> Result<Response, Failure> {
     let f = form(&body);
     let s = SignIn {
-        name: field(&f, "name").trim().to_lowercase(),
+        name: crate::accounts::name_of(field(&f, "name")),
         next: safe_next(Some(field(&f, "next"))),
     };
     let password = field(&f, "password").to_owned();
@@ -643,7 +643,7 @@ pub async fn setup(
     body: axum::body::Bytes,
 ) -> Result<Response, Failure> {
     let f = form(&body);
-    let name = field(&f, "name").trim().to_lowercase();
+    let name = crate::accounts::name_of(field(&f, "name"));
     let pw = field(&f, "password").to_owned();
     let error = if field(&f, "code").trim().to_uppercase() != setup_code(&state) {
         Some("That is not the setup code. It is in the server's log.")

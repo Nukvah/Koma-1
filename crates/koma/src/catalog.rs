@@ -1387,10 +1387,7 @@ impl Catalog {
             .conn
             .query_row("SELECT count(*) FROM libraries", [], |r| r.get(0))?;
         let colour = crate::libraries::COLOURS[count as usize % crate::libraries::COLOURS.len()];
-        let direction = match kind {
-            crate::libraries::Kind::Manga => crate::libraries::Direction::RightToLeft,
-            _ => crate::libraries::Direction::LeftToRight,
-        };
+        let direction = kind.direction();
         self.conn.execute(
             "INSERT INTO libraries (folder, name, kind, direction, colour, change, widths, owner)
              VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7)",
