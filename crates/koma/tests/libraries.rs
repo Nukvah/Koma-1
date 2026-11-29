@@ -584,6 +584,9 @@ fn libraries_are_rows_owned_by_account_id() {
     let _ = fs::remove_dir_all(&root);
 }
 
+/// A series' path and id, and its books' paths and ids.
+type Shelf = (String, i64, Vec<(String, i64)>);
+
 /// No default library (M9, wave 2c-2): what the intake found loose at the
 /// top (a series folder, a loose book, a photo folder) moves into a shared
 /// library "Library", each book and series keeping its id; done once.
@@ -595,7 +598,7 @@ fn loose_books_get_a_library_of_their_own() {
     fs::create_dir_all(root.join("data")).unwrap();
     let mut c = Catalog::open(&root.join("data/koma.db")).unwrap();
     koma::scan::scan(&lib, &root.join("data"), &mut c).unwrap();
-    let ids = |c: &Catalog| -> Vec<(String, i64, Vec<(String, i64)>)> {
+    let ids = |c: &Catalog| -> Vec<Shelf> {
         let mut out: Vec<_> = c
             .series()
             .unwrap()
@@ -629,7 +632,7 @@ fn loose_books_get_a_library_of_their_own() {
             .all(|p| !koma::libraries::library_of(p).is_empty()),
         "{paths:?}"
     );
-    let books = |all: &[(String, i64, Vec<(String, i64)>)]| -> Vec<(String, i64)> {
+    let books = |all: &[Shelf]| -> Vec<(String, i64)> {
         let mut b: Vec<_> = all.iter().flat_map(|(.., b)| b.clone()).collect();
         b.sort_by_key(|x| x.1);
         b
@@ -656,9 +659,7 @@ fn loose_books_get_a_library_of_their_own() {
     );
     assert_eq!(at("Library/Mirelle Set/Mirelle Set"), was("Mirelle Set"));
     // The series folder kept its id.
-    let sid = |all: &[(String, i64, Vec<(String, i64)>)], p: &str| {
-        all.iter().find(|(x, ..)| x == p).map(|x| x.1)
-    };
+    let sid = |all: &[Shelf], p: &str| all.iter().find(|(x, ..)| x == p).map(|x| x.1);
     assert_eq!(sid(&after, "Library/Starfall"), sid(&before, "Starfall"));
     // A shared library row, listed with the others; nothing left to move.
     assert_eq!(c.library_owner("Library").unwrap(), None);
