@@ -674,7 +674,15 @@ pub async fn setup(
         })
         .await?;
     match made {
-        Some((key, token)) => Ok(signed_in(&key, &token, true, secure, "/", false)),
+        // Next, its first library (setup's second step).
+        Some((key, token)) => Ok(signed_in(
+            &key,
+            &token,
+            true,
+            secure,
+            "/libraries/new",
+            false,
+        )),
         None => Ok(see_other("/signin")),
     }
 }

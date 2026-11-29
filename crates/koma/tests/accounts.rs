@@ -712,3 +712,122 @@ async fn a_user_made_a_guest_loses_and_gets_back_its_libraries() {
     server.await.unwrap().unwrap();
     let _ = fs::remove_dir_all(&root);
 }
+
+/// Libraries made in the UI (M9, wave 2c-2): the admin's first one is
+/// setup's second step; a user makes private ones, the admin shared ones
+/// too; a guest none; an empty one can be removed, one with books not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn libraries_are_made_in_the_ui_and_removed_when_empty() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let root = temp_root("make");
+    let paths = Paths {
+        library: root.join("library"),
+        data: root.join("data"),
+    };
+    drop(Catalog::open(&paths.data.join("koma.db")).unwrap());
+    let stop_worker = Arc::new(AtomicBool::new(false));
+    let worker = {
+        let (paths, stop) = (paths.clone(), Arc::clone(&stop_worker));
+        std::thread::spawn(move || {
+            let mut c = Catalog::open(&paths.data.join("koma.db")).unwrap();
+            while !stop.load(Ordering::Relaxed) {
+                koma::organise::run(&paths.library, &paths.data, &mut c);
+                std::thread::sleep(Duration::from_millis(30));
+            }
+        })
+    };
+    let state = AppState::with_auth(
+        &paths,
+        koma::auth::Config::parse(Some("Remote-User"), Some("127.0.0.0/8")).unwrap(),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (stop, stopped) = oneshot::channel::<()>();
+    let server = tokio::spawn(serve(listener, state, async {
+        let _ = stopped.await;
+    }));
+    tokio::task::spawn_blocking(move || {
+        let as_ = |who: &str| format!("Remote-User: {who}\r\nOrigin: http://koma.local:8080\r\n");
+        let get = |who: &str, path: &str| request(addr, "GET", path, "", &as_(who), "");
+        let post =
+            |who: &str, path: &str, body: &str| request(addr, "POST", path, "", &as_(who), body);
+        // No library yet: the admin is led to make the first one.
+        let r = get("mirelle", "/");
+        assert_eq!(
+            (r.status, r.header("location").as_deref()),
+            (303, Some("/libraries/new"))
+        );
+        let r = get("mirelle", "/libraries/new");
+        assert!(r.body.contains("Make your first library"), "{}", r.body);
+        assert!(r.body.contains("name=shared"));
+        // A guest makes none, and sees an empty home.
+        assert_eq!(get("bram", "/").status, 200);
+        assert_eq!(
+            post("bram", "/libraries/new", "name=Notes&kind=manga").status,
+            403
+        );
+
+        // The admin's first library: private unless made shared.
+        let r = post(
+            "mirelle",
+            "/libraries/new",
+            "name=Sketchbooks&kind=comics&first=1",
+        );
+        assert_eq!(r.status, 303, "{}", r.body);
+        let mine = r.header("location").unwrap();
+        assert_eq!(mine, "/l/~mirelle%2FSketchbooks");
+        assert_eq!(get("mirelle", &mine).status, 200);
+        assert_eq!(get("bram", &mine).status, 404);
+        // A shared one, for everyone.
+        let r = post(
+            "mirelle",
+            "/libraries/new",
+            "name=Manga&kind=manga&shared=1",
+        );
+        assert_eq!(r.header("location").as_deref(), Some("/l/Manga"));
+        assert_eq!(get("bram", "/l/Manga").status, 200);
+        // A bad name is said so.
+        let r = post("mirelle", "/libraries/new", "name=.hidden&kind=manga");
+        assert_eq!(r.status, 400);
+        assert!(r.body.contains("start with"));
+
+        // bram, made a user, keeps their own; a shared one is not theirs.
+        assert_eq!(
+            post("mirelle", "/users/role", "name=bram&role=user").status,
+            303
+        );
+        assert_eq!(
+            post("bram", "/libraries/new", "name=Manga&kind=manga&shared=1").status,
+            403
+        );
+        let r = post("bram", "/libraries/new", "name=Manga&kind=manga");
+        assert_eq!(r.header("location").as_deref(), Some("/l/~bram%2FManga"));
+        assert_eq!(get("mirelle", "/l/~bram%2FManga").status, 404);
+        let settings = get("bram", "/settings").body;
+        assert!(settings.contains("Make a library") && !settings.contains("Sketchbooks"));
+
+        // Removed, when empty, by whoever keeps it.
+        assert_eq!(
+            post("bram", "/libraries/remove", "folder=Manga").status,
+            403,
+            "the admin's"
+        );
+        assert_eq!(
+            post("mirelle", "/libraries/remove", "folder=~bram%2FManga").status,
+            404,
+            "not seen"
+        );
+        let r = post("bram", "/libraries/remove", "folder=~bram%2FManga");
+        assert_eq!(r.status, 303);
+        assert_eq!(get("bram", "/l/~bram%2FManga").status, 404);
+        assert_eq!(get("mirelle", "/l/Manga").status, 200);
+    })
+    .await
+    .unwrap();
+    stop_worker.store(true, Ordering::Relaxed);
+    worker.join().unwrap();
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+    let _ = fs::remove_dir_all(&root);
+}
