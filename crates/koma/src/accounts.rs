@@ -30,7 +30,7 @@ const ROLES: &str = "UPDATE accounts SET role = CASE role
 /// Schema 5 to 6 (M9, wave 2e): takeouts. Only their plan is kept (which
 /// book file goes in which chunk, under which name, and the small files
 /// made for them); the chunks are made while they are downloaded.
-const TAKEOUTS: &str = "CREATE TABLE takeouts (
+const TAKEOUTS: &str = "CREATE TABLE IF NOT EXISTS takeouts (
     id        INTEGER PRIMARY KEY AUTOINCREMENT,
     account   INTEGER NOT NULL,
     title     TEXT NOT NULL,          -- 'Manga, Sketchbooks'
