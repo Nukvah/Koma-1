@@ -2075,6 +2075,7 @@ version = "0.0.0"
 dependencies = [
  "koma-fixtures",
  "serde",
+ "serde_json",
  "toml",
 ]
 

@@ -15,7 +15,7 @@ made-up names, and ports no code. Those items are marked *(proven)*.
   so every later milestone improves something that already works.
 - **Budgets from day one.** The checks land in M0 and every milestone after must stay green.
 - **Design before build, one screen at a time.** Each UI milestone opens with a design step
-  in the chosen direction (see [design/README.md](design/README.md)).
+  in the chosen direction (see [design/README.md](../design/README.md)).
 - **Reading before writing.** Every organising feature needs the library UI to show what it
   is about to change.
 

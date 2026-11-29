@@ -56,7 +56,7 @@ Each wave is a few small pull requests, each green before the next starts.
 
 ## How 1a and 1b work
 
-See [development.md](development.md#page-variants). In short:
+See [development.md](../development.md#page-variants). In short:
 
 - `variant_pages.formats` (bits 1 JPEG, 2 WebP, 4 AVIF) says which formats a
   page's variants were tried in; `variant_pages.widths` (bits 1 720, 2 1080,

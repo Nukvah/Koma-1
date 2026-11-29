@@ -14,7 +14,7 @@ Koma-1 is one statically compiled binary that does almost nothing at request tim
 4. **One binary, three modes.** `serve`, `worker`, `scrub`. No microservices.
 5. **Stateless serving.** Scaling out means adding replicas, not rewriting code.
 6. **Archives are hostile input.** Every parser is fuzzed, bounded and sandboxed.
-7. **The UI is a document, not an app.** If an element can be removed without loss, it is removed.
+7. **The UI is fast before it is small.** Pages are rendered on the server so they appear at once; JavaScript then makes them an app where that serves the reader, and every interaction answers within a frame. If an element can be removed without loss, it is removed.
 8. **Boring technology.** SQLite before Postgres, the page cache before Redis, Compose before Kubernetes.
 9. **Koma-1 keeps your books; they stay yours.** Books come in through Koma-1, uploaded or imported once from a folder, and are stored by their hash where nothing else writes. Renames, moves and conversions are worker jobs that are planned, previewed, journaled and reversible. Nothing is deleted outright: it goes to a trash with a retention period. A takeout gives everything back, at any time, as plain files.
 10. **Use the whole machine, run on the smallest.** Work that can run in parallel does, on every core it is given, and gets faster with more of them. 2 CPUs and 1 GB is the floor every release must still meet, not the machine Koma-1 is tuned for. Serving comes first: the worker yields to `serve`, never the reverse.
@@ -23,13 +23,15 @@ Koma-1 is one statically compiled binary that does almost nothing at request tim
 
 ## Requirements
 
+What matters, in this order: **the speed of the UI and of every interaction**, then **memory (RAM)**, then **size**. A trade between them is decided in that order. The devices Koma-1 is designed for, in order: **desktop QHD** (2560 × 1440), **tablet** (1600 × 2560), **phone** (1216 × 2640).
+
 | Requirement | Target |
 |---|---|
 | Idle memory (app) | < 25 MB |
 | Container image | < 20 MB (distroless/scratch) |
 | Page time-to-first-byte, cached | p99 < 10 ms on the server |
 | Page turn felt by the reader | 0 ms (next page is already decoded) |
-| Library HTML page | < 15 KB, with or without JS |
+| UI speed in a browser at 2560 × 1440 (first paint, click to the next screen, a reader page turn) | measured on every pull request; its targets are set once the new UI exists |
 | Cold start | < 200 ms |
 | Smallest hardware (the floor) | 50 concurrent readers within 2 CPUs and 1 GB of memory on ARM64 |
 | More hardware | ingest and conversion throughput grows with the cores the worker is given |
@@ -128,17 +130,16 @@ Ingest may be slow. Serving never is.
 - Modes: single page, spread-aware double page (with a one-page shift toggle), vertical scroll for webtoons.
 - Input: arrows, `h`/`l`, `j`/`k`, space, tap thirds, swipe. Right-to-left by default, stored per series.
 - Progress is sent with `sendBeacon`, debounced, never blocking a turn.
-- Under 10 KB of plain JavaScript. No framework.
+- JavaScript is judged by how fast the reader answers, never by its size.
 
 ---
 
 ## UI
 
-- Server-rendered HTML. Library, search and series pages work without JavaScript.
+- Pages rendered on the server, so they appear at once; JavaScript makes them an app: menus, selection, keyboard control, updates in place. A feature may need it.
 - System font stack, one accent color, light/dark via `prefers-color-scheme`.
 - No icon fonts, no animations; `prefers-reduced-motion` respected regardless.
-- Under 5 KB of CSS.
-- Library: an infinitely scrolling, fixed-ratio cover grid. Only rows near the viewport hold images; rows far away keep their height and drop their covers, so memory stays flat. Without JavaScript the same chunks are plain pages (`?page=2`). Plus a list view that is a real `<table>`.
+- Library: an infinitely scrolling, fixed-ratio cover grid. Only rows near the viewport hold images; rows far away keep their height and drop their covers, so memory stays flat. Plus a list view that is a real `<table>`.
 - Reader: the page, a black background, nothing else. Controls appear on tap or mouse move and fade after 2 seconds.
 - Semantic elements, visible focus, fully keyboard-operable.
 

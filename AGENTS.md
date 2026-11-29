@@ -55,6 +55,6 @@ See [docs/development.md](docs/development.md) for build, test and budget comman
 ## Before you start
 
 1. Read MANIFESTO.md's section for the area you touch.
-2. Check [docs/ROADMAP.md](docs/ROADMAP.md) for the milestone your work belongs to.
+2. Check [docs/GOALS.md](docs/GOALS.md) for the goal your work belongs to (the prototype's roadmap is in [docs/prototype/](docs/prototype/README.md)).
 3. If a change adds a dependency, a service or a UI element, justify it against the goals above — the default answer is no.
 4. Follow CLAUDE.md: no personal data, no real titles or people (use made-up names like "Starfall"), check your diff before pushing.

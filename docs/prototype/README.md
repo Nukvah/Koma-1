@@ -1,0 +1,32 @@
+# The prototype (M0 to M9)
+
+Koma-1's first phase, kept as it was when it stopped. Its UI was built for
+the wrong priorities: small pages and scripts first, a document more than an
+app, the 2 CPU / 1 GB floor as the main target. The owner reset them (see
+MANIFESTO.md, "Requirements": the speed of the UI and of every interaction,
+then memory, then size; desktop QHD first, then tablet, then phone), and the
+UI is rebuilt from the ground up. The engine underneath stays.
+
+- The code as it was: the git tag `prototype` (`git checkout prototype`).
+- [ROADMAP.md](ROADMAP.md): the prototype's milestones, M0 to M13, as planned
+  then. M0 to M8 were done; M9 was done but for its waves 3 and 4.
+- [m9-progress.md](m9-progress.md): M9 wave by wave, with the owner's
+  decisions (managed storage, libraries and roles, one file per book,
+  takeout, the corrections of wave 2F).
+
+What was left undone, and what comes next, is in [../GOALS.md](../GOALS.md).
+
+## What the prototype leaves to keep building on
+
+- One binary: `serve`, `worker`, `scan`, `import`. The worker makes page
+  copies on every core, at low priority.
+- Managed storage: every book one file in a content-addressed blob store,
+  hard-linked on import; names, folders and libraries only in the catalogue,
+  so organising moves no bytes; a journal that undoes every change; a trash.
+- Libraries as rows, owned by account id or shared; roles admin, user,
+  guest.
+- Uploads with server-side checks and packing; imports from a folder or a
+  takeout; takeouts streamed in ZIP parts, nothing written on the server;
+  resumable downloads.
+- Page copies (WebP, JPEG through jpegli, AVIF) made once, served by hash,
+  cached forever; server response p99 under 10 ms.
