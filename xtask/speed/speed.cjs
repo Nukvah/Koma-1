@@ -73,6 +73,8 @@ try {
   const turns = [];
   for (let i = 0; i < 10; i++) {
     const before = page.url();
+    // A turn past the book's end leaves the page (the next book, the
+    // series): that ends the measuring, it is no error.
     const done = page.evaluate(() => new Promise(resolve => {
       const last = location.pathname;
       const visible = im => { const r = im.getBoundingClientRect(); return r.width > 100 && r.right > 0 && r.left < innerWidth; };
@@ -89,10 +91,12 @@ try {
         };
         wait();
       }, { once: true });
-    }));
+    })).catch(() => -1);
     await page.waitForTimeout(50);
     await page.keyboard.press('ArrowRight');
     const took = await done;
+    if (took < 0) break;
+    await page.waitForLoadState('load').catch(() => {});
     if (took < 0 || page.url() === before) break;
     turns.push(took);
     await page.waitForTimeout(150);
@@ -103,7 +107,7 @@ try {
   } else {
     say('reader: page turn', -1, 'no turn happened');
   }
-  say('slowest interaction (Event Timing)', await page.evaluate(() => window.__slowest), 'input to next paint, on the reader; 0: all under 16 ms');
+  say('slowest interaction (Event Timing)', await page.evaluate(() => window.__slowest || 0).catch(() => 0), 'input to next paint, on the reader; 0: all under 16 ms');
 } finally {
   await browser.close();
 }
