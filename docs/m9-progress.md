@@ -28,8 +28,8 @@ Each wave is a few small pull requests, each green before the next starts.
 | 2d-4 | One file per book: a folder of images the intake or an import finds is packed by the worker into one stored archive (CBZ, or ZIP in a cosplay library), as uploads already are; its loose images freed | done |
 | 2e | Takeout: stored ZIPs under 4 GiB streamed, nothing written; checksum manifest, byte ranges; the takeout offers of 2c; the exit check (three pull requests, below) | done |
 | 2F-1 | Owner's corrections: full-width pages (more covers a row), the sign-in centered; an email as a name (what comes before the @); a library's type from its name as typed, and a Books type; an empty library leads to add files; the libraries above the go menu | done |
-| 2F-2 | The reader: no stray frame on the thumbnails, thumbnails before the small copies are made, the mouse wheel turns pages | next |
-| 2F-3 | Cosplay: names `[Photographer] Cosplayer - Set - Variant`, a set's variants found from the names of its files; cosplay libraries counted in cosplayers, sets and variants | to do |
+| 2F-2 | The reader: no stray frame on the thumbnails, thumbnails before the small copies are made, the mouse wheel turns pages | done |
+| 2F-3 | Cosplay: names `[Photographer] Cosplayer - Set - Variant`, a set's variants found from the names of its files; cosplay libraries counted in cosplayers, sets and variants | next |
 | 3a | Presets and the book converter, with kept originals and Undo | to do |
 | 3b | Auto-convert new uploads; a night window with Run now | to do |
 | 4a | The optimize sheet: per series, collection, selection or library; estimates per preset from sample pages; a before-and-after compare | to do |

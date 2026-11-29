@@ -448,8 +448,13 @@ through `#bars` and `:target`.
 The script loads the book's pages and their variants once from
 `GET /b/{book}` (JSON) and turns pages in place, keeping the URL in step:
 arrows and `h`/`l` in the book's direction, space / `j` / `k` /
-PageDown / PageUp, tap thirds, swipes; `m` or Enter shows the bars, Escape
-hides them. Back past the first page it goes to the series. The direction is the
+PageDown / PageUp, tap thirds, swipes, and the mouse wheel where the page
+fits the screen (one turn a gesture: events less than 300 ms apart are one;
+in the strip, zoomed or at fit width or height it scrolls); `m` or Enter
+shows the bars, Escape hides them. A tap leaves no focus ring on its zone
+(keys do). Thumbnails and the scrubber preview use a page's smallest copy,
+or the page itself while no copy is made yet (lazy: only those in view
+load). Back past the first page it goes to the series. The direction is the
 book's own (from its metadata), else its library's, and can be switched in
 the bars for the series. That choice and the position are kept with the
 account (see Accounts, `kept`). The tap zones are shown once, faintly, on the

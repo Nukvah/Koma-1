@@ -52,11 +52,11 @@
     if (!save || !vs.length) set.push(url(p, 0, p.f) + ' ' + p.w + 'w');
     return set.join(', ');
   };
-  // The smallest picture of a page, for thumbnails and the scrubber; none
-  // for a large page whose smaller copies are not made yet.
+  // The smallest picture of a page, for thumbnails and the scrubber: the
+  // page itself while its smaller copies are not made yet.
   const small = p => {
     const v = p.s.find(([, m]) => m & ok);
-    return v ? url(p, v[0], ext(v[1])) : p.w > 720 ? '' : url(p, 0, p.f);
+    return v ? url(p, v[0], ext(v[1])) : url(p, 0, p.f);
   };
   // Page m's picture, its size known before it loads; no source yet.
   const image = (m, sizes) => {
@@ -354,6 +354,8 @@
 
   zones.forEach((a, i) => on(a, 'click', e => {
     e.preventDefault();
+    // Tapped or clicked: no focus ring left on the page (keys keep it).
+    if (e.detail) a.blur();
     body.classList.remove('hint');
     if (i === 1) return taps(e, bars);
     turn((i === 0) === rtl() ? 1 : -1);
@@ -394,6 +396,15 @@
     else return;
     e.preventDefault();
   });
+  // The wheel turns a page that fits the screen (once a gesture), unless
+  // over the bars; elsewhere it scrolls.
+  let wheeled = 0;
+  on(window, 'wheel', e => {
+    if (view === 'strip' || zoomed || fit !== 'page' || card || e.target.closest('.bars') || !e.deltaY) return;
+    e.preventDefault();
+    if (e.timeStamp - wheeled > 300) turn(e.deltaY > 0 ? 1 : -1);
+    wheeled = e.timeStamp;
+  }, { passive: false });
   // A swipe turns like the tap on the side it starts from (not where it
   // scrolls: the strip, fit height, zoom; nor on the bars, where a finger
   // moves the scrubber or the thumbnails, nor on the end card).
