@@ -278,3 +278,178 @@ async fn a_library_is_taken_out_in_chunks_made_while_downloaded() {
     server.await.unwrap().unwrap();
     let _ = fs::remove_dir_all(&root);
 }
+
+/// M9's storage exit check: a library taken out, unpacked and imported into
+/// an empty Koma-1 gives the same books (by hash), names and details, edits
+/// included, its library made as it was; and the import is by hard links,
+/// so the books take no new space.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_takeout_imported_into_an_empty_koma_is_the_same_library() {
+    use std::os::unix::fs::MetadataExt;
+    let root = temp_root("exit");
+    let paths = Paths {
+        library: root.join("data/library"),
+        data: root.join("data"),
+    };
+    cbz(&paths.library.join("comics/Starfall/Starfall v01.cbz"), 1);
+    cbz(&paths.library.join("comics/Starfall/Starfall v02.cbz"), 2);
+    cbz(
+        &paths
+            .library
+            .join("comics/Saga/Moonforge/Moonforge v01.cbz"),
+        3,
+    );
+    let accounts = Accounts::open(&paths.data.join("accounts.db")).unwrap();
+    accounts
+        .create("mirelle", koma::accounts::Role::Admin, None)
+        .unwrap();
+    // What the library has: each book's path, original and details.
+    let shelf = |c: &Catalog| -> Vec<(String, String, String, Vec<String>)> {
+        let mut out: Vec<_> = c
+            .series()
+            .unwrap()
+            .iter()
+            .flat_map(|s| c.books(s.id).unwrap())
+            .map(|b| {
+                let d = c.details(&b.path).unwrap().unwrap();
+                let rest = b.path.split_once('/').unwrap().1.to_owned();
+                let hash = c.original(b.id).unwrap().unwrap().0.to_hex().to_string();
+                (rest, hash, d.title, d.authors)
+            })
+            .collect();
+        out.sort();
+        out
+    };
+    let before = {
+        let mut c = Catalog::open(&paths.data.join("koma.db")).unwrap();
+        koma::scan::scan(&paths.library, &paths.data, &mut c).unwrap();
+        koma::libraries::ensure(&paths.data, &c);
+        let v02 = c
+            .series()
+            .unwrap()
+            .iter()
+            .flat_map(|s| c.books(s.id).unwrap())
+            .find(|b| b.path.ends_with("Starfall v02.cbz"))
+            .unwrap()
+            .id;
+        // An edit, which the takeout carries in its metadata.json.
+        c.set_edits(
+            v02,
+            &[
+                ("title".into(), "\"The Quiet Satellite\"".into()),
+                ("authors".into(), "[\"Sela Marr\"]".into()),
+            ],
+        )
+        .unwrap();
+        shelf(&c)
+    };
+    assert!(before.iter().any(|b| b.2 == "The Quiet Satellite"));
+
+    // Taken out, through the pages, and unpacked as any tool would.
+    let state = AppState::with_auth(
+        &paths,
+        koma::auth::Config::parse(Some("Remote-User"), Some("127.0.0.0/8")).unwrap(),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (stop, stopped) = oneshot::channel::<()>();
+    let server = tokio::spawn(serve(listener, state, async {
+        let _ = stopped.await;
+    }));
+    let chunk = tokio::task::spawn_blocking(move || {
+        assert_eq!(
+            request(addr, "mirelle", "POST", "/takeout", "", "l=comics").status,
+            303
+        );
+        let r = request(addr, "mirelle", "GET", "/takeout/1/1", "", "");
+        assert_eq!(r.status, 200);
+        r.body
+    })
+    .await
+    .unwrap();
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+    let unpacked = root.join("unpacked");
+    for e in zip::read_index(&chunk, chunk.len() as u64, &zip::Limits::default()).unwrap() {
+        let at = unpacked.join(&e.name);
+        fs::create_dir_all(at.parent().unwrap()).unwrap();
+        fs::write(
+            &at,
+            &chunk[e.data_range().start as usize..e.data_range().end as usize],
+        )
+        .unwrap();
+    }
+    // Unpacked where the new Koma-1's blob store is, so links work.
+    let other = Paths {
+        library: root.join("other/library"),
+        data: root.join("other"),
+    };
+    fs::create_dir_all(&other.data).unwrap();
+    let moved = other.data.join("takeout");
+    fs::rename(&unpacked, &moved).unwrap();
+    let accounts = Accounts::open(&other.data.join("accounts.db")).unwrap();
+    accounts
+        .create("mirelle", koma::accounts::Role::Admin, None)
+        .unwrap();
+    drop(Catalog::open(&other.data.join("koma.db")).unwrap());
+
+    // The dry run, then the import, by the command an admin runs.
+    let koma = |apply: bool| {
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_koma"));
+        cmd.arg("import").arg(&moved).arg("--data").arg(&other.data);
+        if apply {
+            cmd.arg("--apply");
+        }
+        cmd.output().unwrap()
+    };
+    let dry = koma(false);
+    let out = String::from_utf8_lossy(&dry.stdout).into_owned();
+    assert!(
+        dry.status.success(),
+        "{out}{}",
+        String::from_utf8_lossy(&dry.stderr)
+    );
+    assert!(out.contains("A takeout: 1 library, 3 books."), "{out}");
+    assert!(out.contains("Comics (shared, made first)"), "{out}");
+    assert!(!out.contains("Not as the takeout made them"), "{out}");
+    let applied = koma(true);
+    assert!(
+        applied.status.success(),
+        "{}",
+        String::from_utf8_lossy(&applied.stderr)
+    );
+    let mut c = Catalog::open(&other.data.join("koma.db")).unwrap();
+    assert!(koma::organise::run(&other.library, &other.data, &mut c));
+
+    // The same library: books, names, details; a shared library of comics.
+    assert_eq!(shelf(&c), before);
+    assert_eq!(c.library_owner("Comics").unwrap(), None);
+    let all =
+        koma::libraries::Library::all(c.library_keys().unwrap(), &c.library_settings().unwrap());
+    let comics = all.iter().find(|l| l.folder == "Comics").unwrap();
+    assert_eq!(comics.kind, koma::libraries::Kind::Comics);
+    // Hard links: the blob store's file is the unpacked one.
+    let blobs = koma::blobs::BlobStore::new(&other.data);
+    for s in c.series().unwrap() {
+        for b in c.books(s.id).unwrap() {
+            let (hash, ext) = c.original(b.id).unwrap().unwrap();
+            let rest = b.path.split_once('/').unwrap().1;
+            assert_eq!(
+                fs::metadata(blobs.path(&hash, &ext)).unwrap().ino(),
+                fs::metadata(moved.join("Comics").join(rest)).unwrap().ino(),
+                "{rest}"
+            );
+        }
+    }
+
+    // A book changed since: the import refuses to go on.
+    fs::write(
+        moved.join("Comics/Starfall/Starfall v01.cbz"),
+        b"other bytes",
+    )
+    .unwrap();
+    let r = koma(true);
+    assert!(!r.status.success());
+    assert!(String::from_utf8_lossy(&r.stdout).contains("not the size it was"));
+    let _ = fs::remove_dir_all(&root);
+}
