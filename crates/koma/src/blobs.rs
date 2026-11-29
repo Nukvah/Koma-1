@@ -149,11 +149,16 @@ impl BlobStore {
 }
 
 impl BlobStore {
-    /// Removes every blob whose hash is not in `keep`: the file itself and
-    /// whatever was made from it (its variants, all named `<hash>.…`).
-    /// The temporary folder, and names that are not a hash, are left.
-    /// Returns how many files went, and their bytes.
-    pub fn sweep(&self, keep: &HashSet<[u8; 32]>) -> io::Result<(usize, u64)> {
+    /// Removes every blob not needed: a blob itself (`<hash>.<ext>`) unless
+    /// its hash is in `own`, a variant (`<hash>.<width>.v<n>.<format>`)
+    /// unless its page's hash is in `made`. The temporary folder, and names
+    /// that are not a hash, are left. Returns how many files went, and their
+    /// bytes.
+    pub fn sweep(
+        &self,
+        own: &HashSet<[u8; 32]>,
+        made: &HashSet<[u8; 32]>,
+    ) -> io::Result<(usize, u64)> {
         let (mut files, mut bytes) = (0, 0);
         let dirs = match fs::read_dir(&self.root) {
             Ok(d) => d,
@@ -168,13 +173,14 @@ impl BlobStore {
             }
             for f in fs::read_dir(dir.path())?.flatten() {
                 let file = f.file_name();
-                let Some(hash) = file
+                let Some((hash, rest)) = file
                     .to_str()
                     .and_then(|n| n.split_once('.'))
-                    .and_then(|(hex, _)| blake3::Hash::from_hex(hex).ok())
+                    .and_then(|(hex, rest)| Some((blake3::Hash::from_hex(hex).ok()?, rest)))
                 else {
                     continue;
                 };
+                let keep = if rest.contains('.') { made } else { own };
                 if keep.contains(hash.as_bytes()) {
                     continue;
                 }
@@ -195,7 +201,8 @@ impl BlobStore {
 
 /// Frees the blobs nothing in the catalogue needs any more (M9, wave 2d):
 /// those of books erased from the trash, forgotten, or read again with
-/// other pages. A blob two books share stays while either is kept, the
+/// other pages, and a photo folder's images once packed into one archive
+/// (their variants stay). A blob two books share stays while either is kept, the
 /// trash's books included. Only the worker (or `koma scan`) calls it, never
 /// while it is storing: what it stores is in the catalogue by the time it
 /// calls this. Errors are logged.
@@ -204,7 +211,11 @@ pub fn free_unused(data: &Path, catalog: &crate::catalog::Catalog) {
         .forget_unused_variants()
         .map_err(|e| e.to_string())
         .and_then(|()| catalog.used_hashes().map_err(|e| e.to_string()))
-        .and_then(|keep| BlobStore::new(data).sweep(&keep).map_err(|e| e.to_string()));
+        .and_then(|(own, made)| {
+            BlobStore::new(data)
+                .sweep(&own, &made)
+                .map_err(|e| e.to_string())
+        });
     match swept {
         Ok((0, _)) => {}
         Ok((files, bytes)) => crate::log::info(

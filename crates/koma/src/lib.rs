@@ -30,6 +30,7 @@ pub mod names;
 pub mod naming;
 pub mod natsort;
 pub mod organise;
+pub mod pack;
 pub mod pages;
 pub mod password;
 pub mod rename;
@@ -294,7 +295,7 @@ fn import_text(folder: &std::path::Path, plan: &crate::import::Plan) -> String {
         let _ = write!(head, ", {already} already in the library");
     }
     let _ = writeln!(head, " ({})", human(size));
-    let how = match &plan.links {
+    let mut how = match &plan.links {
         Ok(()) => {
             "Hard links: yes. The books stay where they are and take no more space.\n".to_owned()
         }
@@ -303,6 +304,14 @@ fn import_text(folder: &std::path::Path, plan: &crate::import::Plan) -> String {
             human(plan.copy_bytes())
         ),
     };
+    if plan.pack_bytes() > 0 {
+        let _ = writeln!(
+            how,
+            "Folders of images are packed into one archive each (one file per book): {} more. \
+             The folder can be deleted once the import is done.",
+            human(plan.pack_bytes())
+        );
+    }
     format!("{head}{how}{out}")
 }
 
@@ -523,6 +532,8 @@ fn pass(
         log::error("scan: failed", &[("error", &e.to_string())]);
     })?;
     scan::log_report(&report, started);
+    // One file per book: photo folders the intake found packed.
+    pack::pack_photo_books(&paths.data, catalog);
     // No default library: what the intake found loose at the top gets one.
     libraries::rehome_default(catalog);
     // Every library a row, with its owner.

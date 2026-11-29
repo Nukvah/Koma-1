@@ -358,6 +358,21 @@ book or a root photo folder into a series folder of its own, as
 `libraries::place_in` says; ids kept). An import goes into a library chosen
 first (`--into`), its layout inside it, placed the same way.
 
+**One file per book** (M9, wave 2d-4; `koma::pack`). A folder of images the
+intake or an import finds is indexed as a photo folder, then packed by the
+worker (at its start, and after an import) into one stored archive made from
+its page blobs: `<folder>.cbz`, or `.zip` in a cosplay library. Written to a
+temporary file, synced and put in the blob store under its hash; then
+`Catalog::packed` makes it the book's original, points each page at its
+offset in it and moves the book to `<folder>.cbz`, keeping its id. Images go
+in unchanged under their own names, or each with its page number in front
+where natural order would read them otherwise (a `cover` first), so every
+reader shows Koma-1's order. No times are written: the same folder always
+packs to the same bytes. `blobs::free_unused` then frees the loose images:
+a page's own blob is kept only while it is read from the blob store, its
+variants while any book has the page. Undoing an add checks the book by id,
+so an import is undone after its folders were packed.
+
 Schema 7 is upgraded in place to 8 (one generated column and its index), so
 the catalogue and its page variants are kept; older versions are rebuilt by
 the next scan, as before.

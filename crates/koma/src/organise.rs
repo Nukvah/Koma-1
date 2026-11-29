@@ -1037,6 +1037,17 @@ fn can_undo(c: &Catalog, e: &Entry) -> Result<(), String> {
                 return Err(format!("{} is taken now", e.from));
             }
         }
+        // An added book by its id: still in the library, wherever it is
+        // now (packed from a photo folder, say).
+        "add" if e.book.is_some() => {
+            let present = e
+                .book
+                .and_then(|b| c.book(b).ok().flatten())
+                .is_some_and(|b| !b.path.starts_with(TRASH));
+            if !present {
+                return Err(format!("{} is gone", e.to));
+            }
+        }
         "add" | "restore" => still(&e.to)?,
         "trash" => {
             let item = e
@@ -1150,12 +1161,13 @@ pub fn run(library: &Path, data: &Path, catalog: &mut Catalog) -> bool {
         todo.extend(new.iter().map(|o| o.id));
     }
     let ran = !todo.is_empty();
-    let mut erased = false;
+    let (mut erased, mut imported) = (false, false);
     for id in todo {
         let Ok(Some(op)) = accounts.op(id) else {
             continue;
         };
         erased |= matches!(op.kind.as_str(), "erase" | "empty");
+        imported |= op.kind == "import";
         if op.control == "cancel"
             && catalog
                 .op_state(id)
@@ -1171,6 +1183,11 @@ pub fn run(library: &Path, data: &Path, catalog: &mut Catalog) -> bool {
     // A library a change made (books moved into a new one) gets its row.
     if ran {
         crate::libraries::ensure(data, catalog);
+    }
+    // One file per book: photo folders an import brought, packed; their
+    // loose images are then freed.
+    if imported && crate::pack::pack_photo_books(data, catalog) > 0 {
+        erased = true;
     }
     // What was erased for good takes its bytes along.
     if erased {
