@@ -110,16 +110,15 @@ pub fn signin(error: Option<&str>, name: &str, next: &str) -> String {
 /// `/setup`: the first account.
 pub fn setup(error: Option<&str>, name: &str) -> String {
     let body = format!(
-        "<form class=\"box form\" method=post action=/setup><span class=label>first start</span>\
+        "<form class=\"box form\" method=post action=/setup><span class=label>first start · 1 of 2</span>\
          <strong>Create the admin account</strong>{}\
          <p class=hint>No account exists yet. The first one is the admin: it adds and removes the \
-         others and edits library settings.</p>\
+         others and keeps the shared libraries. Next, its first library.</p>\
          <label>setup code<input name=code autocomplete=one-time-code required autocapitalize=characters>\
          <small>Printed in the log when <code>koma serve</code> starts (<code>docker logs koma</code>), \
          so only whoever runs the server can claim it.</small></label>\
          <label>name<input name=name value=\"{}\" autocomplete=username required autocapitalize=none \
-         pattern=\"[a-z0-9][a-z0-9._\\-]{{0,31}}\"><small>Lower-case letters, digits, . _ -; \
-         also your folder, <code>/library/~name</code>.</small></label>\
+         pattern=\"[a-z0-9][a-z0-9._\\-]{{0,31}}\"><small>Lower-case letters, digits, . _ -.</small></label>\
          <label>password<input name=password type=password autocomplete=new-password minlength=10 required>\
          <small>At least 10 characters.</small></label>\
          <label>password again<input name=again type=password autocomplete=new-password required></label>\
@@ -688,11 +687,7 @@ pub fn settings(
             continue;
         }
         if i == 1 {
-            let _ = write!(
-                m,
-                "<h2 class=section-h>only yours · /library/~{}</h2>",
-                escape(me.name)
-            );
+            m.push_str("<h2 class=section-h>only yours</h2>");
         }
         m.push_str(
             "<div class=scroll><table class=tbl><thead><tr><th scope=col>library<th scope=col class=opt>folder\
@@ -705,20 +700,22 @@ pub fn settings(
         }
         m.push_str("</tbody></table></div>");
     }
+    if me.role >= Role::User {
+        m.push_str(&new_library_form(me, false, None));
+    }
     m.push_str(
-        "<h2 class=section-h>where these come from</h2><div class=status>\
-         <p>Every top-level folder in /library that holds series folders is a library; series, books \
-         and photo folders straight in /library are in “Library”. A folder named <code>~name</code> \
-         is that account's own: the libraries in it are seen by that account alone, which also edits \
-         their settings.</p><p>Until changed here, a library's settings come from its folder: name \
-         capitalised; type comics if it says “comic”, cosplay if it says “cosplay”, else manga; \
-         direction right to left for manga, left to right otherwise; colour the next in a fixed list. \
-         A book's own metadata still wins over the direction.</p><p>Page copies: the widths of the \
+        "<h2 class=section-h>how libraries work</h2><div class=status>\
+         <p>A library is shared, seen by every account and kept by the admin, or private, seen by its \
+         owner alone. Books come into one by upload, or, for the admin, by an import. An empty library \
+         can be removed.</p><p>The libraries found in /library at the very first start were named after \
+         their folders: name capitalised; type comics if it says “comic”, cosplay if it says “cosplay”, \
+         else manga; direction right to left for manga, left to right otherwise; colour the next in a \
+         fixed list. A book's own metadata still wins over the direction.</p><p>Page copies: the widths of the \
          smaller copies the worker keeps of every large page, for the reader. Fewer take less disk; \
          the reader then loads the next larger copy, or the page itself. A change is made in the \
-         background: copies no longer wanted are removed, new ones made from the pages.</p><p>Changes are kept in the catalogue, \
-         not in /library: no file or folder is renamed. <code>koma serve</code> queues them and the \
-         worker writes them, so the worker stays the catalogue's only writer.</p></div>",
+         background: copies no longer wanted are removed, new ones made from the pages.</p><p>Changes are kept in the catalogue: \
+         no file is renamed. <code>koma serve</code> queues them and the worker writes them, so the \
+         worker stays the catalogue's only writer.</p></div>",
     );
     shell("Settings", libraries, &here(me), &m)
 }
@@ -825,6 +822,59 @@ fn library_row(m: &mut String, l: &Library, editable: bool, queued: bool) {
             "<button type=submit>save</button>"
         }
     );
+    // An empty library can go: there is nothing in it to lose.
+    if l.series == 0 && !l.folder.is_empty() {
+        let _ = write!(
+            m,
+            "<form method=post action=/libraries/remove class=acts>\
+             <input type=hidden name=folder value=\"{}\">\
+             <button type=submit aria-label=\"remove {label}\">remove</button></form>",
+            escape(&l.folder)
+        );
+    }
+}
+
+/// The form that makes a library: its name and kind, and for the admin
+/// whether it is shared. `first`: setup's second step, before any library.
+pub fn new_library_form(me: &Me<'_>, first: bool, error: Option<&str>) -> String {
+    let mut kinds = String::new();
+    for k in Kind::ALL {
+        let _ = write!(kinds, "<option>{}</option>", k.as_str());
+    }
+    let shared = if me.role == Role::Admin {
+        "<label class=check><input type=checkbox name=shared value=1> shared\
+         <small>Seen by every account, kept by you. Unticked, it is yours alone: \
+         no one else sees it.</small></label>"
+    } else {
+        "<p class=hint>It is yours alone: no one else sees it, the admin included.</p>"
+    };
+    format!(
+        "<form class=\"box form\" method=post action=/libraries/new{}>\
+         <span class=label>{}</span><strong>{}</strong>{}\
+         <label>name<input name=name maxlength=64 required placeholder=Manga></label>\
+         <label>type<select name=kind>{kinds}</select>\
+         <small>How file names are read, and the reading direction: right to left for manga.</small></label>\
+         {shared}<input type=hidden name=first value={}>\
+         <button class=\"btn primary\" type=submit>make the library</button></form>",
+        if first { "" } else { " id=new" },
+        if first {
+            "first start · 2 of 2"
+        } else {
+            "new library"
+        },
+        if first {
+            "Make your first library"
+        } else {
+            "Make a library"
+        },
+        error_note(error),
+        u8::from(first)
+    )
+}
+
+/// `/libraries/new` before any library: setup's second step.
+pub fn first_library(me: &Me<'_>, error: Option<&str>) -> String {
+    gate("First library", &new_library_form(me, true, error), false)
 }
 
 #[cfg(test)]

@@ -31,9 +31,9 @@ use crate::log;
 pub const TRASH: &str = ".koma-trash";
 
 /// Kinds of change.
-pub const KINDS: [&str; 13] = [
+pub const KINDS: [&str; 14] = [
     "move", "series", "merge", "trash", "restore", "erase", "empty", "details", "undo", "rename",
-    "tidy", "upload", "import",
+    "tidy", "upload", "import", "library",
 ];
 
 /// Changes that can be undone.
@@ -724,6 +724,38 @@ impl Run<'_> {
         Ok(())
     }
 
+    /// Makes a library (`make`: its folder, name, kind and owner, an
+    /// account id or none for shared) or removes an empty one (`remove`:
+    /// its folder). Who may was checked when it was queued.
+    fn library(&mut self, p: &Value) -> Result<(), Stop> {
+        let s = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or_default();
+        let folder = s("folder");
+        match s("action") {
+            "make" => {
+                let kind = crate::libraries::Kind::parse(s("kind"))
+                    .unwrap_or(crate::libraries::Kind::Manga);
+                let owner = p.get("owner").and_then(Value::as_i64);
+                if !self
+                    .catalog
+                    .create_library(folder, s("name"), kind, owner)?
+                {
+                    return Err(Stop::Failed(format!("{} is taken now", s("name"))));
+                }
+                self.note = format!("{} made", s("name"));
+            }
+            "remove" => {
+                if !self.catalog.remove_library(folder)? {
+                    return Err(Stop::Failed(
+                        "it holds books, or the trash does: move or delete them first".into(),
+                    ));
+                }
+                self.note = "removed".into();
+            }
+            other => return Err(Stop::Failed(format!("unknown library change: {other}"))),
+        }
+        Ok(())
+    }
+
     /// Imports a folder ([`crate::import`]): planned again, as it is now,
     /// then each book read from the folder, its bytes kept in the blob store
     /// (hard-linked, or copied), its place in the library a catalogue row,
@@ -1058,6 +1090,7 @@ fn run_op(library: &Path, data: &Path, catalog: &mut Catalog, accounts: &Account
             "undo" => run.undo(p.get("op").and_then(Value::as_i64).unwrap_or(0)),
             "upload" => run.upload(&p),
             "import" => run.import(&p),
+            "library" => run.library(&p),
             other => Err(Stop::Failed(format!("unknown change: {other}"))),
         }
     })();

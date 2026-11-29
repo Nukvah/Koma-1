@@ -162,12 +162,15 @@ Every page needs an account; only page images, stylesheets and scripts, and
 - **The first start.** With no account, every page leads to `/setup`, which
   makes the admin. It asks for a setup code that `koma serve` prints in its log
   when it starts (`docker logs koma`), so nobody else on the network can claim
-  the server first. `koma account link <name>` (below) works too.
+  the server first. `koma account link <name>` (below) works too. Then the
+  admin makes the first library (private unless ticked shared); until there
+  is one, `/` leads there. More are made on `/settings`, and an empty one can
+  be removed there.
 - **Adding people.** The admin adds an account on `/users` and gets a sign-in
   link to pass on; it works once, for 24 hours, and lets the person choose
   their password. A forgotten password: a new link. Roles: **guest** (read and
   download the shared libraries; every new account starts as one), **user**
-  (also keep private libraries in their own folder, and do anything there),
+  (also make and keep private libraries of their own, and do anything there),
   **admin** (the shared libraries, their uploads, organising and settings, and
   the accounts). There is one admin, who can hand the role to any account and
   becomes a user.

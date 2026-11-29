@@ -660,3 +660,131 @@ pub async fn kept_save(
     }
     Ok(StatusCode::NO_CONTENT.into_response())
 }
+
+// Making and removing libraries (M9, wave 2c-2).
+
+/// `GET /libraries/new`: before any library, setup's second step (the
+/// admin's); after, the form on `/settings`.
+pub async fn new_library_page(
+    State(state): State<AppState>,
+    Extension(me): Extension<Viewer>,
+) -> Result<Response, Failure> {
+    if me.role < Role::User {
+        return Err(crate::curate::refuse(&me));
+    }
+    if me.is_admin() && all_libraries(&state).await?.is_empty() {
+        return Ok(Html(pages::first_library(&me.me(), None)).into_response());
+    }
+    Ok(see_other("/settings#new"))
+}
+
+/// `POST /libraries/new`: name, kind, shared (the admin's choice; else
+/// private, the account's own). Queued; the worker makes its row, then the
+/// library's page follows.
+pub async fn new_library(
+    State(state): State<AppState>,
+    Extension(me): Extension<Viewer>,
+    body: axum::body::Bytes,
+) -> Result<Response, Failure> {
+    if me.role < Role::User {
+        return Err(crate::curate::refuse(&me));
+    }
+    let f = form(&body);
+    let first = field(&f, "first") == "1";
+    let name = field(&f, "name").trim().to_owned();
+    let kind = Kind::parse(field(&f, "kind")).unwrap_or(Kind::Manga);
+    let shared = field(&f, "shared") == "1";
+    if shared && !me.is_admin() {
+        return Err(Failure::Forbidden(
+            "Only the admin makes shared libraries; yours are your own.".into(),
+        ));
+    }
+    let owner = (!shared).then_some(me.id);
+    let owner_name = (!shared).then(|| me.name.clone());
+    let n = name.clone();
+    let folder = match state
+        .query(move |c| {
+            Ok(crate::libraries::folder_for(
+                &n,
+                owner_name.as_deref(),
+                &|f| c.library_taken(f).unwrap_or(true),
+            ))
+        })
+        .await
+    {
+        Err(Failure::NotScanned) => {
+            crate::libraries::folder_for(&name, (!shared).then_some(me.name.as_str()), &|_| false)
+        }
+        other => other?,
+    };
+    let Some(folder) = folder else {
+        let error = "A library's name can't be empty, start with “.” or “~”, hold “/”, or be longer than 64.";
+        return if first {
+            Ok((
+                StatusCode::BAD_REQUEST,
+                Html(pages::first_library(&me.me(), Some(error))),
+            )
+                .into_response())
+        } else {
+            settings_with(&state, &me, Some(error), StatusCode::BAD_REQUEST).await
+        };
+    };
+    let payload = serde_json::json!({
+        "action": "make", "folder": folder, "name": name, "kind": kind.as_str(), "owner": owner,
+    });
+    let (op, done) = crate::curate::queue(
+        &state,
+        &me,
+        "library",
+        payload,
+        format!("Make the library {name}"),
+    )
+    .await?;
+    match done {
+        Some(s) if s.state == "done" => {
+            let url = Library::from_folder(&folder, 0, 0).url();
+            Ok(see_other(&url))
+        }
+        Some(s) if s.state == "failed" => {
+            settings_with(&state, &me, Some(&s.message), StatusCode::CONFLICT).await
+        }
+        _ => Ok(crate::curate::back_to("/settings", op)),
+    }
+}
+
+/// `POST /libraries/remove`: folder. Only an empty one, by whoever may
+/// organise it; queued.
+pub async fn remove_library(
+    State(state): State<AppState>,
+    Extension(me): Extension<Viewer>,
+    body: axum::body::Bytes,
+) -> Result<Response, Failure> {
+    let f = form(&body);
+    let folder = field(&f, "folder").to_owned();
+    let all = all_libraries(&state).await?;
+    let library = all
+        .iter()
+        .find(|l| l.folder == folder && l.visible_to(me.id) && !l.folder.is_empty())
+        .ok_or(Failure::NotFound)?;
+    if !may_edit(&me, library) {
+        return Err(crate::curate::refuse(&me));
+    }
+    if library.series > 0 {
+        return settings_with(
+            &state,
+            &me,
+            Some("Only an empty library can be removed: move or delete its series first."),
+            StatusCode::CONFLICT,
+        )
+        .await;
+    }
+    let title = format!("Remove the library {}", library.name);
+    let payload = serde_json::json!({ "action": "remove", "folder": folder });
+    let (op, done) = crate::curate::queue(&state, &me, "library", payload, title).await?;
+    match done {
+        Some(s) if s.state == "failed" => {
+            settings_with(&state, &me, Some(&s.message), StatusCode::CONFLICT).await
+        }
+        _ => Ok(crate::curate::back_to("/settings", op)),
+    }
+}

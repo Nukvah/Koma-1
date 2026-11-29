@@ -230,6 +230,11 @@ pub fn router(state: AppState) -> Router {
         .route("/signin", get(auth::signin_page).post(auth::signin))
         .route("/signout", post(auth::signout))
         .route("/setup", get(auth::setup_page).post(auth::setup))
+        .route(
+            "/libraries/new",
+            get(admin::new_library_page).post(admin::new_library),
+        )
+        .route("/libraries/remove", post(admin::remove_library))
         .route("/join/{token}", get(auth::join_page).post(auth::join))
         .route("/account", get(admin::account_page))
         .route("/account/password", post(admin::account_password))
@@ -329,21 +334,35 @@ async fn library(
     State(state): State<AppState>,
     Extension(me): Extension<Viewer>,
     RawQuery(query): RawQuery,
-) -> Result<Html<String>, Failure> {
+) -> Result<Response, Failure> {
     let notice = guest_notice(&state, &me).await?;
+    let admin = me.is_admin();
     let page = state
         .query(move |c| {
             let libraries = libraries_for(c, &me)?;
             if libraries.is_empty() {
-                return Ok(Html(html::empty(&me.me())));
+                // No library at all yet: the admin makes the first one
+                // (setup's second step).
+                if admin && Library::all(c.library_keys()?, &c.library_settings()?).is_empty() {
+                    return Ok(None);
+                }
+                return Ok(Some(Html(html::empty(&me.me()))));
             }
-            shelf(c, &me, &libraries, 0, query.as_deref())
+            shelf(c, &me, &libraries, 0, query.as_deref()).map(Some)
         })
-        .await?;
+        .await;
+    let page = match page {
+        Err(Failure::NotScanned) if admin => None,
+        other => other?,
+    };
+    let Some(page) = page else {
+        return Ok(crate::auth::see_other("/libraries/new"));
+    };
     Ok(match notice {
         Some(n) => Html(html::with_notice(page.0, &n)),
         None => page,
-    })
+    }
+    .into_response())
 }
 
 /// For a guest whose private libraries went to the trash when it was made

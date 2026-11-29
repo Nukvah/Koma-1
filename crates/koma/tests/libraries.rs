@@ -541,5 +541,45 @@ fn libraries_are_rows_owned_by_account_id() {
         .map(|l| l.folder.as_str())
         .collect();
     assert_eq!(seen, ["manga"]);
+
+    // Made in the UI: a free place only; listed while empty; removed only
+    // while empty.
+    assert!(
+        !c.create_library("manga", "Manga", Kind::Manga, None)
+            .unwrap()
+    );
+    assert!(
+        c.create_library("~bram/later", "Later", Kind::Comics, Some(7))
+            .unwrap()
+    );
+    let later = Library::all(c.library_keys().unwrap(), &c.library_settings().unwrap())
+        .into_iter()
+        .find(|l| l.folder == "~bram/later")
+        .unwrap();
+    assert_eq!(
+        (later.series, later.owner, later.kind),
+        (0, Some(7), Kind::Comics)
+    );
+    assert_eq!(later.direction, Direction::LeftToRight);
+    assert!(!c.remove_library("manga").unwrap(), "it holds books");
+    assert!(c.remove_library("~bram/later").unwrap());
+    assert_eq!(c.library_owner("~bram/later").unwrap(), Some(0));
+    // Names: a free place for each, numbered when taken.
+    let taken = |f: &str| f == "Manga" || f == "~bram/Manga";
+    assert_eq!(
+        koma::libraries::folder_for("Manga", None, &taken).as_deref(),
+        Some("Manga (2)")
+    );
+    assert_eq!(
+        koma::libraries::folder_for("Manga", Some("ines"), &taken).as_deref(),
+        Some("~ines/Manga")
+    );
+    for bad in ["", " x", ".x", "~x", "a/b"] {
+        assert_eq!(
+            koma::libraries::folder_for(bad, None, &taken),
+            None,
+            "{bad:?}"
+        );
+    }
     let _ = fs::remove_dir_all(&root);
 }

@@ -198,15 +198,25 @@ impl Library {
 
     /// Every library, from [`crate::catalog::Catalog::library_keys`] (the
     /// default first, then folders in natural order), with the settings
-    /// changed in the UI.
+    /// of its row, then those made in the UI that hold nothing yet.
     pub fn all(keys: Vec<(String, i64)>, settings: &[Settings]) -> Vec<Library> {
-        keys.into_iter()
+        let mut all: Vec<Library> = keys
+            .into_iter()
             .enumerate()
             .map(|(i, (folder, series))| {
                 let changed = settings.iter().find(|s| s.folder == folder);
                 Library::from_folder(&folder, i, series).with(changed)
             })
-            .collect()
+            .collect();
+        let mut empty: Vec<&Settings> = settings
+            .iter()
+            .filter(|s| !all.iter().any(|l| l.folder == s.folder))
+            .collect();
+        empty.sort_by(|a, b| crate::natsort::compare_paths(&a.folder, &b.folder));
+        for s in empty {
+            all.push(Library::from_folder(&s.folder, 0, 0).with(Some(s)));
+        }
+        all
     }
 
     /// The account it belongs to, by id; `None`: shared.
@@ -261,6 +271,24 @@ pub fn collection_of(series_path: &str) -> Option<&str> {
     }
     let rest = &series_path[library.len() + 1..];
     rest.rsplit_once('/').map(|(collection, _)| collection)
+}
+
+/// The folder a new library named `name` gets, if its name can be one: a
+/// shared library at the top, a private one in its owner's folder
+/// (`~name/…`), with a “(2)” if `taken` says the place is someone's.
+/// Folders are the catalogue's alone: no one sees them.
+pub fn folder_for(name: &str, owner: Option<&str>, taken: &dyn Fn(&str) -> bool) -> Option<String> {
+    if !crate::organise::safe_name(name) || name.starts_with('~') || name.chars().count() > 64 {
+        return None;
+    }
+    let at = |n: &str| match owner {
+        Some(o) => format!("~{o}/{n}"),
+        None => n.to_owned(),
+    };
+    std::iter::once(name.to_owned())
+        .chain((2..1000).map(|i| format!("{name} ({i})")))
+        .map(|n| at(&n))
+        .find(|f| !taken(f))
 }
 
 /// The owner of a library with no catalogue row yet, from its folder:

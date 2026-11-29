@@ -1351,6 +1351,80 @@ impl Catalog {
         Ok(made)
     }
 
+    /// Makes a library (M9, wave 2c-2): its row, at `folder`, which must be
+    /// free (no library and no book there). Its direction follows its kind,
+    /// its colour the next in [`crate::libraries::COLOURS`]. Returns whether
+    /// it was made.
+    pub fn create_library(
+        &self,
+        folder: &str,
+        name: &str,
+        kind: crate::libraries::Kind,
+        owner: Option<i64>,
+    ) -> Result<bool, Error> {
+        if self.library_taken(folder)? {
+            return Ok(false);
+        }
+        let count: i64 = self
+            .conn
+            .query_row("SELECT count(*) FROM libraries", [], |r| r.get(0))?;
+        let colour = crate::libraries::COLOURS[count as usize % crate::libraries::COLOURS.len()];
+        let direction = match kind {
+            crate::libraries::Kind::Manga => crate::libraries::Direction::RightToLeft,
+            _ => crate::libraries::Direction::LeftToRight,
+        };
+        self.conn.execute(
+            "INSERT INTO libraries (folder, name, kind, direction, colour, change, widths, owner)
+             VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7)",
+            params![
+                folder,
+                name,
+                kind.as_str(),
+                direction.code(),
+                colour.0,
+                crate::variants::ALL_WIDTHS,
+                owner
+            ],
+        )?;
+        Ok(true)
+    }
+
+    /// Whether `folder` is taken: a library's, or a place books are at.
+    pub fn library_taken(&self, folder: &str) -> Result<bool, Error> {
+        let row: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM libraries WHERE folder = ?1)
+                 OR EXISTS(SELECT 1 FROM series WHERE library = ?1)",
+            [folder],
+            |r| r.get(0),
+        )?;
+        Ok(row || self.path_taken(folder)?)
+    }
+
+    /// Removes an empty library's row: one no book is in, the trash's
+    /// included (they come back to it). Returns whether it went.
+    pub fn remove_library(&self, folder: &str) -> Result<bool, Error> {
+        if self.library_books(folder)? > 0 {
+            return Ok(false);
+        }
+        Ok(self
+            .conn
+            .execute("DELETE FROM libraries WHERE folder = ?1", [folder])?
+            > 0)
+    }
+
+    /// How many books are in the library `folder`, those in the trash too.
+    pub fn library_books(&self, folder: &str) -> Result<i64, Error> {
+        self.conn.query_row(
+            "SELECT count(*) FROM books b JOIN series s ON s.id = b.series_id
+             WHERE s.library = ?1
+                OR (b.trash IS NOT NULL AND EXISTS (SELECT 1 FROM trash t
+                    WHERE t.id = b.trash
+                      AND (t.from_path = ?1 OR substr(t.from_path, 1, length(?1) + 1) = ?1 || '/')))",
+            [folder],
+            |r| r.get(0),
+        )
+    }
+
     /// The settings of one library, if changed in the UI.
     pub fn library_setting(
         &self,

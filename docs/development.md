@@ -326,7 +326,13 @@ catalogue's only writer. `Library::all` lays them over the folder's.
 holds its settings and its owner, an account id, or NULL for a shared
 library. The worker makes a row for every library that has none
 (`libraries::ensure`, at its start and after changes), its settings from
-the folder name.
+the folder name. Libraries are also made in the UI (`/libraries/new`, a
+`library` change: `Catalog::create_library`), at a folder the catalogue
+alone knows (`libraries::folder_for`: the name, in `~name/` for a private
+one, numbered when taken); `Library::all` lists them while they are still
+empty, and an empty one can be removed (`Catalog::remove_library`, refused
+while a book of it is in the library or the trash). Setup's second step
+makes the admin's first: until there is one, `/` leads the admin there.
 
 **Private libraries** are kept under a top-level folder `~name`: there a
 library is the first two folders (`~mirelle/sketchbooks`), and a series
@@ -783,6 +789,8 @@ round (`-<column>`, `aria-sort` says which).
 | `GET /` | the default library, or the first one: its collections, then its series, natural order |
 | `GET /l/{folder}` | a library (folder name percent-encoded); both take `?c={collection}` (one collection's series), `?page={n}`, and `?view=table` with `&sort={column}` |
 | `GET /settings`, `POST /settings` | the libraries and their settings; a change is queued for the worker |
+| `GET /libraries/new`, `POST /libraries/new` | make a library (name, type; shared for the admin, else private); before any library, setup's second step |
+| `POST /libraries/remove` | remove an empty library |
 | `GET /signin`, `POST /signin`, `POST /signout` | signing in and out |
 | `GET /setup`, `POST /setup` | the first account, the admin, with the setup code from the log |
 | `GET /join/{token}`, `POST /join/{token}` | a sign-in link: choose a password |
