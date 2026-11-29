@@ -37,7 +37,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use axum::extract::{Path as UrlPath, RawQuery, State};
 use axum::http::header::{
-    CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_SECURITY_POLICY, CONTENT_TYPE, ETAG, IF_NONE_MATCH,
+    ACCEPT_RANGES, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_RANGE, CONTENT_SECURITY_POLICY,
+    CONTENT_TYPE, ETAG, IF_NONE_MATCH, RANGE,
 };
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
@@ -288,6 +289,7 @@ pub fn router(state: AppState) -> Router {
         .route("/r/{book}/{page}", get(reader))
         .route("/e/{book}/{chapter}", get(epub_chapter))
         .route("/d/{book}", get(download))
+        .route("/d/s/{series}", get(download_series))
         .route("/b/{book}", get(book_json))
         .route("/p/{file}", get(page_bytes))
         .route("/healthz", get(healthz))
@@ -1004,15 +1006,119 @@ async fn book_json(
         .into_response())
 }
 
-/// `GET /d/<book>`: the book's original file, sent as it is; a photo folder
-/// as a stored ZIP of its images, made while it is sent.
+/// A download of `len` bytes named `name`: the whole, or the one byte
+/// range the request asks for (`Range`, answered 206; one outside it 416),
+/// so a download cut off resumes. `work(from, to, out)` writes those bytes.
+fn ranged(
+    headers: &HeaderMap,
+    len: u64,
+    name: &str,
+    media_type: &'static str,
+    work: impl FnOnce(u64, u64, &mut dyn std::io::Write) -> io::Result<()> + Send + 'static,
+) -> Result<Response, Failure> {
+    let asked = headers.get(RANGE).and_then(|v| v.to_str().ok());
+    let (status, from, to) = match crate::zipstream::range(asked, len) {
+        Ok(None) => (StatusCode::OK, 0, len),
+        Ok(Some((from, to))) => (StatusCode::PARTIAL_CONTENT, from, to),
+        Err(crate::zipstream::Unsatisfiable) => {
+            return Ok((
+                StatusCode::RANGE_NOT_SATISFIABLE,
+                [(CONTENT_RANGE, format!("bytes */{len}"))],
+            )
+                .into_response());
+        }
+    };
+    let body = download::spawn(to - from, move |out| work(from, to, out));
+    let disposition = HeaderValue::from_str(&download::disposition(name))
+        .map_err(|e| Failure::Internal(e.to_string()))?;
+    let mut response = (
+        status,
+        [
+            (CONTENT_TYPE, HeaderValue::from_static(media_type)),
+            (CONTENT_DISPOSITION, disposition),
+            (CACHE_CONTROL, HeaderValue::from_static("no-store")),
+            (ACCEPT_RANGES, HeaderValue::from_static("bytes")),
+        ],
+        axum::body::Body::new(body),
+    )
+        .into_response();
+    if status == StatusCode::PARTIAL_CONTENT {
+        response.headers_mut().insert(
+            CONTENT_RANGE,
+            HeaderValue::from_str(&format!("bytes {from}-{}/{len}", to - 1))
+                .map_err(|e| Failure::Internal(e.to_string()))?,
+        );
+    }
+    Ok(response)
+}
+
+/// `GET /d/s/<series>`: the series' books, each its original as it is, in
+/// one stored ZIP made while it is sent (`<Series>/<book file>`), with byte
+/// ranges: nothing is written on the server. Anyone who may read the series
+/// may.
+async fn download_series(
+    State(state): State<AppState>,
+    Extension(me): Extension<Viewer>,
+    UrlPath(series_id): UrlPath<i64>,
+    headers: HeaderMap,
+) -> Result<Response, Failure> {
+    let inner = Arc::clone(&state.inner);
+    let (layout, name) = state
+        .query(move |c| {
+            let series = series_for(c, &me, series_id)?;
+            let folder = series.name.replace('/', "_");
+            let mut items = Vec::new();
+            for book in c.books(series_id)? {
+                let (Some((hash, ext)), Some(crc)) =
+                    (c.original(book.id)?, c.original_crc(book.id)?)
+                else {
+                    return Err(Failure::Internal(
+                        "a book of this series is not ready for a download yet: try again after \
+                         the worker's next start"
+                            .into(),
+                    ));
+                };
+                let file = book
+                    .path
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&book.path)
+                    .to_owned();
+                items.push(crate::zipstream::Item {
+                    name: format!("{folder}/{file}"),
+                    len: book.size,
+                    crc,
+                    source: crate::zipstream::Source::File(inner.blobs.path(&hash, &ext)),
+                });
+            }
+            if items.is_empty() {
+                return Err(Failure::NotFound);
+            }
+            let layout = crate::zipstream::Layout::new(items).map_err(Failure::Internal)?;
+            Ok((layout, format!("{folder}.zip")))
+        })
+        .await?;
+    let len = layout.len();
+    ranged(
+        &headers,
+        len,
+        &name,
+        "application/zip",
+        move |from, to, out| layout.write(from, to, out),
+    )
+}
+
+/// `GET /d/<book>`: the book's original file, sent as it is (with byte
+/// ranges); a photo folder not packed yet as a stored ZIP of its images,
+/// made while it is sent.
 async fn download(
     State(state): State<AppState>,
     Extension(me): Extension<Viewer>,
     UrlPath(book_id): UrlPath<i64>,
+    headers: HeaderMap,
 ) -> Result<Response, Failure> {
     let inner = Arc::clone(&state.inner);
-    let (body, name, media_type) = state
+    let found = state
         .query(move |c| {
             let (book, _) = book_for(c, &me, book_id)?;
             if book.photos {
@@ -1034,7 +1140,7 @@ async fn download(
                 // Too big for a plain ZIP: copy the folder instead.
                 let len = download::zip_len(&entries).ok_or(Failure::NotFound)?;
                 let body = download::spawn(len, move |out| download::write_zip(&entries, out));
-                Ok((body, format!("{}.zip", book.name), "application/zip"))
+                Ok(Err((body, format!("{}.zip", book.name))))
             } else {
                 let path = match c.original(book_id)? {
                     Some((hash, ext)) => inner.blobs.path(&hash, &ext),
@@ -1046,23 +1152,33 @@ async fn download(
                     .next()
                     .unwrap_or(&book.path)
                     .to_owned();
-                let len = book.size;
-                let body = download::spawn(len, move |out| download::copy_file(&path, len, out));
-                Ok((body, file_name.clone(), download::media_type(&file_name)))
+                Ok(Ok((path, book.size, file_name)))
             }
         })
         .await?;
-    let disposition = HeaderValue::from_str(&download::disposition(&name))
-        .map_err(|e| Failure::Internal(e.to_string()))?;
-    Ok((
-        [
-            (CONTENT_TYPE, HeaderValue::from_static(media_type)),
-            (CONTENT_DISPOSITION, disposition),
-            (CACHE_CONTROL, HeaderValue::from_static("no-store")),
-        ],
-        axum::body::Body::new(body),
-    )
-        .into_response())
+    match found {
+        Ok((path, len, name)) => ranged(
+            &headers,
+            len,
+            &name,
+            download::media_type(&name),
+            move |from, to, out| download::copy_range(&path, len, from, to, out),
+        ),
+        // A photo folder not packed yet: whole, no ranges.
+        Err((body, name)) => {
+            let disposition = HeaderValue::from_str(&download::disposition(&name))
+                .map_err(|e| Failure::Internal(e.to_string()))?;
+            Ok((
+                [
+                    (CONTENT_TYPE, HeaderValue::from_static("application/zip")),
+                    (CONTENT_DISPOSITION, disposition),
+                    (CACHE_CONTROL, HeaderValue::from_static("no-store")),
+                ],
+                axum::body::Body::new(body),
+            )
+                .into_response())
+        }
+    }
 }
 
 /// `GET /p/<hash>.<ext>`: the page's bytes, from the archive in place or

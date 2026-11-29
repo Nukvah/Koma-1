@@ -26,7 +26,7 @@ Each wave is a few small pull requests, each green before the next starts.
 | 2c-2b | Libraries made in the UI: setup's second step makes the first, `/settings` makes more (private, or shared for the admin), an empty one is removed; renamed in its settings | done |
 | 2c-2c | An import goes into a library chosen first (`--into`); no default library: what the intake finds loose at the top goes into a shared library “Library” of its own | done |
 | 2d-4 | One file per book: a folder of images the intake or an import finds is packed by the worker into one stored archive (CBZ, or ZIP in a cosplay library), as uploads already are; its loose images freed | done |
-| 2e | Takeout: stored ZIPs under 4 GiB, checksum manifest, byte ranges; the takeout offers of 2c; the exit check | to do |
+| 2e | Takeout: stored ZIPs under 4 GiB streamed, nothing written; checksum manifest, byte ranges; the takeout offers of 2c; the exit check (three pull requests, below) | doing |
 | 3a | Presets and the book converter, with kept originals and Undo | to do |
 | 3b | Auto-convert new uploads; a night window with Run now | to do |
 | 4a | The optimize sheet: per series, collection, selection or library; estimates per preset from sample pages; a before-and-after compare | to do |
@@ -330,6 +330,36 @@ then by the worker), so each can be served with byte ranges and resumed.
 `download.rs` streams whole downloads today, without ranges: ranges are new
 here, and M12's sync API wants them too. `archive::zipout` (M8) writes ZIP
 and ZIP64 already.
+
+Decided with the owner (2e):
+- **Nothing written on the server.** A takeout takes compute and a little
+  memory, never disk: making one saves only its plan (which books go in
+  which chunk, under which path); each chunk is a stored ZIP made while it
+  is downloaded (`zipstream::Layout`), from the blob store. Every book is
+  one file (2d-4), so a chunk holds book files and their `metadata.json`.
+- **Resumable.** Each original's CRC-32 is kept in the catalogue (schema
+  21), so every header of a chunk is known without reading a byte and any
+  byte range is sent at once.
+- **Kept 7 days.** A takeout can be downloaded for 7 days; meanwhile the
+  blob store keeps its books' bytes even if they are erased.
+- **Reading progress goes in**: the taker's own, never anyone else's (the
+  admin taking out a shared library gets only the admin's).
+- **Who.** The admin takes out anything; a user their private libraries; a
+  guest only one who was made a guest and had private libraries, those
+  libraries, while the trash keeps them.
+- **Downloads are not takeouts**: reading copies for anyone who may read a
+  library, guests too. A book downloads as its file, a series as one ZIP
+  of its books made while it is sent (`/d/s/<series>`), both resumable.
+- **PDF and CBR** (M11): pages extracted once at ingest, the fastest to
+  serve; the file kept as the book's original, for downloads and takeouts.
+
+The 2e pull requests:
+
+| Wave | What | State |
+|---|---|---|
+| 2e-1 | CRC-32 per original (schema 21); `zipstream`: a stored ZIP laid out from the catalogue, any byte range written at once; byte ranges on book downloads; a series download | done |
+| 2e-2 | Takeouts: the plan (chunks under 4 GiB), the chunks streamed with `metadata.json`, progress and a manifest, the 7-day keep, who may take out what, the offers of 2c | next |
+| 2e-3 | A takeout imported back; M9's storage exit check | to do |
 
 **Exit check.** A made-up library imported by hard links takes no new space
 for originals; its takeout, imported into an empty Koma-1, gives the same

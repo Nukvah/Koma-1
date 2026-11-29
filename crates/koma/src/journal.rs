@@ -338,22 +338,30 @@ impl Catalog {
     }
 
     /// A photo folder packed into one archive (M9, wave 2d-4): the book is
-    /// at `to` now, its original `original` (`<hash>.<ext>`, `size` bytes),
+    /// at `to` now, its original `original` (`<hash>.<ext>` and CRC-32,
+    /// `size` bytes),
     /// and each page (by number) at its offset in it. Its id, progress and
     /// edits stay.
     pub fn packed(
         &mut self,
         book: i64,
         to: &str,
-        original: (&blake3::Hash, &str),
+        original: (&blake3::Hash, &str, u32),
         size: u64,
         offsets: &[(i64, u64)],
     ) -> Result<(), Error> {
         {
             let tx = self.conn.transaction()?;
             tx.execute(
-                "UPDATE books SET original = ?2, original_ext = ?3, size = ?4, mtime = 0 WHERE id = ?1",
-                params![book, original.0.as_bytes().as_slice(), original.1, size as i64],
+                "UPDATE books SET original = ?2, original_ext = ?3, original_crc = ?5, size = ?4,
+                   mtime = 0 WHERE id = ?1",
+                params![
+                    book,
+                    original.0.as_bytes().as_slice(),
+                    original.1,
+                    size as i64,
+                    original.2
+                ],
             )?;
             for (number, offset) in offsets {
                 tx.execute(

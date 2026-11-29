@@ -702,9 +702,11 @@ pub fn store_blobs(
         let meta = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
         if meta.is_file() {
             let ext = rel.rsplit_once('.').map_or("", |(_, e)| e).to_lowercase();
-            let hash = blobs.store_file(&path, &ext).map_err(|e| e.to_string())?;
+            let (hash, crc) = blobs
+                .store_original(&path, &ext)
+                .map_err(|e| e.to_string())?;
             catalog
-                .set_original(book, &hash, &ext)
+                .set_original(book, &hash, &ext, crc)
                 .map_err(|e| e.to_string())?;
         } else if meta.is_dir() {
             for (number, hash, format, file) in

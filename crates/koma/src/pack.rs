@@ -110,6 +110,7 @@ fn pack_one(
         let mut out = HashingWriter {
             inner: BufWriter::new(file),
             hash: blake3::Hasher::new(),
+            crc: crate::archive::crc32::Crc32::default(),
             at: 0,
         };
         let mut members = Vec::with_capacity(pages.len());
@@ -141,9 +142,9 @@ fn pack_one(
         out.write_all(&zipout::central_directory(&members, at, 0xFFFF_FFFF))?;
         out.inner.flush()?;
         out.inner.get_ref().sync_all()?;
-        Ok((out.hash.finalize(), out.at, offsets))
+        Ok((out.hash.finalize(), out.crc.finish(), out.at, offsets))
     })();
-    let (hash, size, offsets) = match written {
+    let (hash, crc, size, offsets) = match written {
         Ok(w) => w,
         Err(err) => {
             let _ = std::fs::remove_file(&temp);
@@ -158,18 +159,20 @@ fn pack_one(
         .find(|p| !catalog.path_taken(p).unwrap_or(true))
         .ok_or("no free name")?;
     catalog
-        .packed(id, &to, (&hash, ext), size, &offsets)
+        .packed(id, &to, (&hash, ext, crc), size, &offsets)
         .map_err(e)?;
     Ok(to)
 }
 
-/// An archive written: its hash, its size, and each page's offset in it.
-type Packed = (blake3::Hash, u64, Vec<(i64, u64)>);
+/// An archive written: its hash, its CRC-32, its size, and each page's
+/// offset in it.
+type Packed = (blake3::Hash, u32, u64, Vec<(i64, u64)>);
 
 /// Writes through, hashing and counting the bytes.
 struct HashingWriter<W: Write> {
     inner: W,
     hash: blake3::Hasher,
+    crc: crate::archive::crc32::Crc32,
     at: u64,
 }
 
@@ -177,6 +180,7 @@ impl<W: Write> Write for HashingWriter<W> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let n = self.inner.write(buf)?;
         self.hash.update(&buf[..n]);
+        self.crc.update(&buf[..n]);
         self.at += n as u64;
         Ok(n)
     }

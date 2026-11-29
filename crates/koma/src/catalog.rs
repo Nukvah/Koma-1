@@ -14,7 +14,7 @@ pub use crate::archive::size::Size;
 
 pub use rusqlite::Error;
 
-const SCHEMA_VERSION: i64 = 20;
+const SCHEMA_VERSION: i64 = 21;
 
 /// A job claimed this many times without finishing is given up: the worker
 /// died on it each time (crash, out of memory), so it would only die again.
@@ -354,6 +354,12 @@ const MIGRATE_16_TO_17: &str = "DELETE FROM variants WHERE width = 240;";
 const MIGRATE_17_TO_18: &str = "ALTER TABLE books ADD COLUMN original BLOB;
 ALTER TABLE books ADD COLUMN original_ext TEXT;";
 
+/// Schema 20 to 21 (M9, wave 2e): the CRC-32 of a book's original, so a
+/// ZIP of books (a series download, a takeout) has every header known
+/// without reading a byte: any part of it can be sent at once, and a
+/// download resumed.
+const MIGRATE_20_TO_21: &str = "ALTER TABLE books ADD COLUMN original_crc INTEGER;";
+
 /// Schema 19 to 20 (M9, wave 2c-2): every library a row, its settings and
 /// its owner, an account id (NULL: shared). The worker makes the rows
 /// (`Catalog::ensure_libraries`); until then a library with none is read
@@ -646,7 +652,7 @@ impl Catalog {
         match version {
             // From 7 on the catalogue is upgraded in place, one step at a
             // time: remaking page variants is too costly to start over.
-            7..=19 => {
+            7..=20 => {
                 let mut steps = String::new();
                 if version == 7 {
                     steps.push_str(&migrate_7_to_8());
@@ -724,6 +730,14 @@ impl Catalog {
                 if !has_libraries {
                     steps.push_str(MIGRATE_19_TO_20);
                 }
+                let has_crc: bool = self.conn.query_row(
+                    "SELECT count(*) > 0 FROM pragma_table_info('books') WHERE name = 'original_crc'",
+                    [],
+                    |r| r.get(0),
+                )?;
+                if !has_crc {
+                    steps.push_str(MIGRATE_20_TO_21);
+                }
                 steps.push_str(ORGANISE);
                 steps.push_str(NAMING);
                 steps.push_str(META);
@@ -740,6 +754,7 @@ impl Catalog {
                     .replace("{COLLECTION_OF_PATH}", COLLECTION_OF_PATH)
                     + LIBRARY_SETTINGS
                     + MIGRATE_19_TO_20
+                    + MIGRATE_20_TO_21
                     + ORGANISE
                     + NAMING
                     + META;
@@ -2254,11 +2269,55 @@ impl Catalog {
             .map(Option::flatten)
     }
 
-    /// Records that a book's file is in the blob store, as `<hash>.<ext>`.
-    pub fn set_original(&self, book: i64, hash: &blake3::Hash, ext: &str) -> Result<(), Error> {
+    /// Records that a book's file is in the blob store, as `<hash>.<ext>`,
+    /// with its CRC-32.
+    pub fn set_original(
+        &self,
+        book: i64,
+        hash: &blake3::Hash,
+        ext: &str,
+        crc: u32,
+    ) -> Result<(), Error> {
         self.conn.execute(
-            "UPDATE books SET original = ?2, original_ext = ?3 WHERE id = ?1",
-            params![book, hash.as_bytes(), ext],
+            "UPDATE books SET original = ?2, original_ext = ?3, original_crc = ?4 WHERE id = ?1",
+            params![book, hash.as_bytes(), ext, crc],
+        )?;
+        Ok(())
+    }
+
+    /// A book's original's CRC-32, if known.
+    pub fn original_crc(&self, book: i64) -> Result<Option<u32>, Error> {
+        self.conn
+            .query_row(
+                "SELECT original_crc FROM books WHERE id = ?1",
+                [book],
+                |r| r.get(0),
+            )
+            .optional()
+            .map(Option::flatten)
+    }
+
+    /// Books stored before their CRC-32 was kept: `(id, hash, ext)`.
+    pub fn originals_lacking_crc(&self) -> Result<Vec<(i64, blake3::Hash, String)>, Error> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, original, original_ext FROM books
+             WHERE original IS NOT NULL AND original_crc IS NULL ORDER BY id",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, original_from_row(r, 1)?)))?;
+        let mut out = Vec::new();
+        for row in rows {
+            if let (id, Some((hash, ext))) = row? {
+                out.push((id, hash, ext));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Records a stored original's CRC-32.
+    pub fn set_original_crc(&self, book: i64, crc: u32) -> Result<(), Error> {
+        self.conn.execute(
+            "UPDATE books SET original_crc = ?2 WHERE id = ?1",
+            params![book, crc],
         )?;
         Ok(())
     }

@@ -390,6 +390,18 @@ A file that changed since the scan ends the download with an error, never as
 if complete. Every book card on a series page has a download link with the
 size.
 
+Byte ranges (M9, wave 2e): `serve::ranged` answers a single `Range` with
+206 and `Content-Range` (one outside the file 416; several ranges get the
+whole), so a download resumes. `GET /d/s/{series}` sends the series' books
+as one stored ZIP made while it is sent: `zipstream::Layout` lays the ZIP
+out from the catalogue (each member's name, length, CRC-32 and file), so its
+size and every header are known before a byte is read, and
+`Layout::write(from, to)` writes any range of it reading only the files it
+covers. Each original's CRC-32 is `books.original_crc` (schema 21), taken
+when it is stored (`BlobStore::store_original`, `pack`), and by
+`blobs::fill_crcs` at the worker's start for those stored before. Takeout
+chunks (2e-2) are the same layouts.
+
 ## Reader
 
 `GET /r/{book}/{n}` (`html::reader`), designed in docs/design/reader*.html,
@@ -809,6 +821,7 @@ round (`-<column>`, `aria-sort` says which).
 |---|---|
 | `GET /` | the default library, or the first one: its collections, then its series, natural order |
 | `GET /l/{folder}` | a library (folder name percent-encoded); both take `?c={collection}` (one collection's series), `?page={n}`, and `?view=table` with `&sort={column}` |
+| `GET /d/s/<series>` | the series' books in one stored ZIP made while it is sent (`zipstream`), with byte ranges |
 | `GET /settings`, `POST /settings` | the libraries and their settings; a change is queued for the worker |
 | `GET /libraries/new`, `POST /libraries/new` | make a library (name, type; shared for the admin, else private); before any library, setup's second step |
 | `POST /libraries/remove` | remove an empty library |

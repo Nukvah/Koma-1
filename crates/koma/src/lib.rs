@@ -43,6 +43,7 @@ pub mod upload;
 pub mod uplog;
 pub mod variants;
 pub mod webauthn;
+pub mod zipstream;
 
 use std::ffi::OsString;
 use std::io;
@@ -532,6 +533,8 @@ fn pass(
         log::error("scan: failed", &[("error", &e.to_string())]);
     })?;
     scan::log_report(&report, started);
+    // Every original's CRC-32, for ZIPs of books (once, for those before).
+    blobs::fill_crcs(&paths.data, catalog);
     // One file per book: photo folders the intake found packed.
     pack::pack_photo_books(&paths.data, catalog);
     // No default library: what the intake found loose at the top gets one.

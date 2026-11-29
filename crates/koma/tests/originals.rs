@@ -107,6 +107,23 @@ fn every_book_is_in_the_blob_store_by_hard_links() {
     all_stored(&lib, &data, &c);
     // Nothing left to store.
     assert_eq!(koma::scan::store_missing_blobs(&lib, &data, &c).unwrap(), 0);
+    // Every original's CRC-32 is kept (a ZIP of books needs it); one stored
+    // before it was gets it from the worker.
+    for (path, id) in books(&c) {
+        if path.ends_with(".cbz") {
+            let crc = koma::archive::crc32::checksum(&fs::read(lib.join(&path)).unwrap());
+            assert_eq!(c.original_crc(id).unwrap(), Some(crc), "{path}");
+        }
+    }
+    drop(c);
+    let conn = rusqlite::Connection::open(data.join("koma.db")).unwrap();
+    conn.execute_batch("UPDATE books SET original_crc = NULL")
+        .unwrap();
+    drop(conn);
+    let c = Catalog::open(&data.join("koma.db")).unwrap();
+    assert_eq!(c.originals_lacking_crc().unwrap().len(), 2);
+    koma::blobs::fill_crcs(&data, &c);
+    assert!(c.originals_lacking_crc().unwrap().is_empty());
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -284,6 +301,10 @@ fn photo_folders_are_packed_into_one_file() {
         assert_eq!(&order(&c, *id), was);
         let (hash, ext) = c.original(*id).unwrap().unwrap();
         let file = fs::read(blobs.path(&hash, &ext)).unwrap();
+        assert_eq!(
+            c.original_crc(*id).unwrap(),
+            Some(koma::archive::crc32::checksum(&file))
+        );
         for p in c.pages(*id).unwrap() {
             let at = p.offset.unwrap() as usize;
             assert_eq!(blake3::hash(&file[at..at + p.length as usize]), p.hash);

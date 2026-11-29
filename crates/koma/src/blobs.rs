@@ -62,11 +62,17 @@ impl BlobStore {
     /// takes no more space), a copy otherwise; nothing to do if that blob is
     /// there already.
     pub fn store_file(&self, from: &Path, format: &str) -> io::Result<blake3::Hash> {
-        let mut h = blake3::Hasher::new();
-        io::copy(&mut fs::File::open(from)?, &mut h)?;
-        let hash = h.finalize();
+        Ok(self.store_original(from, format)?.0)
+    }
+
+    /// As [`BlobStore::store_file`], also giving the file's CRC-32 (for a
+    /// book's original: what a ZIP of books needs).
+    pub fn store_original(&self, from: &Path, format: &str) -> io::Result<(blake3::Hash, u32)> {
+        let mut sums = Sums::default();
+        io::copy(&mut fs::File::open(from)?, &mut sums)?;
+        let hash = sums.hash.finalize();
         self.store_file_as(from, &hash, format)?;
-        Ok(hash)
+        Ok((hash, sums.crc.finish()))
     }
 
     /// As [`BlobStore::store_file`], for a file whose hash is known (a photo
@@ -196,6 +202,53 @@ impl BlobStore {
             }
         }
         Ok((files, bytes))
+    }
+}
+
+/// BLAKE3 and CRC-32 of the bytes written through it.
+#[derive(Default)]
+struct Sums {
+    hash: blake3::Hasher,
+    crc: crate::archive::crc32::Crc32,
+}
+
+impl io::Write for Sums {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.hash.update(buf);
+        self.crc.update(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The CRC-32 of a file.
+pub fn crc_of(path: &Path) -> io::Result<u32> {
+    let mut sums = Sums::default();
+    io::copy(&mut fs::File::open(path)?, &mut sums)?;
+    Ok(sums.crc.finish())
+}
+
+/// Gives the originals stored before their CRC-32 was kept theirs (the
+/// worker, once at start; nothing to do after). Errors are logged.
+pub fn fill_crcs(data: &Path, catalog: &crate::catalog::Catalog) {
+    let blobs = BlobStore::new(data);
+    let Ok(todo) = catalog.originals_lacking_crc() else {
+        return;
+    };
+    for (id, hash, ext) in todo {
+        match crc_of(&blobs.path(&hash, &ext))
+            .map_err(|e| e.to_string())
+            .and_then(|crc| catalog.set_original_crc(id, crc).map_err(|e| e.to_string()))
+        {
+            Ok(()) => {}
+            Err(e) => crate::log::error(
+                "blobs: cannot take a book's CRC-32",
+                &[("book", &id.to_string()), ("error", &e)],
+            ),
+        }
     }
 }
 
