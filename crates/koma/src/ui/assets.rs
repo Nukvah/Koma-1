@@ -12,6 +12,16 @@ pub const TOKENS_CSS: &str = include_str!("../../assets/ui/tokens.css");
 /// What every new page starts from: resets, the body, icons.
 pub const BASE_CSS: &str = include_str!("../../assets/ui/base.css");
 
+/// The shell's stylesheet: sidebar, top bar, account menu, theme picker.
+pub const SHELL_CSS: &str = include_str!("../../assets/ui/shell.css");
+
+/// The pieces every screen is made of: buttons, pills, chips, cards,
+/// sheets, the floating action bar, notes and the empty and error states.
+pub const COMPONENTS_CSS: &str = include_str!("../../assets/ui/components.css");
+
+/// The shell's script: `/` to search, the theme picker, the drawer.
+pub const SHELL_JS: &str = include_str!("../../assets/ui/shell.js");
+
 /// A font file: its family, style, the characters it has, and its bytes.
 pub struct Font {
     pub family: &'static str,
@@ -235,7 +245,8 @@ pub fn font_url(font: &Font) -> String {
     named(stem, "woff2", font.bytes)
 }
 
-/// The stylesheet: the fonts' @font-face rules, the tokens, the base.
+/// The stylesheet: the fonts' @font-face rules, the tokens, the base, the
+/// shell and the components.
 static CSS: LazyLock<String> = LazyLock::new(|| {
     let mut css = String::with_capacity(TOKENS_CSS.len() + BASE_CSS.len() + 8192);
     for f in FONTS {
@@ -251,6 +262,8 @@ static CSS: LazyLock<String> = LazyLock::new(|| {
     }
     css.push_str(TOKENS_CSS);
     css.push_str(BASE_CSS);
+    css.push_str(SHELL_CSS);
+    css.push_str(COMPONENTS_CSS);
     css
 });
 
@@ -259,6 +272,13 @@ static CSS_URL: LazyLock<String> = LazyLock::new(|| named("ui", "css", CSS.as_by
 /// The stylesheet's URL.
 pub fn css_url() -> &'static str {
     &CSS_URL
+}
+
+static SHELL_JS_URL: LazyLock<String> = LazyLock::new(|| named("shell", "js", SHELL_JS.as_bytes()));
+
+/// The shell's script's URL.
+pub fn shell_js_url() -> &'static str {
+    &SHELL_JS_URL
 }
 
 /// The fonts a page asks for before its stylesheet has said so: the
@@ -281,7 +301,13 @@ static ASSETS: LazyLock<HashMap<String, Asset>> = LazyLock::new(|| {
         content_type: "font/woff2",
         body: f.bytes,
     });
-    std::iter::once(css)
+    let js = Asset {
+        url: shell_js_url().to_owned(),
+        content_type: "text/javascript; charset=utf-8",
+        body: SHELL_JS.as_bytes(),
+    };
+    [css, js]
+        .into_iter()
         .chain(fonts)
         .map(|a| (a.url.clone(), a))
         .collect()
@@ -306,7 +332,8 @@ mod tests {
             assert_eq!(a.content_type, "font/woff2");
             assert!(f.bytes.starts_with(b"wOF2"), "{}", f.file);
         }
-        assert_eq!(ASSETS.len(), FONTS.len() + 1);
+        assert_eq!(get(shell_js_url()).unwrap().body, SHELL_JS.as_bytes());
+        assert_eq!(ASSETS.len(), FONTS.len() + 2);
         assert!(get("/a/ui.0000000000000000.css").is_none());
     }
 

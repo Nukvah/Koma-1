@@ -15,7 +15,7 @@ adds them to the browser speed run (`xtask/speed/speed.cjs`).
 | Wave | What | New on the server | State |
 |---|---|---|---|
 | 0-1 | Groundwork: templates checked at compile time, one token stylesheet with the six themes, the three fonts bundled (content-addressed, preloaded), one icon set, hover prefetch (Speculation Rules) | — | done |
-| 0-2 | The shell: sidebar, top bar, user menu with the theme picker; the components (buttons, pills, chips, cards, sheets, floating action bar, undo note, empty and error state cards) | the theme kept on the account, written into the page (no flash) | to do |
+| 0-2 | The shell: sidebar, top bar, user menu with the theme picker; the components (buttons, pills, chips, cards, sheets, floating action bar, undo note, empty and error state cards) | the theme kept on the account, written into the page (no flash) | done |
 | 0-3 | Sign in, first start, sign-in link | — | to do |
 | 1-1 | Library: sidebar with libraries and counts, ingest card, filter pills, sort, grid/table switch, covers with progress strip and NEW/READ tags; the table | — | to do |
 | 1-2 | Hero banner with Read on (R), "Also reading", Recent | a colour per cover, taken once by the worker (catalogue schema bump, backfilled) | to do |
@@ -51,9 +51,13 @@ adds them to the browser speed run (`xtask/speed/speed.cjs`).
 - **Swapped one screen at a time:** each wave replaces the prototype's
   routes for its screens; the prototype's CSS, scripts and templates are
   removed in wave 7-1.
-- **Phone and tablet in each wave**, not at the end. Tablet has no design
-  pages yet: each wave starts by asking the owner for its screens' tablet
-  design where the fluid desktop page is not enough.
+- **Phone and tablet in each wave**, not at the end. A tablet (1600 × 2560,
+  800 × 1280 CSS pixels) gets the desktop layout (owner's choice); each wave
+  shows the owner a preview at that size, and at the desktop's and the
+  phone's, from `cargo run -p koma --example ui_preview` or the real pages.
+- **Status colours per theme:** the design's status colours are dark-page
+  ones; Paper (and following a light system) has its own light pair of
+  each, so notes and state icons read on paper.
 - **Lucide icons** (owner's choice, over Material Symbols): the design
   pages are drawn in stroked icons like Lucide's. Inline SVG, not an icon
   font: nothing to wait for.

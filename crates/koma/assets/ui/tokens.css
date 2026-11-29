@@ -16,6 +16,14 @@
   --accent: #8EA2FF;
   --on-accent: #0B0C10;
   color-scheme: dark;
+
+  /* Status: text on its own background (dark themes; Paper below). */
+  --ok: #5DD39E;
+  --ok-bg: #1E2A22;
+  --warn: #E8C468;
+  --warn-bg: #2A2416;
+  --danger: #FF8F80;
+  --danger-bg: #2A1A1A;
 }
 [data-theme="ember"] {
   --bg: #0F0B09;
@@ -86,6 +94,26 @@
   }
 }
 
+/* Status colours on a light page (Paper, and following a light system). */
+[data-theme="paper"] {
+  --ok: #1F8A5B;
+  --ok-bg: #DCF1E5;
+  --warn: #946200;
+  --warn-bg: #F6EBC9;
+  --danger: #C23A2B;
+  --danger-bg: #F8DEDA;
+}
+@media (prefers-color-scheme: light) {
+  [data-follow] {
+    --ok: #1F8A5B;
+    --ok-bg: #DCF1E5;
+    --warn: #946200;
+    --warn-bg: #F6EBC9;
+    --danger: #C23A2B;
+    --danger-bg: #F8DEDA;
+  }
+}
+
 /* The same in every theme. */
 :root {
   /* Library colours. */
@@ -93,14 +121,6 @@
   --comics: #8EA2FF;
   --webtoon: #5DD39E;
   --cosplay: #E58FE0;
-
-  /* Status: text on its own background. */
-  --ok: #5DD39E;
-  --ok-bg: #1E2A22;
-  --warn: #E8C468;
-  --warn-bg: #2A2416;
-  --danger: #FF8F80;
-  --danger-bg: #2A1A1A;
 
   /* The reader's stage, and the bars that float over it. */
   --stage: #050608;

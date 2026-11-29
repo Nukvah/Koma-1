@@ -258,6 +258,7 @@ pub fn router(state: AppState) -> Router {
         .route("/passkey/signin/begin", post(auth::passkey_signin_begin))
         .route("/passkey/signin/finish", post(auth::passkey_signin_finish))
         .route("/kept", post(admin::kept_save))
+        .route("/theme", post(crate::ui::theme::save))
         .route("/organise", post(curate::organise))
         .route("/move", get(curate::move_page).post(curate::move_apply))
         .route(

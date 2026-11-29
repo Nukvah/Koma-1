@@ -123,6 +123,10 @@ pub struct Viewer {
     /// catalogue's rows, read once for the request: who sees and organises
     /// a library is the row's to say, by account id (M9, wave 2c-2).
     pub owners: std::sync::Arc<std::collections::HashMap<String, Option<i64>>>,
+    /// The account's colour theme, written into every new page.
+    pub theme: crate::ui::Theme,
+    /// Follows the system's light and dark.
+    pub follow: bool,
 }
 
 impl Viewer {
@@ -133,6 +137,8 @@ impl Viewer {
             role: a.role,
             session,
             owners: Default::default(),
+            theme: a.theme,
+            follow: a.follow,
         }
     }
 

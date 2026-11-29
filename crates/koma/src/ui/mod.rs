@@ -9,6 +9,8 @@
 pub mod assets;
 pub mod icons;
 pub mod page;
+pub mod parts;
+pub mod shell;
 pub mod theme;
 
 pub use theme::Theme;
