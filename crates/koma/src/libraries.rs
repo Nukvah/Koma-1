@@ -66,6 +66,23 @@ impl Kind {
         }
     }
 
+    /// What a library of this kind calls its collections, series and books:
+    /// a cosplay library's are cosplayers, sets and their variants.
+    pub fn words(self) -> Words {
+        match self {
+            Kind::Cosplay => Words {
+                collection: ("cosplayer", "cosplayers"),
+                series: ("set", "sets"),
+                book: ("variant", "variants"),
+            },
+            Kind::Manga | Kind::Comics | Kind::Books => Words {
+                collection: ("collection", "collections"),
+                series: ("series", "series"),
+                book: ("book", "books"),
+            },
+        }
+    }
+
     /// The reading direction a kind starts with: right to left for manga.
     pub fn direction(self) -> Direction {
         match self {
@@ -73,6 +90,14 @@ impl Kind {
             Kind::Comics | Kind::Cosplay | Kind::Books => Direction::LeftToRight,
         }
     }
+}
+
+/// The words a library uses (see [`Kind::words`]): each `(one, many)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Words {
+    pub collection: (&'static str, &'static str),
+    pub series: (&'static str, &'static str),
+    pub book: (&'static str, &'static str),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

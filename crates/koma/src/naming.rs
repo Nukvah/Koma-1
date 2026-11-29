@@ -347,46 +347,140 @@ pub fn cosplay_libraries(c: &Catalog) -> Result<Vec<String>, Error> {
         .collect())
 }
 
-/// The tidy of a cosplay library: every set moved into
-/// `<library>/<Cosplayer>/<Set>/`, keeping its own name. Sets with no
-/// cosplayer in their name are left, for the fix-up queue.
+/// The tidy of a cosplay library (M9, waves 2b and 2F-3): every set moved
+/// into `<library>/<Cosplayer>/<Set>/` and named to the standard,
+/// `[Photographer] Cosplayer - Set - Variant`. A set's variants are what
+/// its names say (a second ` - `), and what one name has more than
+/// another of the same cosplayer: with `Starfall Bunny` and
+/// `Starfall Bunny +ver`, the set is `Starfall Bunny` and the second's
+/// variant `+ver` (only a whole name and words after it: two sets that
+/// merely start alike stay apart). A file whose standard name another of
+/// its set would also get keeps its own. Sets with no cosplayer in their
+/// name are left, for the fix-up queue.
 pub fn tidy_rows(c: &Catalog, folder: &str, kept: &HashSet<String>) -> Result<Vec<Row>, Error> {
-    let mut rows = Vec::new();
+    struct Found {
+        id: i64,
+        path: String,
+        photos: bool,
+        series: i64,
+        file: String,
+        ext: Option<String>,
+        circle: String,
+        who: String,
+        set: String,
+        variant: String,
+    }
+    let mut found = Vec::new();
     for (id, path, photos, series) in c.books_under(folder)? {
         let rest = &path[folder.len() + 1..];
-        let file = rest.rsplit('/').next().unwrap_or(rest);
-        let stem = if photos {
-            file
+        let file = rest.rsplit('/').next().unwrap_or(rest).to_owned();
+        let (stem, ext) = if photos {
+            (file.as_str(), None)
         } else {
-            file.rsplit_once('.').map_or(file, |(s, _)| s)
+            match file.rsplit_once('.') {
+                Some((s, e)) => (s, Some(e.to_owned())),
+                None => (file.as_str(), None),
+            }
         };
         let n = names::cosplay_name(stem);
-        let (who, set) = (clean(&n.cosplayer), clean(&n.set));
+        found.push(Found {
+            id,
+            path: path.clone(),
+            photos,
+            series,
+            ext,
+            circle: clean(&n.circle),
+            who: clean(&n.cosplayer),
+            set: clean(&n.set),
+            variant: clean(&n.variant),
+            file,
+        });
+    }
+    // Variants from the names: a set whose name is another's (same
+    // cosplayer) and more words is that set, the words its variant.
+    let sets: Vec<(String, String)> = found
+        .iter()
+        .map(|f| (f.who.to_lowercase(), f.set.clone()))
+        .collect();
+    for f in &mut found {
+        let who = f.who.to_lowercase();
+        let shorter = sets
+            .iter()
+            .filter(|(w, s)| *w == who && s.len() < f.set.len())
+            .filter(|(_, s)| {
+                f.set
+                    .get(..s.len())
+                    .is_some_and(|head| head.eq_ignore_ascii_case(s))
+                    && f.set[s.len()..].starts_with(' ')
+            })
+            .map(|(_, s)| s.clone())
+            .min_by_key(String::len);
+        if let Some(base) = shorter {
+            let extra = f.set[base.len()..].trim().to_owned();
+            f.variant = if f.variant.is_empty() {
+                extra
+            } else {
+                format!("{extra} {}", f.variant)
+            };
+            f.set = base;
+        }
+    }
+    // The standard names; one another file of the set would also get is
+    // left as it is.
+    let standard = |f: &Found| -> String {
+        let mut n = String::new();
+        if !f.circle.is_empty() {
+            n.push_str(&format!("[{}] ", f.circle));
+        }
+        n.push_str(&format!("{} - {}", f.who, f.set));
+        if !f.variant.is_empty() {
+            n.push_str(&format!(" - {}", f.variant));
+        }
+        match &f.ext {
+            Some(e) => format!("{n}.{e}"),
+            None => n,
+        }
+    };
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for f in &found {
+        let key = format!("{}/{}/{}", f.who, f.set, standard(f)).to_lowercase();
+        *counts.entry(key).or_default() += 1;
+    }
+    let mut rows = Vec::new();
+    for f in found {
         let parts = Parts {
-            circle: (!n.circle.is_empty()).then(|| n.circle.clone()),
-            author: (!who.is_empty()).then(|| who.clone()),
-            series: set.clone(),
+            circle: (!f.circle.is_empty()).then(|| f.circle.clone()),
+            author: (!f.who.is_empty()).then(|| f.who.clone()),
+            series: f.set.clone(),
             ..Parts::default()
         };
-        let home = format!("{folder}/{who}/{set}");
+        let home = format!("{folder}/{}/{}", f.who, f.set);
+        let named = standard(&f);
+        let key = format!("{}/{}/{named}", f.who, f.set).to_lowercase();
+        let file =
+            if counts.get(&key).copied().unwrap_or(0) > 1 || !crate::organise::safe_name(&named) {
+                f.file.clone()
+            } else {
+                named
+            };
         let to = format!("{home}/{file}");
-        let status = if kept.contains(&path) || path.starts_with(&format!("{home}/")) {
+        let status = if kept.contains(&f.path) || f.path == to {
             Status::Same
-        } else if who.is_empty() || set.is_empty() {
+        } else if f.who.is_empty() || f.set.is_empty() {
             Status::Fixup("no cosplayer in the name".into())
-        } else if !crate::organise::safe_name(&who) || !crate::organise::safe_name(&set) {
+        } else if !crate::organise::safe_name(&f.who) || !crate::organise::safe_name(&f.set) {
             Status::Fixup("the name can't be a folder name".into())
         } else {
             Status::Rename
         };
         rows.push(Row {
-            book: id,
-            series,
-            from: path,
+            book: f.id,
+            series: f.series,
+            from: f.path,
             to,
             status,
             parts,
-            photos,
+            photos: f.photos,
             cosplay: true,
         });
     }

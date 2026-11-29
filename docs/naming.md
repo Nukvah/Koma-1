@@ -105,16 +105,26 @@ another file would get the same name.
 | `Harbor Lights - 07` | Harbor Lights | — | 7 | — | — | — | — | 12 |
 | `[Moonforge (Mirelle)] Lone Comet` | Lone Comet | — | — | Mirelle | Moonforge | — | — | — |
 
-In a cosplay library, the worker keeps every set in `Cosplayer / Set /` folders by itself, after each scan:
-`[Lumen Studio] Mirelle - Starfall Bunny - Bonus.zip` goes to `Mirelle/Starfall Bunny/`, keeping its own
-name. A set with no cosplayer in its name stays where it is, in the fix-up queue. Each tidy is a journaled
-change; undone, it is not done again.
+In a cosplay library, the worker keeps every set in `Cosplayer / Set /` folders by itself, after each scan
+and change, each named to the standard below: `[Lumen Studio] Mirelle - Starfall Bunny - Bonus.zip` goes to
+`Mirelle/Starfall Bunny/`. A file whose standard name another of its set would also get (`Moon Maid` and
+`Moon Maid (2)`) keeps its own. A set with no cosplayer in its name stays where it is, in the fix-up queue.
+Each tidy is a journaled change; undone, it is not done again.
 
 ## Cosplay
 
 `[Photographer / Publisher] Cosplayer - Set - Variant`, with or without the bracket. The bracket is metadata
 only (the circle); `[Circle(Cosplayer)]Set` names the cosplayer too. A second ` - ` marks a variant (`Bonus`,
-`Normal`…). The cosplay tidy (above) places sets by it.
+`Normal`…). The cosplay tidy (above) places and names sets by it.
+
+A variant is also found from the names of a cosplayer's sets: when one set's name is another's and more
+words, those words are its variant. `Mirelle - Starfall Bunny` and `Mirelle - Starfall Bunny +ver` are one
+set, `Starfall Bunny`, the second the variant `+ver` (named `Mirelle - Starfall Bunny - +ver`). Alone,
+`Mirelle - Harbor Night S Ver` is the set `Harbor Night S Ver`; once `Mirelle - Harbor Night` comes, it
+becomes that set's variant `S Ver` and moves. Only a whole name and words after it count: `Harbor Lights`
+and `Harbor Night` stay two sets.
+
+A cosplay library speaks of its cosplayers (its collections), sets (series) and variants (books).
 
 | Name | Circle | Cosplayer | Set | Variant |
 | --- | --- | --- | --- | --- |
