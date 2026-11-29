@@ -1122,6 +1122,10 @@ pub fn run(library: &Path, data: &Path, catalog: &mut Catalog) -> bool {
         }
         run_op(library, data, catalog, &accounts, &op);
     }
+    // A library a change made (books moved into a new one) gets its row.
+    if ran {
+        crate::libraries::ensure(data, catalog);
+    }
     // What was erased for good takes its bytes along.
     if erased {
         crate::blobs::free_unused(data, catalog);

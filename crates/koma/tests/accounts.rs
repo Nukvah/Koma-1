@@ -239,6 +239,9 @@ async fn readers_are_refused_and_accounts_stay_apart() {
         assert_eq!(r.status, 303);
         let bram = r.cookie();
         assert_eq!(get(addr, &link, "").status, 404, "a link works once");
+        // The worker gives the libraries in `~mirelle` and `~bram` their
+        // rows, now that the accounts exist: theirs, by id.
+        koma::libraries::ensure(&paths.data, &Catalog::open(&db).unwrap());
 
         // Two accounts never see each other's libraries.
         let shelf = |cookie: &str| {
@@ -546,14 +549,21 @@ async fn a_sign_in_proxy_is_believed_only_from_its_address() {
     server.await.unwrap().unwrap();
 
     let (addr, stop, server) = start("127.0.0.0/8").await;
+    let data = paths.data.clone();
     tokio::task::spawn_blocking(move || {
         // The first name is the admin; the next a guest.
         let r = request(addr, "GET", "/", "", "Remote-User: Mirelle\r\n", "");
         assert_eq!(r.status, 200);
         assert!(r.body.contains("<span class=\"role admin\">admin</span>"));
-        assert!(r.body.contains("Sketchbooks"));
+        // `~mirelle`'s library is no one's until the worker gives it its
+        // row, now that the account exists.
+        assert!(!r.body.contains("Sketchbooks"));
         let r = request(addr, "GET", "/", "", "Remote-User: bram\r\n", "");
         assert!(r.body.contains("<span class=\"role\">guest</span>"));
+        koma::libraries::ensure(&data, &Catalog::open(&data.join("koma.db")).unwrap());
+        let r = request(addr, "GET", "/", "", "Remote-User: Mirelle\r\n", "");
+        assert!(r.body.contains("Sketchbooks"));
+        let r = request(addr, "GET", "/", "", "Remote-User: bram\r\n", "");
         assert!(!r.body.contains("Sketchbooks") && r.body.contains("Notes"));
         let r = request(addr, "GET", "/", "", "Remote-User: not a name\r\n", "");
         assert_eq!(r.status, 403);
@@ -602,9 +612,17 @@ async fn a_user_made_a_guest_loses_and_gets_back_its_libraries() {
             let mut c = Catalog::open(&db).unwrap();
             koma::organise::run(&library, &data, &mut c);
         };
-        let owned = || Catalog::open(&db).unwrap().owned_series("bram").unwrap();
         assert_eq!(get("mirelle", "/").status, 200); // the admin
         assert_eq!(get("bram", "/").status, 200); // a guest
+        // The worker gives `~bram`'s libraries their rows, bram's by id.
+        koma::libraries::ensure(&data, &Catalog::open(&db).unwrap());
+        let bram = koma::accounts::Accounts::open(&data.join("accounts.db"))
+            .unwrap()
+            .by_name("bram")
+            .unwrap()
+            .unwrap()
+            .id;
+        let owned = || Catalog::open(&db).unwrap().owned_series(bram).unwrap();
         assert_eq!(
             post("mirelle", "/users/role", "name=bram&role=user").status,
             303

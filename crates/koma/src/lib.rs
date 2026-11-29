@@ -450,6 +450,8 @@ fn pass(
         log::error("scan: failed", &[("error", &e.to_string())]);
     })?;
     scan::log_report(&report, started);
+    // Every library a row, with its owner.
+    libraries::ensure(&paths.data, catalog);
     // Bytes nothing needs any more (books forgotten or read again since).
     blobs::free_unused(&paths.data, catalog);
     // Cosplay libraries kept in Cosplayer / Set / variant folders.

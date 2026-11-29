@@ -22,7 +22,8 @@ Each wave is a few small pull requests, each green before the next starts.
 | 2d-2 | Names and folders only in the catalogue: organising, renames, the trash and naming change rows, not files; uploads and imports store blobs; the library folder taken in once, then never read; writing `metadata.json` dropped | done |
 | 2d-3 | Duplicates stored once and never reported across libraries; erased trash frees blobs nothing else needs | done |
 | 2c-1 | Taking private libraries away: a user made a guest, an account removed (the warning, the trash, the guest's notice, back if made a user again) | done |
-| 2c-2 | Explicit libraries: catalogue rows, setup's second step, library pages, owners by account id (after 2d-2) | to do |
+| 2c-2a | Libraries as catalogue rows (`libraries`, schema 20), owners by account id: who sees and organises a library is its row's to say | done |
+| 2c-2b | Explicit libraries: setup's second step, pages to make, rename and remove libraries, no default library, uploads and imports into a library chosen first | next |
 | 2e | Takeout: stored ZIPs under 4 GiB, checksum manifest, byte ranges; the takeout offers of 2c; the exit check | to do |
 | 3a | Presets and the book converter, with kept originals and Undo | to do |
 | 3b | Auto-convert new uploads; a night window with Run now | to do |

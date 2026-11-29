@@ -119,6 +119,10 @@ pub struct Viewer {
     pub role: Role,
     /// Its session's hash; `None` when signed in by the proxy.
     pub session: Option<[u8; 32]>,
+    /// Every library's owner by folder (`None`: shared), from the
+    /// catalogue's rows, read once for the request: who sees and organises
+    /// a library is the row's to say, by account id (M9, wave 2c-2).
+    pub owners: std::sync::Arc<std::collections::HashMap<String, Option<i64>>>,
 }
 
 impl Viewer {
@@ -128,6 +132,16 @@ impl Viewer {
             name: a.name.clone(),
             role: a.role,
             session,
+            owners: Default::default(),
+        }
+    }
+
+    /// The owner of the library `folder`, by id; `None`: shared. One with
+    /// no row yet is shared, unless in an account's folder: no one's.
+    pub fn owner_of(&self, folder: &str) -> Option<i64> {
+        match self.owners.get(folder) {
+            Some(owner) => *owner,
+            None => crate::libraries::unrowed_owner(folder),
         }
     }
 
@@ -135,10 +149,11 @@ impl Viewer {
         self.role == Role::Admin
     }
 
-    /// Whether it may see the series at `series_path`.
+    /// Whether it may see the series at `series_path`: in a shared library,
+    /// or in one of its own.
     pub fn sees(&self, series_path: &str) -> bool {
-        let library = crate::libraries::library_of(series_path);
-        crate::libraries::owner_of(library).is_none_or(|o| o == self.name)
+        self.owner_of(crate::libraries::library_of(series_path))
+            .is_none_or(|o| o == self.id)
     }
 
     pub fn me(&self) -> pages::Me<'_> {
@@ -354,7 +369,12 @@ pub async fn gate(State(state): State<AppState>, mut req: Request, next: Next) -
         Err(f) => return f.into_response(),
     };
     match found {
-        Found::Viewer(v) => {
+        Found::Viewer(mut v) => {
+            v.owners = match state.query(|c| Ok(c.library_owners()?)).await {
+                Ok(owners) => std::sync::Arc::new(owners),
+                Err(Failure::NotScanned) => Default::default(),
+                Err(f) => return f.into_response(),
+            };
             req.extensions_mut().insert(v);
             next.run(req).await
         }

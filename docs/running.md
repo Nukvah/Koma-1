@@ -213,8 +213,8 @@ account has nothing for that book or series, then cleared from the browser.
 
 ## Organising and the trash
 
-The admin organises the shared libraries, and a user their own `~name`
-folder; a guest only reads. On a series page, **select** picks books to mark
+The admin organises the shared libraries, and a user their own private
+ones; a guest only reads. On a series page, **select** picks books to mark
 read or unread (anyone, for their own reading), move to another series or
 a new one, edit, or delete; **move or rename** moves the series' folder to
 another library or collection, renames it, or merges it into another

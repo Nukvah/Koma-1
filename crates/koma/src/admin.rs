@@ -30,15 +30,15 @@ async fn all_libraries(state: &AppState) -> Result<Vec<Library>, Failure> {
 
 fn visible(all: &[Library], me: &Viewer) -> Vec<Library> {
     all.iter()
-        .filter(|l| l.visible_to(&me.name))
+        .filter(|l| l.visible_to(me.id))
         .cloned()
         .collect()
 }
 
-/// Libraries and series in `name`'s own folder.
-fn own(all: &[Library], name: &str) -> (usize, i64) {
+/// The private libraries of the account `id`, and their series.
+fn own(all: &[Library], id: i64) -> (usize, i64) {
     all.iter()
-        .filter(|l| l.owner() == Some(name))
+        .filter(|l| l.owner() == Some(id))
         .fold((0, 0), |(n, s), l| (n + 1, s + l.series))
 }
 
@@ -92,7 +92,7 @@ async fn account_with(
             passkeys: &passkeys,
             positions,
             series_settings,
-            own: own(&all, &me.name),
+            own: own(&all, me.id),
             note,
             error,
         },
@@ -243,7 +243,7 @@ async fn users_with(
     let rows: Vec<pages::UserRow> = rows
         .into_iter()
         .map(|mut r| {
-            r.series = own(&all, &r.account.name).1;
+            r.series = own(&all, r.account.id).1;
             r
         })
         .collect();
@@ -295,11 +295,10 @@ pub async fn users_add(
     }
 }
 
-/// The private libraries of the account `name`: their series, how many
+/// The private libraries of the account `id`: their series, how many
 /// libraries, their size, and the trash's keep time in days.
-async fn owned(state: &AppState, name: &str) -> Result<(Vec<i64>, usize, u64, i64), Failure> {
-    let n = name.to_owned();
-    let (series, libraries, size) = state.query(move |c| Ok(c.owned_series(&n)?)).await?;
+async fn owned(state: &AppState, id: i64) -> Result<(Vec<i64>, usize, u64, i64), Failure> {
+    let (series, libraries, size) = state.query(move |c| Ok(c.owned_series(id)?)).await?;
     let days = state.accounts(|a| Ok(a.trash_days()?)).await?;
     Ok((series, libraries, size, days))
 }
@@ -342,7 +341,7 @@ pub async fn users_role(
     }
     match role {
         Role::Guest => {
-            let (series, libraries, size, days) = owned(&state, &name).await?;
+            let (series, libraries, size, days) = owned(&state, account.id).await?;
             if !series.is_empty() && !confirmed {
                 let ask = pages::Ask::Guest {
                     name: name.clone(),
@@ -442,11 +441,11 @@ pub async fn users_remove(
     // Its private libraries go to the trash first, once the admin has seen
     // how many and how big.
     let n = name.clone();
-    let exists = state
-        .accounts(move |a| Ok(a.by_name(&n)?.is_some_and(|x| x.role != Role::Admin)))
+    let removed = state
+        .accounts(move |a| Ok(a.by_name(&n)?.filter(|x| x.role != Role::Admin)))
         .await?;
-    if exists {
-        let (series, libraries, size, days) = owned(&state, &name).await?;
+    if let Some(account) = removed {
+        let (series, libraries, size, days) = owned(&state, account.id).await?;
         if !series.is_empty() {
             if !confirmed {
                 let ask = pages::Ask::Remove {
@@ -584,7 +583,7 @@ pub async fn settings_save(
     let all = all_libraries(&state).await?;
     let library = all
         .iter()
-        .find(|l| l.folder == folder && l.visible_to(&me.name))
+        .find(|l| l.folder == folder && l.visible_to(me.id))
         .ok_or(Failure::NotFound)?;
     if !may_edit(&me, library) {
         if library.owner().is_some() {

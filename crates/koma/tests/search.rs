@@ -72,7 +72,7 @@ fn temp_root(name: &str) -> PathBuf {
 fn find(c: &Catalog, query: &str, library: Option<&str>) -> (Vec<String>, Vec<String>) {
     let p = plan(&parse(query));
     let hits = c
-        .search(p.fts.as_deref(), &p.likes, library, "mirelle", 100)
+        .search(p.fts.as_deref(), &p.likes, library, 1, 100)
         .unwrap();
     let mut series = Vec::new();
     let mut books = Vec::new();
@@ -133,7 +133,7 @@ fn every_kind_of_query() {
     assert_eq!(find(&c, "50%", None), (vec![], vec![]));
 
     let terms = c
-        .matching_terms(&koma::search::like_pattern("harbor"), "mirelle", 10)
+        .matching_terms(&koma::search::like_pattern("harbor"), 1, 10)
         .unwrap();
     assert_eq!(terms, [("tag".to_owned(), "harbor-town".to_owned(), 2)]);
     let _ = fs::remove_dir_all(&root);
