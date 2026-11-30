@@ -30,22 +30,55 @@ pub struct Doc<'a> {
 
 /// The whole document.
 pub fn document(doc: Doc<'_>) -> Markup {
+    frame(
+        Frame {
+            title: doc.title,
+            theme: doc.theme,
+            follow: doc.follow,
+            head: doc.head,
+            kept: None,
+            prefetch: true,
+        },
+        html! { body { (doc.body) } },
+    )
+}
+
+/// A document whose `<body>` is the page's own (the readers': it carries
+/// what the script needs to know).
+pub struct Frame<'a> {
+    pub title: &'a str,
+    pub theme: Theme,
+    pub follow: bool,
+    pub head: Markup,
+    /// What the account keeps for the page's script ([`crate::kept`]), a
+    /// JSON object, as `data-kept` on `<html>`.
+    pub kept: Option<&'a str>,
+    /// The rules that fetch a page when the pointer rests on a link to it.
+    /// A page whose security policy allows no inline script (an EPUB
+    /// chapter) goes without.
+    pub prefetch: bool,
+}
+
+/// The document around `body`, which is the whole `<body>` element.
+pub fn frame(f: Frame<'_>, body: Markup) -> Markup {
     html! {
         (DOCTYPE)
-        html lang="en" data-theme=(doc.theme.name()) data-follow[doc.follow] {
+        html lang="en" data-theme=(f.theme.name()) data-follow[f.follow] data-kept=[f.kept] {
             head {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width,initial-scale=1";
                 meta name="color-scheme" content="dark light";
-                title { (doc.title) }
+                title { (f.title) }
                 @for url in assets::preloads() {
                     link rel="preload" href=(url) as="font" type="font/woff2" crossorigin;
                 }
                 link rel="stylesheet" href=(assets::css_url());
-                script type="speculationrules" { (PreEscaped(SPECULATION_RULES)) }
-                (doc.head)
+                @if f.prefetch {
+                    script type="speculationrules" { (PreEscaped(SPECULATION_RULES)) }
+                }
+                (f.head)
             }
-            body { (doc.body) }
+            (body)
         }
     }
 }

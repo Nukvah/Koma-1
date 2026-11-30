@@ -34,6 +34,19 @@ pub const SERIES_CSS: &str = include_str!("../../assets/ui/series.css");
 /// The series page's script: what is picked in select mode, R to read on.
 pub const SERIES_JS: &str = include_str!("../../assets/ui/series.js");
 
+/// The readers: pictures, the end of a volume, EPUB.
+pub const READER_CSS: &str = include_str!("../../assets/ui/reader.css");
+
+/// The picture reader's script: pages turned in place, the bars, the
+/// scrubber, thumbnails, settings, zoom.
+pub const READER_JS: &str = include_str!("../../assets/ui/reader.js");
+
+/// The end of a volume's script: its keys.
+pub const END_JS: &str = include_str!("../../assets/ui/end.js");
+
+/// The EPUB reader's script: text settings, how far, the position.
+pub const EPUB_JS: &str = include_str!("../../assets/ui/epub.js");
+
 /// The shell's script: `/` to search, the theme picker, the drawer.
 pub const SHELL_JS: &str = include_str!("../../assets/ui/shell.js");
 
@@ -283,6 +296,7 @@ static CSS: LazyLock<String> = LazyLock::new(|| {
     css.push_str(GATE_CSS);
     css.push_str(LIBRARY_CSS);
     css.push_str(SERIES_CSS);
+    css.push_str(READER_CSS);
     css
 });
 
@@ -314,6 +328,28 @@ static SERIES_JS_URL: LazyLock<String> =
 /// The series page's script's URL.
 pub fn series_js_url() -> &'static str {
     &SERIES_JS_URL
+}
+
+static READER_JS_URL: LazyLock<String> =
+    LazyLock::new(|| named("reader", "js", READER_JS.as_bytes()));
+
+/// The picture reader's script's URL.
+pub fn reader_js_url() -> &'static str {
+    &READER_JS_URL
+}
+
+static END_JS_URL: LazyLock<String> = LazyLock::new(|| named("end", "js", END_JS.as_bytes()));
+
+/// The end of a volume's script's URL.
+pub fn end_js_url() -> &'static str {
+    &END_JS_URL
+}
+
+static EPUB_JS_URL: LazyLock<String> = LazyLock::new(|| named("epub", "js", EPUB_JS.as_bytes()));
+
+/// The EPUB reader's script's URL.
+pub fn epub_js_url() -> &'static str {
+    &EPUB_JS_URL
 }
 
 /// The fonts a page asks for before its stylesheet has said so: the
@@ -351,11 +387,24 @@ static ASSETS: LazyLock<HashMap<String, Asset>> = LazyLock::new(|| {
         content_type: "text/javascript; charset=utf-8",
         body: SERIES_JS.as_bytes(),
     };
-    [css, js, library, series]
-        .into_iter()
-        .chain(fonts)
-        .map(|a| (a.url.clone(), a))
-        .collect()
+    let script = |url: &str, body: &'static str| Asset {
+        url: url.to_owned(),
+        content_type: "text/javascript; charset=utf-8",
+        body: body.as_bytes(),
+    };
+    [
+        css,
+        js,
+        library,
+        series,
+        script(reader_js_url(), READER_JS),
+        script(end_js_url(), END_JS),
+        script(epub_js_url(), EPUB_JS),
+    ]
+    .into_iter()
+    .chain(fonts)
+    .map(|a| (a.url.clone(), a))
+    .collect()
 });
 
 /// The file served at `url`, if it is one of the new UI's.
@@ -380,7 +429,10 @@ mod tests {
         assert_eq!(get(shell_js_url()).unwrap().body, SHELL_JS.as_bytes());
         assert_eq!(get(library_js_url()).unwrap().body, LIBRARY_JS.as_bytes());
         assert_eq!(get(series_js_url()).unwrap().body, SERIES_JS.as_bytes());
-        assert_eq!(ASSETS.len(), FONTS.len() + 4);
+        assert_eq!(get(reader_js_url()).unwrap().body, READER_JS.as_bytes());
+        assert_eq!(get(end_js_url()).unwrap().body, END_JS.as_bytes());
+        assert_eq!(get(epub_js_url()).unwrap().body, EPUB_JS.as_bytes());
+        assert_eq!(ASSETS.len(), FONTS.len() + 7);
         assert!(get("/a/ui.0000000000000000.css").is_none());
     }
 

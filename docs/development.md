@@ -445,15 +445,19 @@ is not restored: the worker would have to write accounts.db.
 
 ## Reader
 
-`GET /r/{book}/{n}` (`html::reader`), designed in docs/prototype/design/reader*.html,
-with its own `assets/reader/reader.css` and `reader.js`, served at
-content-named URLs like the library's. The page alone fills the window: a
-`<picture>` whose WebP `<source>` and JPEG `srcset` list the page's variants
-and the page itself, with `sizes` set to the width a whole page takes
-(`min(100vw, {w/h}vh)`), so the browser picks the smallest that is sharp.
-Without JavaScript it still reads: the tap thirds are links (in right-to-left
-books the left third goes forward), and the middle third opens the bars
-through `#bars` and `:target`.
+`GET /r/{book}/{n}` (`ui::reader`), designed in docs/UI/ (wave 3 of
+[ui-progress.md](ui-progress.md)), styled by the bundled stylesheet's
+`assets/ui/reader.css`, with its own module `assets/ui/reader.js`. It opens
+with the top bar (back, the book, the page number, thumbnails, settings,
+fullscreen) and the dock (previous and next, the scrubber, the time left,
+the keys) showing, the page laid out in the room between them; a turn hides
+them. The page is a `<picture>` whose AVIF and WebP `<source>`s and JPEG
+`srcset` list the page's variants and the page itself, with `sizes` set to
+the width a whole page takes, so the browser picks the smallest that is
+sharp. Without JavaScript it still reads: the tap thirds are links (in
+right-to-left books the left third goes forward), previous and next are
+links, and the page number is a form to `GET /r/{book}?n=`, which sends to
+that page (clamped to the book). The reader is dark in every theme.
 
 The script loads the book's pages and their variants once from
 `GET /b/{book}` (JSON) and turns pages in place, keeping the URL in step:
@@ -461,16 +465,18 @@ arrows and `h`/`l` in the book's direction, space / `j` / `k` /
 PageDown / PageUp, tap thirds, swipes, and the mouse wheel where the page
 fits the screen (one turn a gesture: events less than 300 ms apart are one;
 in the strip, zoomed or at fit width or height it scrolls); `m` or Enter
-shows the bars, Escape hides them. A tap leaves no focus ring on its zone
+shows the bars, Escape hides them, `g` goes to the page number, `o` opens
+the settings. A tap leaves no focus ring on its zone
 (keys do). Thumbnails and the scrubber preview use a page's smallest copy,
 or the page itself while no copy is made yet (lazy: only those in view
 load). Back past the first page it goes to the series. The direction is the
 book's own (from its metadata), else its library's, and can be switched in
-the bars for the series. That choice and the position are kept with the
-account (see Accounts, `kept`). The tap zones are shown once, faintly, on the
-first open.
+the settings sheet for the series. That choice and the position are kept
+with the account (see Accounts, `kept`), and the server writes the series'
+settings into the page. The tap zones are shown on an account's first book,
+with what each does; any tap or key puts them away without turning.
 
-Three ways to read, chosen per series in the bars and kept with the account:
+Three ways to read, chosen per series in the settings sheet and kept with the account:
 **single**; **double**, two pages side by side, both on screen (each at
 most half the window wide), the first on the right in right-to-left books:
 the cover alone, then pairs, a wide page (wider than 1.2 times its height,
@@ -496,31 +502,34 @@ loaded and decoded (at most 3 ms waiting on `decode()`), and no page was
 fetched at the turn. That is M4's exit check for pictures; EPUB's (its
 position on another device) is in `tests/accounts.rs`.
 
-**Fit**, per series in the bars: the whole **page** in the window (the
+**Fit**, per series in the settings sheet: the whole **page** in the window (the
 default), its **width** or its **height**. A page larger than the window
 scrolls, and a turn first scrolls by most of a screen (down for width;
 for height towards the reading direction) before it turns; a new page
 starts at its start (top; left, or right in right-to-left books), and going
 back, at its end. `sizes` follows the fit, so the variant picked is the one
-sharp at that size. **Zoom** (`z`, or the bars) doubles the pages on
+sharp at that size. The page's **background** (black, grey, white) is the
+sheet's last setting. **Zoom** (`z`) doubles the pages on
 screen, with `sizes` set to the new width so a sharper picture loads;
 scrolling or dragging pans, and `z`, Escape, a double click or a turn
 zooms out. On phones the browser's own pinch works too, and while pinched
 in, taps and swipes don't turn.
 
-The bottom bar also has a **scrubber** (a range input, in the reading
+The dock also has a **scrubber** (a range input, in the reading
 direction): while it moves, a preview of the page under it (its smallest
 picture: the 720 variant, else the page); let go, it turns there. **Thumbnails**
-(`t`, or the bars) are a row of every page's smallest picture, loaded
-lazily as the row scrolls, the current one marked; a click turns there.
-Both need the script and stay hidden without it.
+(`t`, or the top bar) are a row of every page's smallest picture, loaded
+lazily as the row scrolls, the current one marked, the pages already read
+dimmed; a click turns there. The row grows the dock, so the page shrinks
+rather than being covered. Both need the script and stay hidden without it.
 
-**At the end** of a book, a card: the next book in the series with its
-cover, its pages, and whether the account started it, with
-a button to read it from where it was left (space, or forward again) and
-one back to the series; for the last book, only the way back. Back,
-Escape or a tap outside closes it. The card's HTML comes with
-`GET /b/{book}` (`end`), built by the server so names are escaped there.
+**At the end** of a book, its own page, `GET /r/{book}/end` (the turn past
+the last page; prefetched on the last page): the next book in the series
+with its cover, its length and the time it takes, and whether the account
+started it, with a button to read it from where it was left (the forward
+key, space or Enter) and one back to the series (Escape); the series as one
+segment a book; up to two other series the account is reading. For the last
+book, the way back and "Read it again". It writes nothing.
 
 ## EPUB
 
@@ -556,21 +565,24 @@ itself, every text and value escaped, and output stays well-formed
 whatever the input. The book's CSS and fonts are not kept: every book reads
 in the reader's typography.
 
-**Reading** (`GET /e/{book}/{n}`, `html::epub_chapter`, design
-docs/prototype/design/reader-epub.html): a column of text on paper, one chapter a
-page, scrolled. The page is complete without JavaScript: where it is (the
-series, the contents at `#toc`, chapter n of N), the chapter, and the
-chapters before and after; the last one leads to the next book in the
-series, or back to the series. The next chapter is prefetched. It is sent
+**Reading** (`GET /e/{book}/{n}`, `ui::epub`, designed in docs/UI/): a
+column of text, one chapter a page, scrolled. The page is complete without
+JavaScript: where it is (the series, the contents at `#contents`, chapter n
+of N), the chapter, the chapter bar (a segment a chapter, sized by its
+length) and the chapters before and after; the last one's "Finish" leads to
+the end of the book (`/r/{book}/end`). The next chapter is prefetched. It is sent
 with a Content-Security-Policy that allows only Koma-1's own stylesheets,
 script and pictures: the cleaner is the first wall, this the second.
 `/r/` sends an EPUB to `/e/`.
 
-`assets/epub/epub.js` (loaded only here, in
-`<head>` so the text is drawn in its size from the start) adds the text's
-size (14 to 28 px), width (narrow, medium, wide) and spacing (tight,
-normal, loose), kept with the account for every book; the bars on a tap or
-`m`; the contents on `c`; the next and previous chapters on the arrow keys,
+The text is drawn in the account's settings from the start (the server
+writes them into the page). `assets/ui/epub.js` adds the text settings
+sheet (Aa): size (16 to 26 px), font (serif, sans, classic), width (narrow,
+medium, wide), spacing (tight, normal, loose), page colour (night, dim,
+sepia, paper) and justification, kept with the account for every book; how
+far through the chapter and the time left in it; the bars hiding as the
+text scrolls on, back on scrolling back, a tap or `m`; the contents as a
+panel on `c`; the next and previous chapters on the arrow keys,
 and the next on space at the end of one. The position is the chapter and
 the first block of text on screen (`epos:<book>`), kept with the account;
 a book opened from outside it (the series, a search) goes back there, and
@@ -641,7 +653,8 @@ docs/prototype/design (signin, setup, join, account, users, settings).
   `ed25519-dalek` crates (pure Rust).
 - **What an account keeps** (`koma::kept`): reading positions (`pos:<book>`,
   `epos:<book>`), reader settings per series (`dir:`, `mode:`, `shift:`,
-  `fit:`) and the readers' own (`seen`, `esize`, `ewidth`, `espace`). The
+  `fit:`, `bg:`) and the readers' own (`seen`, `esize`, `efont`, `ewidth`,
+  `espace`, `epage`, `ejustify`). The
   reader and EPUB pages carry the account's values for that book in
   `<html data-kept>`; the scripts send changes in a `sendBeacon` to
   `POST /kept` (batched for 1–2 seconds, and when the page is left). Keys and
@@ -948,8 +961,10 @@ round (`-<column>`, `aria-sort` says which).
 | `GET /a/koma.{hash}.css`, `/a/scroll.{hash}.js`, `/a/account.{hash}.js` | the stylesheet and scripts, cached for a year |
 | `GET /d/{book}` | the book's original: the file as it is, or a photo folder as a stored ZIP of its images in reading order |
 | `GET /r/{book}/{n}` | the reader, page `n` (1-based): see Reader |
+| `GET /r/{book}?n=` | to page `n`, clamped (the page number typed without the script) |
+| `GET /r/{book}/end` | the end of a book: what is next |
 | `GET /e/{book}/{n}` | an EPUB's chapter `n` (1-based): see EPUB |
-| `GET /b/{book}` | the reader's JSON: the book's pages with their sizes and variants, and the card for its end |
+| `GET /b/{book}` | the reader's JSON: the book's pages with their sizes and variants |
 | `GET /p/{hash}.{ext}` | a page's bytes, `Cache-Control: public, max-age=31536000, immutable`, `ETag` = hash |
 | `GET /p/{hash}.{width}.v{version}.{format}` | a page variant (`jpg` or `webp`; `variants::url`), cached the same way; 404 if that variant was not made, or not with this version |
 | `GET /healthz` | health check |

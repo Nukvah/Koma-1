@@ -8,14 +8,14 @@
 //! |---|---|
 //! | `pos:<book>` | the page reached (picture books) |
 //! | `epos:<book>` | `<chapter>:<block>` (EPUB) |
-//! | `dir:<series>`, `mode:<series>`, `shift:<series>`, `fit:<series>` | the reader's settings |
+//! | `dir:<series>`, `mode:<series>`, `shift:<series>`, `fit:<series>`, `bg:<series>` | the reader's settings |
 //! | `seen` | the tap zones were shown once |
-//! | `esize`, `ewidth`, `espace` | the EPUB reader's text size, width, spacing |
+//! | `esize`, `ewidth`, `espace`, `efont`, `epage`, `ejustify` | the EPUB reader's text size, width, spacing, font, page colour, justification |
 //! | `marked` | what the positions were before the books marked read or unread last, for Undo (written by the server only, [`crate::curate`]) |
 
 /// Keys for one book and its series, as the reader asks for them.
 pub fn reader_keys(book: i64, series: i64) -> Vec<String> {
-    let mut keys: Vec<String> = ["dir", "mode", "shift", "fit"]
+    let mut keys: Vec<String> = ["dir", "mode", "shift", "fit", "bg"]
         .iter()
         .map(|k| format!("{k}:{series}"))
         .collect();
@@ -31,16 +31,24 @@ pub fn epub_keys(book: i64) -> Vec<String> {
         "esize".into(),
         "ewidth".into(),
         "espace".into(),
+        "efont".into(),
+        "epage".into(),
+        "ejustify".into(),
     ]
 }
 
 /// Whether `key` may be kept, with `value`.
 pub fn allowed(key: &str, value: &str) -> bool {
     let key_ok = match key.split_once(':') {
-        None => matches!(key, "seen" | "esize" | "ewidth" | "espace"),
+        None => matches!(
+            key,
+            "seen" | "esize" | "ewidth" | "espace" | "efont" | "epage" | "ejustify"
+        ),
         Some((kind, id)) => {
-            matches!(kind, "pos" | "epos" | "dir" | "mode" | "shift" | "fit")
-                && !id.is_empty()
+            matches!(
+                kind,
+                "pos" | "epos" | "dir" | "mode" | "shift" | "fit" | "bg"
+            ) && !id.is_empty()
                 && id.len() <= 18
                 && id.bytes().all(|b| b.is_ascii_digit())
         }
@@ -98,6 +106,9 @@ mod tests {
         assert!(allowed("epos:12", "3:17"));
         assert!(allowed("dir:5", "rtl"));
         assert!(allowed("seen", "1"));
+        assert!(allowed("bg:5", "paper"));
+        assert!(allowed("epage", "sepia"));
+        assert!(allowed("ejustify", "1"));
         assert!(!allowed("pos:", "4"));
         assert!(!allowed("pos:x", "4"));
         assert!(!allowed("theme", "dark"));

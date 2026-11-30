@@ -7,11 +7,13 @@
 //! time.
 
 pub mod assets;
+pub mod epub;
 pub mod gate;
 pub mod icons;
 pub mod library;
 pub mod page;
 pub mod parts;
+pub mod reader;
 pub mod series;
 pub mod shell;
 pub mod theme;

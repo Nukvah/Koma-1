@@ -2079,6 +2079,16 @@ impl Catalog {
             .optional()
     }
 
+    /// An EPUB's chapters' lengths (bytes of their cleaned text), in
+    /// reading order.
+    pub fn chapter_lengths(&self, book_id: i64) -> Result<Vec<u64>, Error> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT length FROM chapters WHERE book_id = ?1 ORDER BY number")?;
+        let rows = stmt.query_map([book_id], |r| Ok(r.get::<_, i64>(0)?.max(0) as u64))?;
+        rows.collect()
+    }
+
     /// An EPUB's contents, in order.
     pub fn toc(&self, book_id: i64) -> Result<Vec<TocRow>, Error> {
         let mut stmt = self.conn.prepare_cached(

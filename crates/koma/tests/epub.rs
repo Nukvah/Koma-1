@@ -192,28 +192,41 @@ async fn epub_pages() {
         let (status, ch) = get(addr, &format!("/e/{one}/1"));
         assert_eq!(status, 200);
         assert!(ch.contains("content-security-policy: default-src 'none'; img-src 'self';"), "{ch}");
-        assert!(ch.contains("<main lang=\"en\"><h1 id=\"e-top\">Low Tide</h1>"));
-        assert!(ch.contains(&format!("href=\"{}\"", koma::html::epub_css_url())));
-        assert!(ch.contains(&format!("<script src=\"{}\"></script>", koma::html::epub_js_url())));
-        assert!(ch.contains("<title>1 · Low Tide · Saltwind 01 - The Harbor Fire · Koma-1</title>"));
-        assert!(ch.contains("<span>chapter 1 of 3</span>"));
-        assert!(ch.contains("<a class=l1 href=\"1\" aria-current=true>1 · Low Tide</a><a class=l1 href=\"2\">2 · The Night Ferry</a>"));
+        assert!(ch.contains("<main class=\"ep-text\" lang=\"en\"><p class=\"ep-eyebrow\">Chapter 1 of 3</p><h1 id=\"e-top\">Low Tide</h1>"), "{ch}");
+        assert!(ch.contains(&format!("href=\"{}\"", koma::ui::assets::css_url())));
         assert!(ch.contains(&format!(
-            "<nav class=chap aria-label=Chapters><a href=\"/s/{}\">‹ Saltwind</a>\
-             <a rel=next href=\"2\">2 · The Night Ferry ›</a></nav>",
-            series.id
+            "<script type=\"module\" src=\"{}\"></script>",
+            koma::ui::assets::epub_js_url()
         )));
+        // No inline script: the page's policy would refuse it.
+        assert!(!ch.contains("speculationrules"));
+        assert!(ch.contains("<title>1 · Low Tide · Saltwind 01 - The Harbor Fire · Koma-1</title>"), "{ch}");
+        // The text as it starts for every EPUB.
+        assert!(ch.contains(
+            "data-size=\"19\" data-font=\"serif\" data-width=\"medium\" data-space=\"normal\" data-page=\"night\""
+        ), "{ch}");
+        // The contents, this chapter marked.
+        assert!(ch.contains("<a class=\"ep-row l1\" href=\"1\" aria-current=\"page\">"), "{ch}");
+        assert!(ch.contains("<a class=\"ep-row l1\" href=\"2\">"), "{ch}");
+        // The dock: the series before the first chapter, the next one, a
+        // segment per chapter.
+        assert!(ch.contains(&format!(
+            "<a class=\"rd-turn\" href=\"/s/{}\" aria-label=\"Back to Saltwind\">",
+            series.id
+        )), "{ch}");
+        assert!(ch.contains("<a class=\"rd-turn\" rel=\"next\" href=\"2\" title=\"2 · The Night Ferry\">Ch 2"), "{ch}");
+        assert_eq!(ch.matches("data-len=").count(), 3);
         assert!(!ch.contains("steal"));
         let (_, ch2) = get(addr, &format!("/e/{one}/2"));
         assert!(!ch2.contains("steal") && ch2.contains("<p>Mirelle counted the boats.</p>"));
-        // The last chapter goes on to the next book; the last book's back
-        // to the series.
+        assert!(ch2.contains("<a class=\"ep-row l1 read\" href=\"1\">"), "{ch2}");
+        // The last chapter goes on to the end of the book.
         let (_, last) = get(addr, &format!("/e/{one}/3"));
         assert!(last.contains(&format!(
-            "<span class=end>end of Saltwind 01 - The Harbor Fire</span><a rel=next href=\"/e/{two}/1\">read Saltwind 02 - Ash on the Water ›</a>"
+            "<a class=\"rd-turn\" rel=\"next\" href=\"/r/{one}/end\">Finish"
         )), "{last}");
-        let (_, end) = get(addr, &format!("/e/{two}/2"));
-        assert!(end.contains(&format!("<a rel=next href=\"/s/{}\">back to Saltwind ›</a>", series.id)));
+        let (_, end) = get(addr, &format!("/r/{one}/end"));
+        assert!(end.contains(&format!("href=\"/e/{two}/1\" data-start>")), "{end}");
 
         assert_eq!(get(addr, &format!("/e/{one}/0")).0, 404);
         assert_eq!(get(addr, &format!("/e/{one}/4")).0, 404);
@@ -223,11 +236,9 @@ async fn epub_pages() {
         assert_eq!(status, 303);
         assert!(moved.contains(&format!("location: /e/{one}/1")));
 
-        for url in [koma::html::epub_css_url(), koma::html::epub_js_url()] {
-            let (status, asset) = get(addr, url);
-            assert_eq!(status, 200, "{url}");
-            assert!(asset.contains("immutable"));
-        }
+        let (status, asset) = get(addr, koma::ui::assets::epub_js_url());
+        assert_eq!(status, 200);
+        assert!(asset.contains("immutable"));
         let (_, file) = get(addr, &format!("/d/{one}"));
         assert!(file.contains("content-type: application/epub+zip"));
         // Search finds the book by its title, and links to the EPUB reader.

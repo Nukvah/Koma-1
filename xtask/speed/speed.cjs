@@ -105,11 +105,17 @@ try {
     await page.goto(series, { waitUntil: 'load' });
   }
 
-  // The reader: each turn timed from the key's own time to the frame
-  // after the new page is on screen.
+  // The reader: each turn (PageDown, the same in either direction) timed
+  // from the key's own time to the frame after the new page is on screen.
   await page.locator('a[href^="/r/"]').first().click();
   await page.waitForLoadState('load');
   await page.waitForTimeout(800);
+  // The tap zones shown on an account's first book (U wave 3-2): any key
+  // puts them away, and is not a turn.
+  if (await page.evaluate(() => document.body.classList.contains('hint'))) {
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(100);
+  }
   const turns = [];
   for (let i = 0; i < 10; i++) {
     const before = page.url();
@@ -133,7 +139,7 @@ try {
       }, { once: true });
     })).catch(() => -1);
     await page.waitForTimeout(50);
-    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('PageDown');
     const took = await done;
     if (took < 0) break;
     await page.waitForLoadState('load').catch(() => {});
@@ -148,6 +154,34 @@ try {
     say('reader: page turn', -1, 'no turn happened');
   }
   say('slowest interaction (Event Timing)', await page.evaluate(() => window.__slowest || 0).catch(() => 0), 'input to next paint, on the reader; 0: all under 16 ms');
+
+  // The reader's settings sheet (U wave 3-2): the key to the frame after
+  // the sheet is on screen. Then the end of the volume (U wave 3-3),
+  // opened from the reader.
+  if (new URL(page.url()).pathname.startsWith('/r/')) {
+    const done = page.evaluate(() => new Promise(resolve => {
+      addEventListener('keydown', e => {
+        const start = e.timeStamp;
+        const wait = () => {
+          const s = document.getElementById('rd-settings');
+          if (s && !s.hidden) requestAnimationFrame(() => resolve(performance.now() - start));
+          else if (performance.now() - start > 3000) resolve(-1);
+          else requestAnimationFrame(wait);
+        };
+        wait();
+      }, { once: true });
+    })).catch(() => -1);
+    await page.waitForTimeout(50);
+    await page.keyboard.press('o');
+    say('reader: settings sheet open', await done, 'key to the sheet on screen');
+    await page.keyboard.press('Escape');
+
+    const book = new URL(page.url()).pathname.split('/')[2];
+    const at = Date.now();
+    await page.goto(base + '/r/' + book + '/end', { waitUntil: 'load' });
+    const p = await paints();
+    say('end of the volume: first paint', p.origin + p.fcp - at, '/r/' + book + '/end');
+  }
 
   // The sign-in page (U wave 0-3), opened cold by someone not signed in:
   // its own context, without the sign-in proxy's header.
