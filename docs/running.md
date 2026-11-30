@@ -137,6 +137,11 @@ volumes:
 Build the image first with `docker build -t koma .`, then run
 `docker compose up -d` and open <http://localhost:8080>.
 
+Building the image takes minutes after every update: the release build
+optimises the whole program at once, on one CPU thread. For your own server,
+`docker build --build-arg PROFILE=local -t koma .` takes about half as long,
+for a binary a little larger and a little less tuned.
+
 ## Plain Docker
 
 ```sh
