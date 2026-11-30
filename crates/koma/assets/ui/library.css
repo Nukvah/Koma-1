@@ -1,0 +1,243 @@
+/* The library (src/ui/library.rs; docs/UI/Afterglow.html, library/Table.html,
+ * library/Phone.html). */
+
+/* The heading: name and count, the pills, the sort, the switch. */
+.lib-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 8px 0 22px;
+}
+.lib-title { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+.lib-title h1 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+.crumb { color: var(--dim); font-size: 18px; font-weight: 600; white-space: nowrap; }
+.crumb:hover { color: var(--text); }
+.pill .i { width: 16px; height: 16px; }
+.seg > a { display: inline-flex; align-items: center; gap: 6px; }
+.seg .i { width: 16px; height: 16px; }
+
+/* The sort: a menu under its pill, without a script. */
+.drop { position: relative; }
+.drop > summary { list-style: none; cursor: pointer; }
+.drop > summary::-webkit-details-marker { display: none; }
+.drop[open] > summary { background: var(--raised); }
+.drop-menu {
+  position: absolute;
+  z-index: 6;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 200px;
+  padding: 6px;
+  border-radius: var(--r-card);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, .4);
+}
+.drop-menu .menu-item { white-space: nowrap; }
+.drop-menu [aria-current] { color: var(--accent); font-weight: 600; }
+
+/* The libraries as pills: a phone's, where the sidebar is a drawer. */
+.lib-pills { display: none; }
+
+/* The grid of covers. */
+.covers {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+  gap: 28px 20px;
+  padding-top: 12px; /* room for the stacks' covers behind */
+}
+.tile { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.tile-text { display: flex; flex-direction: column; min-width: 0; }
+.tile-text b {
+  font-weight: 600;
+  line-height: 1.25;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.tile-text .dim { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile:hover b { color: color-mix(in srgb, var(--accent), var(--text) 35%); }
+
+/* A cover: its colour and name until the picture is in, a tag, a strip. */
+.cover {
+  position: relative;
+  display: block;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--r-cover);
+  overflow: hidden;
+  background: var(--c, var(--raised));
+  transition: transform .15s ease;
+}
+.tile:hover .cover { transform: translateY(-3px); }
+.cover.done { opacity: .4; }
+.tile:hover .cover.done { opacity: .75; }
+.cover-name {
+  position: absolute;
+  inset: auto 12px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, .78);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+.cover picture,
+.cover img { position: absolute; inset: 0; width: 100%; height: 100%; }
+.cover img { object-fit: cover; }
+.cover .tag { position: absolute; top: 8px; right: 8px; }
+.strip {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  background: rgba(0, 0, 0, .4);
+}
+.strip::before {
+  content: "";
+  display: block;
+  height: 100%;
+  width: calc(var(--p, 0) * 1%);
+  background: var(--accent);
+}
+
+/* A collection: its first cover over two more behind it. */
+.stack { position: relative; display: block; aspect-ratio: 2 / 3; }
+.stack > span { position: absolute; border-radius: var(--r-cover); background: var(--c); }
+.stack-back { inset: 0 14px 10px; transform: translateY(-12px); filter: brightness(.7); }
+.stack-mid { inset: 0 7px 5px; transform: translateY(-6px); filter: brightness(.85); }
+.stack > .cover { position: absolute; inset: 0; }
+.stack .stack-count { top: auto; right: auto; left: 10px; bottom: 10px; }
+.stack .cover-name { display: none; }
+
+/* The table. */
+.table-wrap { overflow-x: auto; border-radius: var(--r-card-l); background: var(--surface); }
+.lib-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.lib-table caption { caption-side: bottom; text-align: left; padding: 12px 18px; font-size: 12px; }
+.lib-table th,
+.lib-table td { padding: 10px 14px; text-align: left; vertical-align: middle; }
+.lib-table th {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dim);
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line);
+}
+.lib-table th a:hover,
+.lib-table th[aria-sort] { color: var(--text); }
+.lib-table .arrow { margin-left: 4px; color: var(--accent); }
+.lib-table tbody tr + tr td { border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
+.lib-table tbody tr:hover { background: color-mix(in srgb, var(--raised) 70%, transparent); }
+.lib-table tr.done .row-title { color: var(--dim); }
+.lib-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.lib-table td:not(:first-child) { color: color-mix(in srgb, var(--text) 82%, var(--dim)); }
+.lib-table td a:hover { color: var(--accent); }
+.nowrap { white-space: nowrap; }
+.row-title { display: flex; align-items: center; gap: 12px; font-weight: 600; min-width: 180px; }
+.mini {
+  position: relative;
+  flex: none;
+  width: 28px;
+  aspect-ratio: 2 / 3;
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--c);
+}
+.mini picture,
+.mini img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.how-far { display: inline-flex; align-items: center; gap: 10px; white-space: nowrap; font-size: 13px; }
+.how-far .bar { width: 72px; }
+
+/* Previous and next. */
+.pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 24px;
+  font-size: 13px;
+}
+.pager .btn { height: 38px; padding: 0 14px; }
+.pager .i { width: 16px; height: 16px; }
+
+/* The sidebar's card: what the worker is busy with. */
+.ingest {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface) 80%, var(--bg));
+  font-size: 12px;
+  color: var(--dim);
+}
+.ingest:hover { background: var(--surface); }
+.ingest b { color: var(--text); font-weight: 600; }
+.ingest-bar {
+  position: relative;
+  height: 3px;
+  margin-top: 6px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+.ingest-bar::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 40%;
+  border-radius: 3px;
+  background: var(--accent);
+  animation: ingest 1.6s ease-in-out infinite;
+}
+@keyframes ingest {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+
+/* A tablet held upright, or a narrow window: three or four covers across
+ * beside the sidebar. */
+@media (min-width: 721px) and (max-width: 1100px) {
+  .covers { grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 24px 16px; }
+}
+
+/* A phone: the libraries as pills, three covers across, the table's main
+ * columns. */
+@media (max-width: 720px) {
+  .lib-pills {
+    display: flex;
+    gap: 8px;
+    margin: 0 -16px 18px;
+    padding: 0 16px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .lib-pills .pill { flex: none; }
+  .lib-head { gap: 10px; margin: 0 0 16px; }
+  /* Name and switch on one line; pills and sort on the next. */
+  .lib-title { flex: 1 1 auto; }
+  .lib-title h1 { font-size: 24px; }
+  .lib-head > .grow { display: none; }
+  .lib-head > .seg { order: 1; }
+  .lib-head > .pills { order: 2; flex: 1 1 auto; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .lib-head > .drop { order: 3; margin-left: auto; }
+  .seg span { display: none; }
+  .covers { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 12px; }
+  .tile { gap: 8px; }
+  .tile-text b { font-size: 13px; }
+  .tile-text .dim { display: none; }
+  .cover .tag { top: 6px; right: 6px; font-size: 10px; padding: 3px 6px; }
+  .stack .stack-count { top: auto; right: auto; left: 6px; bottom: 6px; }
+  .cover-name { inset: auto 8px 10px; font-size: 11px; }
+  .lib-table .opt { display: none; }
+  .row-title { min-width: 0; }
+}

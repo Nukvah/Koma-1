@@ -246,6 +246,11 @@ button.avatar:hover { box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--accent); 
 .theme-mini .m-cards span { flex: 1; }
 .theme-mini .m-accent { height: 4px; width: 60%; background: var(--accent); }
 
+/* A tablet held upright, or a narrow window: less margin beside the sidebar. */
+@media (min-width: 721px) and (max-width: 1100px) {
+  .main { padding: 20px 24px 72px; }
+}
+
 /* A phone: the sidebar is a drawer behind the menu button. */
 @media (max-width: 720px) {
   .main { padding: 12px 16px 56px; }

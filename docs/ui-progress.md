@@ -17,7 +17,7 @@ adds them to the browser speed run (`xtask/speed/speed.cjs`).
 | 0-1 | Groundwork: templates checked at compile time, one token stylesheet with the six themes, the three fonts bundled (content-addressed, preloaded), one icon set, hover prefetch (Speculation Rules) | — | done |
 | 0-2 | The shell: sidebar, top bar, user menu with the theme picker; the components (buttons, pills, chips, cards, sheets, floating action bar, undo note, empty and error state cards) | the theme kept on the account, written into the page (no flash) | done |
 | 0-3 | Sign in, first start (both steps), sign-in link; the dead-link and not-allowed pages | — | done |
-| 1-1 | Library: sidebar with libraries and counts, ingest card, filter pills, sort, grid/table switch, covers with progress strip and NEW/READ tags; the table | — | to do |
+| 1-1 | Library: sidebar with libraries and counts, ingest card, filter pills, sort, grid/table switch, covers with progress strip and NEW/READ tags; the table | — | done |
 | 1-2 | Hero banner with Read on (R), "Also reading", Recent | a colour per cover, taken once by the worker (catalogue schema bump, backfilled) | to do |
 | 1-3 | Collections as stacks; one collection | — | to do |
 | 2-1 | Series page: banner, chips, summary with More, volume grid, current volume ringed, a download per volume, order switch, More by the author | — | to do |
@@ -68,5 +68,20 @@ adds them to the browser speed run (`xtask/speed/speed.cjs`).
   so the link page sets a password and says a passkey can be added in the
   account. Open: build it (the link would authorise making the passkey),
   with the account page in wave 5-1.
+- **Library tags and filters** (wave 1-1): a series is *Reading* once a
+  book of it is begun and not all are finished; its tag is how far the book
+  read last is (or "n read" when every book begun is finished), *READ* when
+  every book is finished (dimmed), *NEW* when nothing is read and a book of
+  it came in within 14 days. *Unread* is nothing read. The positions are the
+  account's, read once per page.
+- **Collections as stacks only when browsing** (wave 1-1): the grid shows a
+  library's collections first only for All by title; another filter or sort
+  lists every series, its collection named under it, and the table always
+  does (with a Collection column). Collections get their own pages in 1-3.
+- **The grid scrolls on, the table has pages:** the grid comes in chunks of
+  60 (whole rows at 2 to 6, 10 and 12 across), appended by the library's
+  script, with the cover-dropping camera of the prototype; without the
+  script the chunks are pages. The table has 50 rows a page with Previous
+  and Next, as drawn.
 - **Designs asked for when needed:** organising many at once and browsing a
   cosplay library get design pages from the owner when wave 6-0 is reached.

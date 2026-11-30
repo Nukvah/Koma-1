@@ -477,6 +477,8 @@ pub struct SeriesRow {
     pub pages: i64,
     /// Unix seconds: when its first book was first seen.
     pub added: i64,
+    /// Unix seconds: when its newest book was first seen.
+    pub latest: i64,
     /// Its first two authors, then its first three genres, comma-separated.
     pub authors: String,
     pub genres: String,
@@ -1220,6 +1222,17 @@ impl Catalog {
             .query_row("SELECT COUNT(*) FROM jobs", [], |r| r.get(0))
     }
 
+    /// What the worker has waiting or running, by kind (`index`,
+    /// `variants`): how many, and the path of the oldest.
+    pub fn job_summary(&self) -> Result<Vec<(String, i64, String)>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT kind, COUNT(*), (SELECT path FROM jobs j WHERE j.kind = jobs.kind ORDER BY id LIMIT 1)
+             FROM jobs GROUP BY kind ORDER BY kind",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        rows.collect()
+    }
+
     /// Files the last scan could not read, with the reason.
     pub fn errors(&self) -> Result<Vec<(String, String)>, Error> {
         let mut stmt = self
@@ -1713,9 +1726,10 @@ impl Catalog {
             // order (series_names): no sort of every name through the
             // natsort collation on each request.
             "WITH b AS MATERIALIZED (
-                 SELECT series_id, COUNT(*) AS n, SUM(page_count) AS pages, MIN(added) AS added
+                 SELECT series_id, COUNT(*) AS n, SUM(page_count) AS pages, MIN(added) AS added,
+                        MAX(added) AS latest
                  FROM books WHERE gone IS NULL GROUP BY series_id)
-             SELECT s.id, s.path, s.name, b.n, b.pages, b.added
+             SELECT s.id, s.path, s.name, b.n, b.pages, b.added, b.latest
              FROM series s JOIN b ON b.series_id = s.id
              WHERE s.library = ?1 AND (?2 IS NULL OR s.collection = ?2)
              ORDER BY s.name COLLATE natsort, s.path COLLATE natsort",
@@ -1730,6 +1744,7 @@ impl Catalog {
                 books: r.get(3)?,
                 pages: r.get(4)?,
                 added: r.get(5)?,
+                latest: r.get(6)?,
                 authors: String::new(),
                 genres: String::new(),
             })
@@ -1737,26 +1752,47 @@ impl Catalog {
         rows.collect()
     }
 
+    /// The books among `ids` that are present, as `(id, series id, pages,
+    /// path)`: what a reading position needs to say how far it is.
+    pub fn books_brief(&self, ids: &[i64]) -> Result<Vec<(i64, i64, i64, String)>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, series_id, page_count, path FROM books WHERE id = ?1 AND gone IS NULL",
+        )?;
+        let mut out = Vec::with_capacity(ids.len());
+        for &id in ids {
+            if let Some(row) = stmt
+                .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+                .optional()?
+            {
+                out.push(row);
+            }
+        }
+        Ok(out)
+    }
+
     /// Fills in each row's first two authors and first three genres.
     pub fn series_terms(&self, rows: &mut [SeriesRow]) -> Result<(), Error> {
+        for row in rows {
+            (row.authors, row.genres) = self.terms(row.series.id)?;
+        }
+        Ok(())
+    }
+
+    /// A series' first two authors and first three genres, each
+    /// comma-separated.
+    pub fn terms(&self, series_id: i64) -> Result<(String, String), Error> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT t.name FROM book_terms t JOIN books b ON b.id = t.book_id
              WHERE b.series_id = ?1 AND b.gone IS NULL AND t.kind = ?2
              GROUP BY t.name ORDER BY MIN(t.pos), t.name LIMIT ?3",
         )?;
-        for row in rows {
-            let mut list = |kind: &str, limit: i64| -> Result<String, Error> {
-                let names = stmt
-                    .query_map(params![row.series.id, kind, limit], |r| {
-                        r.get::<_, String>(0)
-                    })?
-                    .collect::<Result<Vec<_>, _>>()?;
-                Ok(names.join(", "))
-            };
-            row.authors = list("author", 2)?;
-            row.genres = list("genre", 3)?;
-        }
-        Ok(())
+        let mut list = |kind: &str, limit: i64| -> Result<String, Error> {
+            let names = stmt
+                .query_map(params![series_id, kind, limit], |r| r.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(names.join(", "))
+        };
+        Ok((list("author", 2)?, list("genre", 3)?))
     }
 
     /// The collections of a library, as `(name, series, books, first

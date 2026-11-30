@@ -5,7 +5,9 @@
 //!
 //! `/?theme=paper` shows another theme; `/signin`, `/signin-wrong`,
 //! `/setup`, `/first`, `/join`, `/dead` and `/refusal` the pages before the
-//! library. Nothing here is a real page.
+//! library; `/l/manga` the library (`?view=table`, `?show=reading`,
+//! `?sort=-added`, `?theme=` as on the real page). Nothing here is a real
+//! page.
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -110,6 +112,175 @@ fn gallery(theme: Theme) -> String {
     .into_string()
 }
 
+/// Made-up series for the library.
+const SERIES: [(&str, Option<&str>, &str, &str); 14] = [
+    (
+        "Blue Hour Courier",
+        Some("Moonforge"),
+        "Mirelle Osk",
+        "Drama, Mystery",
+    ),
+    ("Ember Cartography", None, "Bram Tellis", "Adventure"),
+    (
+        "Glass Orchard",
+        Some("Starfall Press"),
+        "Sena Rowe",
+        "Romance",
+    ),
+    (
+        "Harbor of Lanterns",
+        Some("Moonforge"),
+        "Mirelle Osk",
+        "Drama, Slice of life",
+    ),
+    (
+        "Iron Petal",
+        Some("Night picks"),
+        "Kade Imura, Lio Fenn",
+        "Action",
+    ),
+    (
+        "Lantern Tower",
+        Some("Night picks"),
+        "Hale Ide",
+        "Horror, Mystery",
+    ),
+    ("Moth & Meridian", None, "Yuna Tam", "Fantasy"),
+    (
+        "Paper Moon Shrine",
+        Some("Moonforge"),
+        "Mirelle Osk",
+        "Fantasy, Drama",
+    ),
+    ("Saltwind Academy", None, "Noa Kiri", "School, Comedy"),
+    ("Signal Fox", Some("Moonforge"), "Bram Tellis", "Sci-fi"),
+    (
+        "The Ninth Kitchen",
+        Some("Starfall Press"),
+        "Sena Rowe",
+        "Cooking",
+    ),
+    ("Tidewater Saints", None, "Orla Venn", "Drama"),
+    ("Velvet Static", None, "Pim Arden", "Music"),
+    ("Winter Ledger", None, "Ivo Marsh", "Mystery"),
+];
+
+fn library_page(theme: Theme, query: &str) -> Option<String> {
+    use koma::ui::library::{Ask, Entry, Ingest, Reading, Shelf, Tile, shelf};
+    let ask = Ask::parse(|k| {
+        query.split('&').find_map(|p| {
+            let (a, b) = p.split_once('=')?;
+            (a == k && k != "theme").then(|| b.replace("%20", " "))
+        })
+    })?;
+    let me = Viewer {
+        id: 1,
+        name: "mirelle".into(),
+        role: Role::Admin,
+        session: None,
+        owners: Default::default(),
+        theme,
+        follow: false,
+    };
+    let libraries = [
+        Library::from_folder("manga", 0, 214),
+        Library::from_folder("comics", 1, 58),
+        Library::from_folder("webtoon", 2, 31),
+        Library::from_folder("cosplay", 3, 12),
+    ];
+    let now = koma::accounts::now();
+    let states = [
+        Reading::At {
+            percent: Some(81),
+            done: 3,
+        },
+        Reading::Unread { new: false },
+        Reading::Unread { new: true },
+        Reading::At {
+            percent: Some(57),
+            done: 6,
+        },
+        Reading::Unread { new: true },
+        Reading::Done,
+        Reading::At {
+            percent: Some(22),
+            done: 1,
+        },
+        Reading::At {
+            percent: Some(34),
+            done: 8,
+        },
+        Reading::Unread { new: false },
+        Reading::Unread { new: false },
+        Reading::Done,
+        Reading::Unread { new: false },
+        Reading::At {
+            percent: None,
+            done: 2,
+        },
+        Reading::Unread { new: false },
+    ];
+    let mut entries: Vec<Entry> = SERIES
+        .iter()
+        .zip(states)
+        .enumerate()
+        .map(
+            |(i, (&(name, collection, authors, genres), reading))| Entry {
+                id: i as i64 + 1,
+                name: name.into(),
+                collection: collection.map(str::to_owned),
+                books: 3 + (i as i64 * 7) % 19,
+                pages: 580 + (i as i64 * 397) % 3500,
+                added: now - (i as i64 * 37 % 400) * 86_400,
+                authors: authors.into(),
+                genres: genres.into(),
+                reading,
+                read_at: if matches!(reading, Reading::Unread { .. }) {
+                    0
+                } else {
+                    now - i as i64 * 3600
+                },
+                cover: None,
+            },
+        )
+        .collect();
+    entries.retain(|e| ask.filter.keeps(e.reading));
+    if let Some(c) = &ask.collection {
+        entries.retain(|e| e.collection.as_deref() == Some(c));
+    }
+    let series = entries.len();
+    ask.sort.apply(&mut entries);
+    let mut tiles = Vec::new();
+    if ask.stacks() {
+        for (name, n) in [("Moonforge", 4), ("Night picks", 2), ("Starfall Press", 2)] {
+            tiles.push(Tile::Collection {
+                name: name.into(),
+                series: n,
+                books: n * 9,
+                cover: None,
+            });
+        }
+        entries.retain(|e| e.collection.is_none());
+    }
+    tiles.extend(entries.into_iter().map(Tile::Series));
+    let ingest = [Ingest {
+        what: "Adding to",
+        count: 3,
+        library: "Webtoon".into(),
+    }];
+    Some(shelf(&Shelf {
+        me: &me,
+        libraries: &libraries,
+        library: &libraries[0],
+        ask: &ask,
+        total: tiles.len(),
+        tiles: &tiles,
+        series,
+        ingest: &ingest,
+        notice: None,
+    }))
+}
+
 /// The pages before the library, by path.
 fn gate_page(path: &str) -> Option<String> {
     use koma::ui::gate;
@@ -169,6 +340,18 @@ fn main() {
                 "text/javascript; charset=utf-8",
                 koma::pages::ACCOUNT_JS.as_bytes().to_vec(),
             )
+        } else if let Some(lib) = (path == "/l/manga")
+            .then(|| {
+                let theme = query
+                    .split('&')
+                    .find_map(|p| p.strip_prefix("theme="))
+                    .and_then(Theme::parse)
+                    .unwrap_or_default();
+                library_page(theme, query)
+            })
+            .flatten()
+        {
+            ("200 OK", "text/html; charset=utf-8", lib.into_bytes())
         } else if let Some(gate) = gate_page(path) {
             ("200 OK", "text/html; charset=utf-8", gate.into_bytes())
         } else if path == "/" {

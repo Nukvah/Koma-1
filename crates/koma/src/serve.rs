@@ -53,7 +53,7 @@ use crate::blobs::BlobStore;
 use crate::catalog::{self, Catalog};
 use crate::cli::Paths;
 use crate::libraries::{self, Library};
-use crate::{admin, auth, curate, download, html, kept, log, signal, variants};
+use crate::{admin, auth, curate, download, html, kept, log, signal, ui, variants};
 
 /// What every request handler shares. Cheap to clone.
 #[derive(Clone)]
@@ -337,14 +337,16 @@ async fn healthz() -> impl IntoResponse {
     ([(CACHE_CONTROL, "no-store")], "ok\n")
 }
 
-/// `GET /`: the default library, or the first one if every series is in a
-/// library folder. `?c=<collection>` and `?page=<n>` as for [`named_library`].
+/// `GET /`: the first library with something in it (the default library
+/// first), as [`named_library`] shows it.
 async fn library(
     State(state): State<AppState>,
     Extension(me): Extension<Viewer>,
     RawQuery(query): RawQuery,
 ) -> Result<Response, Failure> {
+    let ask = ask_of(query.as_deref())?;
     let notice = guest_notice(&state, &me).await?;
+    let reading = reading_of(&state, &me).await?;
     let admin = me.is_admin();
     let page = state
         .query(move |c| {
@@ -355,7 +357,7 @@ async fn library(
                 if admin && Library::all(c.library_keys()?, &c.library_settings()?).is_empty() {
                     return Ok(None);
                 }
-                return Ok(Some(Ok(Html(html::empty(&me.me())))));
+                return Ok(Some(Ok(Html(ui::library::no_library(&me)))));
             }
             // The first library with something in it; if none has, the
             // page that adds files to the first.
@@ -363,23 +365,35 @@ async fn library(
             if let Some(add) = add_instead(&me, &libraries[at]) {
                 return Ok(Some(Err(add)));
             }
-            shelf(c, &me, &libraries, at, query.as_deref()).map(|h| Some(Ok(h)))
+            shelf(c, &me, &libraries, at, &ask, &reading, notice.as_deref()).map(|h| Some(Ok(h)))
         })
         .await;
     let page = match page {
         Err(Failure::NotScanned) if admin => None,
         other => other?,
     };
-    let page = match page {
-        None => return Ok(crate::auth::see_other("/libraries/new")),
-        Some(Err(add)) => return Ok(add),
-        Some(Ok(page)) => page,
-    };
-    Ok(match notice {
-        Some(n) => Html(html::with_notice(page.0, &n)),
-        None => page,
-    }
-    .into_response())
+    Ok(match page {
+        None => crate::auth::see_other("/libraries/new"),
+        Some(Err(add)) => add,
+        Some(Ok(page)) => page.into_response(),
+    })
+}
+
+/// What a library page asks for (see [`ui::library::Ask`]); a value it
+/// does not have is no page.
+fn ask_of(query: Option<&str>) -> Result<ui::library::Ask, Failure> {
+    ui::library::Ask::parse(|k| query_value(query, k)).ok_or(Failure::NotFound)
+}
+
+/// The account's reading positions: `(book, EPUB, page or chapter, when)`.
+async fn reading_of(
+    state: &AppState,
+    me: &Viewer,
+) -> Result<std::sync::Arc<Vec<(i64, bool, i64, i64)>>, Failure> {
+    let id = me.id;
+    Ok(std::sync::Arc::new(
+        state.accounts(move |a| Ok(a.reading(id)?)).await?,
+    ))
 }
 
 /// For a guest whose private libraries went to the trash when it was made
@@ -393,15 +407,19 @@ pub(crate) async fn guest_notice(state: &AppState, me: &Viewer) -> Result<Option
     Ok(d.and_then(|d| crate::pages::demotion_notice(&d, crate::accounts::now())))
 }
 
-/// `GET /l/<folder>`: one library: its collections as stacks, then its
-/// series. `?c=<collection>` shows one collection's series; `?page=<n>` the
-/// `n`th page of cards.
+/// `GET /l/<folder>`: one library, as a grid of covers (its collections as
+/// stacks first, then its own series) or a table. `?c=<collection>` shows
+/// one collection's series; `view=table`, `show=reading|unread`,
+/// `sort=[-]<key>` and `page=<n>` as [`ui::library::Ask`] has them.
 async fn named_library(
     State(state): State<AppState>,
     Extension(me): Extension<Viewer>,
     UrlPath(folder): UrlPath<String>,
     RawQuery(query): RawQuery,
 ) -> Result<Response, Failure> {
+    let ask = ask_of(query.as_deref())?;
+    let notice = guest_notice(&state, &me).await?;
+    let reading = reading_of(&state, &me).await?;
     state
         .query(move |c| {
             let libraries = libraries_for(c, &me)?;
@@ -412,7 +430,7 @@ async fn named_library(
             if let Some(add) = add_instead(&me, &libraries[at]) {
                 return Ok(add);
             }
-            Ok(shelf(c, &me, &libraries, at, query.as_deref())?.into_response())
+            Ok(shelf(c, &me, &libraries, at, &ask, &reading, notice.as_deref())?.into_response())
         })
         .await
 }
@@ -428,166 +446,130 @@ fn add_instead(me: &Viewer, library: &Library) -> Option<Response> {
     })
 }
 
-/// The cards of one library page, with covers looked up only for the cards
-/// on that page.
+/// One page of a library: every series of it (or of one collection) with
+/// how far the account is, filtered and sorted; then covers, authors and
+/// genres looked up only for what the page shows.
 fn shelf(
     c: &Catalog,
     me: &Viewer,
     libraries: &[Library],
     at: usize,
-    query: Option<&str>,
+    ask: &ui::library::Ask,
+    reading: &[(i64, bool, i64, i64)],
+    notice: Option<&str>,
 ) -> Result<Html<String>, Failure> {
+    use std::collections::HashMap;
+    use ui::library::{Entry, Reading, Tile};
     let library = &libraries[at];
-    let collection = query_value(query, "c");
-    let page = match query_value(query, "page") {
-        None => 1,
-        Some(p) => p
-            .parse::<usize>()
-            .ok()
-            .filter(|&p| p > 0)
-            .ok_or(Failure::NotFound)?,
-    };
-    if let Some(view) = query_value(query, "view") {
-        if view != "table" {
-            return Err(Failure::NotFound);
-        }
-        return table(
-            c,
-            me,
-            libraries,
-            library,
-            collection.as_deref(),
-            page,
-            query,
-        );
-    }
     let collections = c.collections(&library.folder)?;
-    let names: Vec<String> = collections.iter().map(|(n, ..)| n.clone()).collect();
-    let per = html::PER_PAGE;
-    let start = (page - 1) * per;
-    let mut items = Vec::new();
-    let total = match collection.as_deref() {
-        // One collection: its series.
-        Some(name) => {
-            if !names.iter().any(|n| n == name) {
-                return Err(Failure::NotFound);
-            }
-            let (series, total) = c.shelf_series(&library.folder, name, start, per)?;
-            for (s, books) in series {
-                items.push(html::Item::Series {
-                    cover: series_cover(c, s.id)?,
-                    series: s,
-                    books,
-                });
-            }
-            total
-        }
-        // The library: its collections first, then the series in none.
-        None => {
-            for (name, series, books, first) in collections.iter().skip(start).take(per) {
-                items.push(html::Item::Collection {
-                    name: name.clone(),
-                    series: *series,
-                    books: *books,
-                    cover: series_cover(c, *first)?,
-                });
-            }
-            let skip = start.saturating_sub(collections.len());
-            let room = per - items.len();
-            let (series, lone) = c.shelf_series(&library.folder, "", skip, room)?;
-            for (s, books) in series {
-                items.push(html::Item::Series {
-                    cover: series_cover(c, s.id)?,
-                    series: s,
-                    books,
-                });
-            }
-            collections.len() + lone
-        }
-    };
-    if start >= total && page > 1 {
-        return Err(Failure::NotFound);
-    }
-    Ok(Html(html::library(&html::Shelf {
-        libraries,
-        library,
-        collections: &names,
-        collection: collection.as_deref(),
-        items: &items,
-        page,
-        total,
-        me: &me.me(),
-    })))
-}
-
-/// A library (or one collection) as a sortable table: `?view=table`,
-/// `&sort=<column>` (`-<column>` reversed), `&page=<n>`.
-fn table(
-    c: &Catalog,
-    me: &Viewer,
-    libraries: &[Library],
-    library: &Library,
-    collection: Option<&str>,
-    page: usize,
-    query: Option<&str>,
-) -> Result<Html<String>, Failure> {
-    let sort = match query_value(query, "sort") {
-        None => (html::SortKey::Title, false),
-        Some(s) => html::SortKey::parse(&s).ok_or(Failure::NotFound)?,
-    };
-    let collections = collections_of(c, &library.folder)?;
-    if let Some(name) = collection
-        && !collections.iter().any(|x| x == name)
+    if let Some(name) = &ask.collection
+        && !collections.iter().any(|(n, ..)| n == name)
     {
         return Err(Failure::NotFound);
     }
-    let mut rows = c.series_rows(&library.folder, collection)?;
-    // People and genres only where they are needed: every row to sort by
-    // author, else the rows shown.
-    if sort.0 == html::SortKey::Author {
+    let mut rows = c.series_rows(&library.folder, ask.collection.as_deref())?;
+    if ask.sort.key.needs_terms() {
         c.series_terms(&mut rows)?;
     }
-    // Rows come in natural order of names: a stable sort keeps it for ties.
-    use crate::natsort::compare_paths;
-    match sort.0 {
-        html::SortKey::Title => {}
-        // Series with no author last.
-        html::SortKey::Author => rows.sort_by(|a, b| {
-            a.authors
-                .is_empty()
-                .cmp(&b.authors.is_empty())
-                .then_with(|| compare_paths(&a.authors, &b.authors))
-        }),
-        html::SortKey::Books => rows.sort_by_key(|r| r.books),
-        html::SortKey::Pages => rows.sort_by_key(|r| r.pages),
-        html::SortKey::Added => rows.sort_by_key(|r| r.added),
+
+    // How far the account is in each series: its positions, by series.
+    let ids: Vec<i64> = reading.iter().map(|r| r.0).collect();
+    let when: HashMap<i64, (i64, i64)> = reading.iter().map(|r| (r.0, (r.2, r.3))).collect();
+    let mut positions: HashMap<i64, Vec<(i64, i64, i64)>> = HashMap::new();
+    if !ids.is_empty() {
+        for (book, series, pages, _) in c.books_brief(&ids)? {
+            if let Some(&(at, t)) = when.get(&book) {
+                positions.entry(series).or_default().push((at, pages, t));
+            }
+        }
     }
-    if sort.1 {
-        rows.reverse();
-    }
-    let start = (page - 1) * html::TABLE_PER_PAGE;
-    if start >= rows.len() && page > 1 {
+    let now = crate::accounts::now();
+    let series = rows.len();
+    let mut entries: Vec<Entry> = rows
+        .into_iter()
+        .map(|r| {
+            let p = positions.get(&r.series.id).map_or(&[][..], Vec::as_slice);
+            Entry {
+                id: r.series.id,
+                collection: libraries::collection_of(&r.series.path).map(str::to_owned),
+                name: r.series.name,
+                books: r.books,
+                pages: r.pages,
+                added: r.added,
+                authors: r.authors,
+                genres: r.genres,
+                reading: Reading::of(r.books, r.latest, now, p),
+                read_at: p.iter().map(|x| x.2).max().unwrap_or(0),
+                cover: None,
+            }
+        })
+        .collect();
+    entries.retain(|e| ask.filter.keeps(e.reading));
+    ask.sort.apply(&mut entries);
+
+    // Browsing it all by title: the collections as stacks, then the series
+    // in none.
+    let stacks: Vec<_> = if ask.stacks() {
+        entries.retain(|e| e.collection.is_none());
+        collections
+    } else {
+        Vec::new()
+    };
+    let total = stacks.len() + entries.len();
+    let skip = ((ask.page - 1) * ask.per_page()).saturating_sub(stacks.len());
+    let per = ask.per_page();
+    let start = (ask.page - 1) * per;
+    if start >= total && ask.page > 1 {
         return Err(Failure::NotFound);
     }
-    let mut shown: Vec<_> = rows
-        .iter()
-        .skip(start)
-        .take(html::TABLE_PER_PAGE)
-        .cloned()
-        .collect();
-    if sort.0 != html::SortKey::Author {
-        c.series_terms(&mut shown)?;
+    let mut tiles = Vec::with_capacity(per);
+    for (name, series, books, first) in stacks.into_iter().skip(start).take(per) {
+        tiles.push(Tile::Collection {
+            cover: series_cover(c, first)?,
+            name,
+            series,
+            books,
+        });
     }
-    Ok(Html(html::table(&html::Table {
+    let room = per - tiles.len();
+    let table = ask.view == ui::library::View::Table;
+    for mut e in entries.into_iter().skip(skip).take(room) {
+        e.cover = series_cover(c, e.id)?;
+        if table && !ask.sort.key.needs_terms() {
+            (e.authors, e.genres) = c.terms(e.id)?;
+        }
+        tiles.push(Tile::Series(e));
+    }
+
+    // What the worker is busy with, in the libraries the account sees.
+    let mut ingest = Vec::new();
+    if me.role != crate::accounts::Role::Guest {
+        for (kind, count, path) in c.job_summary()? {
+            let folder = libraries::library_of(&path);
+            if let Some(l) = libraries.iter().find(|l| l.folder == folder) {
+                ingest.push(ui::library::Ingest {
+                    what: if kind == "index" {
+                        "Adding to"
+                    } else {
+                        "Preparing pages in"
+                    },
+                    count,
+                    library: l.name.clone(),
+                });
+            }
+        }
+    }
+
+    Ok(Html(ui::library::shelf(&ui::library::Shelf {
+        me,
         libraries,
         library,
-        collections: &collections,
-        collection,
-        rows: &shown,
-        sort,
-        page,
-        total: rows.len(),
-        me: &me.me(),
+        ask,
+        tiles: &tiles,
+        total,
+        series,
+        ingest: &ingest,
+        notice,
     })))
 }
 

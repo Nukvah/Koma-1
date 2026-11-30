@@ -214,10 +214,7 @@ async fn readers_are_refused_and_accounts_stay_apart() {
         assert_eq!(get(addr, "/setup", "").status, 303);
         let home = get(addr, "/", &mirelle);
         assert_eq!(home.status, 200);
-        assert!(
-            home.body
-                .contains("<span class=\"role admin\">admin</span>")
-        );
+        assert!(home.body.contains("<span class=\"dim\">Admin</span>"));
 
         // The admin adds bram, who starts as a guest; bram chooses a password
         // through the link.
@@ -259,7 +256,9 @@ async fn readers_are_refused_and_accounts_stay_apart() {
         };
         let m = shelf(&mirelle);
         let b = shelf(&bram);
-        assert!(m.contains("Moonforge") && m.contains("Starfall") && m.contains("// only yours"));
+        assert!(
+            m.contains("Moonforge") && m.contains("Starfall") && m.contains(">Sketchbooks</span>")
+        );
         assert!(!m.contains("Harbor Lights") && !m.contains("Quiet Orbit") && !m.contains("Notes"));
         assert!(b.contains("Harbor Lights") && b.contains("Quiet Orbit") && b.contains("Starfall"));
         assert!(!b.contains("Moonforge") && !b.contains("Sketchbooks"));
@@ -555,12 +554,12 @@ async fn a_sign_in_proxy_is_believed_only_from_its_address() {
         // The first name is the admin; the next a guest.
         let r = request(addr, "GET", "/", "", "Remote-User: Mirelle\r\n", "");
         assert_eq!(r.status, 200);
-        assert!(r.body.contains("<span class=\"role admin\">admin</span>"));
+        assert!(r.body.contains("<span class=\"dim\">Admin</span>"));
         // `~mirelle`'s library is no one's until the worker gives it its
         // row, now that the account exists.
         assert!(!r.body.contains("Sketchbooks"));
         let r = request(addr, "GET", "/", "", "Remote-User: bram\r\n", "");
-        assert!(r.body.contains("<span class=\"role\">guest</span>"));
+        assert!(r.body.contains("<span class=\"dim\">Guest</span>"));
         koma::libraries::ensure(&data, &Catalog::open(&data.join("koma.db")).unwrap());
         let r = request(addr, "GET", "/", "", "Remote-User: Mirelle\r\n", "");
         assert!(r.body.contains("Sketchbooks"));
@@ -645,7 +644,7 @@ async fn a_user_made_a_guest_loses_and_gets_back_its_libraries() {
         assert!(
             get("bram", "/")
                 .body
-                .contains("<span class=\"role\">user</span>")
+                .contains("<span class=\"dim\">User</span>")
         );
         // Confirmed: a guest, its libraries to the trash.
         let r = post("mirelle", "/users/role", "name=bram&role=guest&confirm=yes");
@@ -654,7 +653,7 @@ async fn a_user_made_a_guest_loses_and_gets_back_its_libraries() {
         assert!(owned().0.is_empty());
         assert!(size > 0);
         let home = get("bram", "/").body;
-        assert!(home.contains("<span class=\"role\">guest</span>"));
+        assert!(home.contains("<span class=\"dim\">Guest</span>"));
         assert!(home.contains("mirelle made you a guest on"), "{home}");
         assert!(
             home.contains("your 2 private libraries (2 series,"),
