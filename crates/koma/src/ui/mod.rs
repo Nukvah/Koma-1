@@ -14,6 +14,7 @@ pub mod library;
 pub mod page;
 pub mod parts;
 pub mod reader;
+pub mod search;
 pub mod series;
 pub mod shell;
 pub mod theme;

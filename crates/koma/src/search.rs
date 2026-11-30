@@ -6,14 +6,16 @@
 //! need three characters: a shorter term (`港`, `x2`) is matched with LIKE
 //! instead, on the same rows.
 //!
-//! A query is words, `"quoted phrases"`, and `author:`, `tag:` or `genre:`
-//! before either to look only there. Every term must match.
+//! A query is words, `"quoted phrases"`, and `author:`, `tag:`, `genre:` or
+//! `name:` before either to look only there. Every term must match.
 
 /// Where a term looks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
     /// Names, titles, people, genres and tags.
     Any,
+    /// Names and titles only.
+    Name,
     People,
     Genres,
     Tags,
@@ -23,6 +25,7 @@ impl Field {
     fn column(self) -> Option<&'static str> {
         match self {
             Field::Any => None,
+            Field::Name => Some("name"),
             Field::People => Some("people"),
             Field::Genres => Some("genres"),
             Field::Tags => Some("tags"),
@@ -43,7 +46,7 @@ const MAX_TERMS: usize = 8;
 const MAX_QUERY: usize = 200;
 
 /// Splits a query into terms: words and `"phrases"`, each maybe prefixed by
-/// `author:`, `tag:` or `genre:` (`people:` too). Empty terms are dropped.
+/// `author:`, `tag:`, `genre:` or `name:` (`people:` and `title:` too). Empty terms are dropped.
 pub fn parse(query: &str) -> Vec<Term> {
     let query: String = query.chars().take(MAX_QUERY).collect();
     let mut terms = Vec::new();
@@ -55,6 +58,7 @@ pub fn parse(query: &str) -> Vec<Term> {
                     "author" | "people" => (Field::People, after),
                     "tag" => (Field::Tags, after),
                     "genre" => (Field::Genres, after),
+                    "name" | "title" => (Field::Name, after),
                     _ => (Field::Any, rest),
                 }
             }
@@ -166,12 +170,13 @@ mod tests {
     #[test]
     fn parses_words_phrases_and_fields() {
         assert_eq!(
-            parse(r#"  harbor  tag:"harbor town" author:Vance genre:drama x"#),
+            parse(r#"  harbor  tag:"harbor town" author:Vance genre:drama name:fox x"#),
             [
                 t(Field::Any, "harbor"),
                 t(Field::Tags, "harbor town"),
                 t(Field::People, "Vance"),
                 t(Field::Genres, "drama"),
+                t(Field::Name, "fox"),
                 t(Field::Any, "x"),
             ]
         );

@@ -38,7 +38,7 @@ await context.addInitScript(watchInteractions);
 // sign-in proxy adds its header to them too; here the rules are taken out of
 // every page, and clicks are timed without a prefetch: the slower case, as
 // in a browser without Speculation Rules.
-await context.route(u => u.origin === new URL(base).origin && !u.pathname.startsWith('/a/') && !u.pathname.startsWith('/p/'), async route => {
+await context.route(u => u.origin === new URL(base).origin && !u.pathname.startsWith('/a/') && !u.pathname.startsWith('/p/') && u.pathname !== '/search/quick', async route => {
   const r = await route.fetch();
   const type = r.headers()['content-type'] || '';
   if (!type.startsWith('text/html')) return route.fulfill({ response: r });
@@ -83,6 +83,45 @@ try {
     await page.waitForLoadState('load');
     const p = await paints();
     say('click to the next screen painted: ' + what, p.origin + p.fcp - at, page.url().replace(base, ''));
+    await page.goto(base + '/', { waitUntil: 'load' });
+  }
+
+  // Quick search (U wave 4-1): `/` to the panel on screen, then a letter
+  // typed to its results painted (each from the key's own time), then
+  // ⇧↵ to the page of all results painted (wave 4-2).
+  {
+    const timed = (key, ready) => page.evaluate(([key, ready]) => new Promise(resolve => {
+      addEventListener('keydown', e => {
+        if (e.key !== key) return;
+        const start = e.timeStamp;
+        const wait = () => {
+          if (document.querySelector(ready)) requestAnimationFrame(() => resolve(performance.now() - start));
+          else if (performance.now() - start > 3000) resolve(-1);
+          else requestAnimationFrame(wait);
+        };
+        wait();
+      }, { capture: true, once: true });
+    }), [key, ready]).catch(() => -1);
+    const word = await page.evaluate(() => {
+      const t = document.querySelector('.tile-text b');
+      return t ? t.textContent.trim().split(/\s+/)[0].slice(0, 4).toLowerCase() : 'a';
+    });
+    let done = timed('/', '#qs[open]');
+    await page.waitForTimeout(50);
+    await page.keyboard.press('/');
+    say('quick search: panel open', await done, 'key to the panel on screen');
+    await page.keyboard.type(word.slice(0, -1));
+    await page.waitForTimeout(400);
+    done = timed(word.slice(-1), `#qs-body .qs-item`);
+    await page.evaluate(() => { document.getElementById('qs-body').innerHTML = ''; });
+    await page.keyboard.press(word.slice(-1));
+    say('quick search: results as you type', await done, `key to results painted ("${word}")`);
+    const at = Date.now();
+    await page.keyboard.press('Shift+Enter');
+    await page.waitForURL(u => u.pathname === '/search');
+    await page.waitForLoadState('load');
+    const p = await paints();
+    say('click to the next screen painted: all results', p.origin + p.fcp - at, page.url().replace(base, ''));
     await page.goto(base + '/', { waitUntil: 'load' });
   }
 

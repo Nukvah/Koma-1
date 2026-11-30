@@ -1,20 +1,7 @@
 // The shell's script (src/ui/shell.rs): a module, so it runs after the page
 // is parsed. Everything here also works without it, only slower.
 
-// `/` goes to the search field from anywhere but a field.
-document.addEventListener('keydown', e => {
-  if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
-  const t = e.target;
-  if (t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
-  const q = document.getElementById('q');
-  if (q && q.offsetParent !== null) {
-    e.preventDefault();
-    q.focus();
-    q.select();
-  } else {
-    location.href = '/search';
-  }
-});
+// `/` and the search field open the quick search panel: assets/ui/search.js.
 
 // Escape closes the phone's drawer.
 document.addEventListener('keydown', e => {

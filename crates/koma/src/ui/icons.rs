@@ -54,6 +54,8 @@ icons! {
     FileText => "file-text",
     Folder => "folder",
     FolderInput => "folder-input",
+    Hash => "hash",
+    History => "history",
     Images => "images",
     Info => "info",
     KeyRound => "key-round",
