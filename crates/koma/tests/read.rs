@@ -68,7 +68,7 @@ fn links(html: &str, attr: &str, prefix: &str) -> Vec<String> {
 }
 
 fn rel_next(html: &str) -> Option<String> {
-    let i = html.find("<link rel=next href=\"")? + "<link rel=next href=\"".len();
+    let i = html.find("<link rel=\"next\" href=\"")? + "<link rel=\"next\" href=\"".len();
     Some(html[i..i + html[i..].find('"')?].to_owned())
 }
 
@@ -84,6 +84,13 @@ async fn made_up_library_reads_front_to_back() {
     std::fs::create_dir_all(&paths.data).unwrap();
     let mut catalog = Catalog::open(&paths.data.join("koma.db")).unwrap();
     koma::scan::scan(&paths.library, &paths.data, &mut catalog).unwrap();
+    // Each book's path by id, to name what the reader shows.
+    let mut path_of = std::collections::HashMap::new();
+    for s in catalog.series().unwrap() {
+        for b in catalog.books(s.id).unwrap() {
+            path_of.insert(b.id, b.path);
+        }
+    }
     drop(catalog);
     // Every book's bytes are in the blob store (M9, wave 2d): with the
     // library's files gone, every page still reads.
@@ -122,14 +129,12 @@ async fn made_up_library_reads_front_to_back() {
             for start in starts {
                 let mut images = Vec::new();
                 let mut at = Some(start.clone());
-                let mut title = String::new();
+                let id: i64 = start.split('/').nth(2).unwrap().parse().unwrap();
+                let title = path_of[&id].clone();
                 while let Some(url) = at {
                     let html = get(addr, &url).text();
-                    if title.is_empty() {
-                        let t = html.find("<title>").unwrap() + 7;
-                        title = html[t..t + html[t..].find(" · ").unwrap()].to_owned();
-                    }
-                    let src = links(&html, "src", "/p/");
+                    // The page itself (the top bar's cover is a picture too).
+                    let src = links(&html, "id=\"pg\" src", "/p/");
                     assert_eq!(src.len(), 1, "{url}");
                     let image = get(addr, &src[0]);
                     assert_eq!(image.status, 200, "{}", src[0]);
@@ -162,10 +167,10 @@ async fn made_up_library_reads_front_to_back() {
         "Starfall/Starfall v10.cbz",
     ] {
         let book = books.iter().find(|b| b.path == path).unwrap();
-        let file = path.rsplit('/').next().unwrap();
-        let name = file.rsplit_once('.').unwrap().0;
-        let title = koma::html::escape(name);
-        want.push((title, book.pages.iter().map(|(_, b)| b.clone()).collect()));
+        want.push((
+            path.to_owned(),
+            book.pages.iter().map(|(_, b)| b.clone()).collect(),
+        ));
     }
     assert_eq!(read.len(), want.len());
     for ((got_title, got), (want_title, want)) in read.iter().zip(&want) {

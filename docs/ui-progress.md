@@ -22,10 +22,10 @@ adds them to the browser speed run (`xtask/speed/speed.cjs`).
 | 1-3 | Collections as stacks; one collection | — | done |
 | 2-1 | Series page: banner, chips, summary with More, volume grid, current volume ringed, a download per volume, order switch, More by the author | — | done |
 | 2-2 | Select mode, the floating action bar, the undo note | marking read or unread undoable; some of a series as one ZIP | done |
-| 3-1 | Reader: top bar and dock, scrubber with page preview, visible previous and next, a page number to type, key hints, bars kept off the page | — | to do |
-| 3-2 | Settings sheet (mode, fit, direction, shift, background, kept per series); thumbnails that don't cover the controls; double page; first-open tap zones | — | to do |
-| 3-3 | End of volume; webtoon strip | — | to do |
-| 3-4 | EPUB: chapter bar, text settings sheet, contents | — | to do |
+| 3-1 | Reader: top bar and dock, scrubber with page preview, visible previous and next, a page number to type, key hints, bars kept off the page | `GET /r/<book>?n=` (the page number to type, without the script) | done |
+| 3-2 | Settings sheet (mode, fit, direction, shift, background, kept per series); thumbnails that don't cover the controls; double page; first-open tap zones | the background kept per series; the settings written into the page | done |
+| 3-3 | End of volume; webtoon strip | `GET /r/<book>/end` | done |
+| 3-4 | EPUB: chapter bar, text settings sheet, contents | a chapter's length; font, page colour and justification kept on the account | done |
 | 4-1 | Quick search (`/` from anywhere), as you type, with keys | a fast endpoint for the panel | to do |
 | 4-2 | All results; recent searches | recent searches per account | to do |
 | 5-1 | Settings shell; Account and devices, Appearance, Reading | the series with their own reader settings, with Reset | to do |
@@ -132,5 +132,64 @@ adds them to the browser speed run (`xtask/speed/speed.cjs`).
   values, written only by the server), and Undo puts them back as they were,
   times included. Only the last marking can be undone. Deleting from select
   mode goes to the trash, and its note's Undo is the journal's.
+- **The reader's bars** (wave 3-1): a book opens with the top bar and the
+  dock showing, and the page is laid out in the room between them, never
+  under them; a turn hides them and the page takes the whole screen, a tap
+  in the middle (m, Enter) brings them back. The dock has previous and next
+  as buttons beside the scrubber (drawn as arrows in the corners), "page n
+  of N" with the time left, and the key hints on a screen with a keyboard.
+  The page number in the top bar is a field: type a number and Enter (g);
+  without the script it is a form to `GET /r/<book>?n=`, which sends to the
+  page, clamped to the book.
+- **The time left** (waves 3-1, 3-4): in a book of pages, from how long
+  this reader has spent on its last pages (18 s a page until there are
+  three), counted for what is left of the volume; in an EPUB, from the
+  chapter's length in characters at 230 words a minute (7 characters a
+  word). A book of pages marks its estimate with "~".
+- **The reader is always dark** (wave 3-1): the page is what is lit, so the
+  reader's chrome is the dark Afterglow in every theme (Paper reads in
+  Afterglow); the page's background is a setting of its own.
+- **Mode, fit and direction live in the settings sheet** (wave 3-2), not in
+  the top bar, which keeps the book, the page number and four buttons
+  (back, thumbnails, settings, fullscreen). They are kept for the series
+  on the account (`mode:`, `fit:`, `dir:`, `shift:`, and new, `bg:`), and
+  the server writes them into the page, so a book never opens in one mode
+  and jumps to another. The sheet's keys: `o` opens it, `s` shifts a
+  double page by one.
+- **Thumbnails grow the dock** (wave 3-2) instead of covering it: the strip
+  of pages sits above the scrubber, the page above shrinks to make room,
+  and every control stays where it was.
+- **Double page** (wave 3-2): two pages side by side when the screen is
+  wider than tall and the pages are portrait; a wide page (a spread) is
+  alone; Shift moves the pairing by one. No gutter shadow between the
+  pages: scans already carry their own.
+- **Tap zones on the first book** (wave 3-2): the first book an account
+  opens shows the three zones with what each does (and, in a library read
+  right to left, a note saying so); any tap or key puts them away and is
+  not a turn. Shown once per account (`seen`), on every device.
+- **The end of a volume is its own page** (wave 3-3), `/r/<book>/end`: the
+  turn past the last page goes there (prefetched while on the last page),
+  and it writes nothing, so opening it by mistake costs nothing; the
+  volume just read counts as finished on it. It shows what is next (the
+  next volume, ringed, with its length and the time it takes), the series
+  as one segment a volume (a plain bar past 60), and up to two other
+  series the account is reading. Without a next volume: "Back to series"
+  and "Read it again". The design's "Jump to chapter" is left out: a
+  volume of pages has no chapters in the catalogue.
+- **The webtoon strip** (wave 3-3): the pages one under another with no
+  gaps, the dock keeping its height and showing how far through the
+  chapter (a thin line on the side too) and the previous and next chapter
+  beside "Episodes" (the series).
+- **The EPUB page** (wave 3-4) allows no inline style or script (its own
+  strict policy), so the chapter bar's segments are sized by the script
+  from each chapter's length. The text settings sheet keeps size, font,
+  width, spacing, page colour and justification for every EPUB on the
+  account (`esize`, `efont`, `ewidth`, `espace`, `epage`, `ejustify`). The
+  third font is "Classic" (the system's Georgia) instead of the book's own:
+  a book's fonts are not served to the page. A line "Chapter n of N" opens
+  each chapter. The contents open as a panel on the left (a sheet from
+  below on a phone), with each chapter's time and the ones read ticked.
+  The bars hide as the text scrolls on and come back as it scrolls back.
+  The last chapter's "Finish" leads to the end of the volume.
 - **Designs asked for when needed:** organising many at once and browsing a
   cosplay library get design pages from the owner when wave 6-0 is reached.

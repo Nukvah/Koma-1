@@ -23,6 +23,9 @@
 //! | `GET /a/koma.{hash}.css`, `/a/scroll.{hash}.js` | the stylesheet and the library script, cached for a year |
 //! | `GET /s/{id}` | a series: its books |
 //! | `GET /r/{book}/{n}` | the reader, page `n` (1-based) |
+//! | `GET /r/{book}?n=…` | the page number typed in the reader (without its script) |
+//! | `GET /r/{book}/end` | the end of a volume: the next one |
+//! | `GET /e/{book}/{n}` | an EPUB, chapter `n` (1-based) |
 //! | `GET /b/{book}` | the book's pages and their variants, for the reader's script |
 //! | `GET /d/{book}` | the book's original file (a photo folder as a stored ZIP) |
 //! | `GET /p/{hash}.{ext}` | a page's bytes, cached for a year |
@@ -298,6 +301,8 @@ pub fn router(state: AppState) -> Router {
         .route("/search", get(search))
         .route("/a/{file}", get(stylesheet))
         .route("/s/{id}", get(series))
+        .route("/r/{book}", get(reader_at))
+        .route("/r/{book}/end", get(finished))
         .route("/r/{book}/{page}", get(reader))
         .route("/e/{book}/{chapter}", get(epub_chapter))
         .route("/d/{book}", get(download))
@@ -935,14 +940,6 @@ async fn stylesheet(UrlPath(file): UrlPath<String>) -> Result<Response, Failure>
         ("text/css; charset=utf-8", html::CSS.as_bytes())
     } else if url == html::scroll_url() {
         ("text/javascript; charset=utf-8", html::SCROLL_JS.as_bytes())
-    } else if url == html::reader_css_url() {
-        ("text/css; charset=utf-8", html::READER_CSS.as_bytes())
-    } else if url == html::reader_js_url() {
-        ("text/javascript; charset=utf-8", html::READER_JS.as_bytes())
-    } else if url == html::epub_css_url() {
-        ("text/css; charset=utf-8", html::EPUB_CSS.as_bytes())
-    } else if url == html::epub_js_url() {
-        ("text/javascript; charset=utf-8", html::EPUB_JS.as_bytes())
     } else if url == curate::curator_js_url() {
         (
             "text/javascript; charset=utf-8",
@@ -1068,6 +1065,48 @@ async fn series(
     })))
 }
 
+/// A book's label ("Volume 7", else its name) from its details.
+fn label_of(c: &Catalog, book: &catalog::Book) -> Result<String, Failure> {
+    Ok(match c.book_label(book.id)? {
+        Some((name, number, kind, _)) => ui::library::book_label(&name, number, kind.as_deref()),
+        None => book.name.clone(),
+    })
+}
+
+/// The books before and after `book` in its series.
+fn neighbours(
+    c: &Catalog,
+    book: &catalog::Book,
+) -> Result<(Option<ui::reader::Neighbour>, Option<ui::reader::Neighbour>), Failure> {
+    let books = c.books(book.series_id)?;
+    let at = books.iter().position(|b| b.id == book.id);
+    let near = |i: Option<usize>| -> Result<Option<ui::reader::Neighbour>, Failure> {
+        match i.and_then(|i| books.get(i)) {
+            Some(b) => Ok(Some(ui::reader::Neighbour {
+                id: b.id,
+                label: label_of(c, b)?,
+                epub: crate::scan::is_epub(&b.path),
+            })),
+            None => Ok(None),
+        }
+    };
+    Ok((
+        near(at.and_then(|i| i.checked_sub(1)))?,
+        near(at.map(|i| i + 1))?,
+    ))
+}
+
+/// A book's reading direction: its own, else its library's. `true`: right
+/// to left.
+fn right_to_left(c: &Catalog, book_id: i64, library: &Library) -> Result<bool, Failure> {
+    Ok(match c.book_direction(book_id)? {
+        Some(d) => d == "rtl",
+        None => library.direction == libraries::Direction::RightToLeft,
+    })
+}
+
+/// `GET /r/<book>/<n>`: page `n` of a book, in the reader. An EPUB is read
+/// as text, from where the account left it.
 async fn reader(
     State(state): State<AppState>,
     Extension(me): Extension<Viewer>,
@@ -1097,25 +1136,20 @@ async fn reader(
                     None => made.push((width, bit)),
                 }
             }
-            let page = html::ReaderPage::new(&page, made);
-            // The book's own direction, else its library's.
-            let rtl = match c.book_direction(book_id)? {
-                Some(d) => d == "rtl",
-                None => {
-                    let folder = libraries::library_of(&series.path);
-                    Library::from_folder(folder, 0, 0)
-                        .with(c.library_setting(folder)?.as_ref())
-                        .direction
-                        == libraries::Direction::RightToLeft
-                }
-            };
-            Ok(Ok((book, series, page, total, rtl)))
+            let page = ui::reader::PageImage::new(&page, made);
+            let library = library_of_series(c, &viewer, &series)?;
+            let rtl = right_to_left(c, book_id, &library)?;
+            let label = label_of(c, &book)?;
+            let cover = c.book_cover(book_id, html::COVER_WIDTH, variants::VERSION)?;
+            let (prev, next) = neighbours(c, &book)?;
+            Ok(Ok((
+                book, series, page, total, rtl, library, label, cover, prev, next,
+            )))
         })
         .await?;
     let id = me.id;
-    let (book, series, page, total, rtl) = match found {
+    let (book, series, page, total, rtl, library, label, cover, prev, next) = match found {
         Ok(found) => found,
-        // An EPUB is read as text, from where the account left it.
         Err(chapters) => {
             let keys = vec![format!("epos:{book_id}")];
             let kept = state.accounts(move |a| Ok(a.kept(id, &keys)?)).await?;
@@ -1129,14 +1163,183 @@ async fn reader(
     };
     let keys = kept::reader_keys(book.id, series.id);
     let kept = state.accounts(move |a| Ok(a.kept(id, &keys)?)).await?;
-    Ok(Html(html::reader(&html::Reader {
-        series: &series,
-        book: &book,
+    Ok(Html(ui::reader::reader(&ui::reader::Reader {
+        me: &me,
+        series_id: series.id,
+        series: &series.name,
+        book_id: book.id,
+        label: &label,
+        library: &library,
+        cover: cover.as_ref(),
         page: &page,
         number,
         total,
-        rtl,
+        settings: ui::reader::Settings::of(&kept, series.id, rtl),
+        prev: prev.as_ref(),
+        next: next.as_ref(),
+        seen: kept.iter().any(|(k, _)| k == "seen"),
         kept: &kept::to_json(&kept),
+    }))
+    .into_response())
+}
+
+/// The library a series is in, with its settings.
+fn library_of_series(
+    c: &Catalog,
+    me: &Viewer,
+    series: &catalog::Series,
+) -> Result<Library, Failure> {
+    let folder = libraries::library_of(&series.path);
+    libraries_for(c, me)?
+        .into_iter()
+        .find(|l| l.folder == folder)
+        .ok_or(Failure::NotFound)
+}
+
+/// `GET /r/<book>?n=<page>`: the page number typed in the reader, without
+/// its script: that page, the nearest there is.
+async fn reader_at(
+    State(state): State<AppState>,
+    Extension(me): Extension<Viewer>,
+    UrlPath(book_id): UrlPath<i64>,
+    RawQuery(query): RawQuery,
+) -> Result<Response, Failure> {
+    let (book, _) = state.query(move |c| book_for(c, &me, book_id)).await?;
+    let n: i64 = query_value(query.as_deref(), "n")
+        .and_then(|n| n.trim().parse().ok())
+        .unwrap_or(1);
+    let n = n.clamp(1, book.page_count.max(1));
+    let to = if crate::scan::is_epub(&book.path) {
+        format!("/e/{book_id}/{n}")
+    } else {
+        format!("/r/{book_id}/{n}")
+    };
+    Ok(auth::see_other(&to))
+}
+
+/// Other series the account is reading on the end page.
+const OTHERS_AT_THE_END: usize = 2;
+
+/// `GET /r/<book>/end`: the end of a volume (or of an EPUB): the next one,
+/// where the series is, other series being read.
+async fn finished(
+    State(state): State<AppState>,
+    Extension(me): Extension<Viewer>,
+    UrlPath(book_id): UrlPath<i64>,
+) -> Result<Response, Failure> {
+    use std::collections::HashMap;
+    let reading = reading_of(&state, &me).await?;
+    let viewer = me.clone();
+    let positions = reading.clone();
+    let page = state
+        .query(move |c| {
+            let reading = positions;
+            let (book, series) = book_for(c, &viewer, book_id)?;
+            let library = library_of_series(c, &viewer, &series)?;
+            let rtl = right_to_left(c, book_id, &library)?;
+            let books = c.books(series.id)?;
+            let index = books
+                .iter()
+                .position(|b| b.id == book_id)
+                .ok_or(Failure::NotFound)?;
+            let at: HashMap<i64, i64> = reading.iter().map(|r| (r.0, r.2)).collect();
+            let done: Vec<bool> = books
+                .iter()
+                .enumerate()
+                .map(|(i, b)| i == index || at.get(&b.id).is_some_and(|&p| p >= b.page_count))
+                .collect();
+            let labels: Vec<String> = books
+                .iter()
+                .map(|b| label_of(c, b))
+                .collect::<Result<_, _>>()?;
+            let words = if labels.iter().all(|l| l.starts_with("Volume ")) {
+                ("volume", "volumes")
+            } else if labels.iter().all(|l| l.starts_with("Chapter ")) {
+                ("chapter", "chapters")
+            } else {
+                library.kind.words().book
+            };
+            let cover = c.book_cover(book_id, html::COVER_WIDTH, variants::VERSION)?;
+            let next_book = books.get(index + 1).cloned();
+            let next_cover = match &next_book {
+                Some(b) => c.book_cover(b.id, html::COVER_WIDTH, variants::VERSION)?,
+                None => None,
+            };
+            // Other series being read, the latest first.
+            let (_, last) = positions_by_series(c, &reading)?;
+            let mut going: Vec<(i64, (i64, i64, i64, i64))> =
+                last.into_iter().filter(|(s, _)| *s != series.id).collect();
+            going.sort_by_key(|(_, l)| std::cmp::Reverse(l.0));
+            let mut others = Vec::new();
+            for (sid, (_, b, at, of)) in going {
+                if others.len() == OTHERS_AT_THE_END {
+                    break;
+                }
+                let Ok(s) = series_for(c, &viewer, sid) else {
+                    continue;
+                };
+                let Some(other) = c.book(b)? else { continue };
+                let epub = crate::scan::is_epub(&other.path);
+                others.push((
+                    if epub {
+                        format!("/e/{b}/{}", at.max(1))
+                    } else {
+                        format!("/r/{b}/{}", at.max(1))
+                    },
+                    s.name,
+                    sid,
+                    label_of(c, &other)?,
+                    (at * 100 / of.max(1)).clamp(1, 99),
+                    c.book_cover(b, html::COVER_WIDTH, variants::VERSION)?,
+                ));
+            }
+            Ok((
+                book, series, rtl, done, index, labels, words, cover, next_book, next_cover, others,
+            ))
+        })
+        .await?;
+    let (book, series, rtl, done, index, labels, words, cover, next_book, next_cover, others) =
+        page;
+    let next = next_book.as_ref().map(|b| ui::reader::UpNext {
+        id: b.id,
+        label: &labels[index + 1],
+        length: b.page_count,
+        epub: crate::scan::is_epub(&b.path),
+        cover: next_cover.as_ref(),
+        at: reading
+            .iter()
+            .find(|r| r.0 == b.id)
+            .map(|r| r.2)
+            .filter(|&at| at > 1 && at < b.page_count),
+    });
+    let others: Vec<ui::reader::Other<'_>> = others
+        .iter()
+        .map(
+            |(url, name, sid, label, percent, cover)| ui::reader::Other {
+                url: url.clone(),
+                series: name,
+                series_id: *sid,
+                book: label.clone(),
+                percent: *percent,
+                cover: cover.as_ref(),
+            },
+        )
+        .collect();
+    Ok(Html(ui::reader::finished(&ui::reader::Finished {
+        me: &me,
+        series_id: series.id,
+        series: &series.name,
+        book_id: book.id,
+        label: &labels[index],
+        epub: crate::scan::is_epub(&book.path),
+        length: book.page_count,
+        cover: cover.as_ref(),
+        next,
+        done: &done,
+        index,
+        words,
+        others: &others,
+        rtl,
     }))
     .into_response())
 }
@@ -1145,8 +1348,8 @@ async fn reader(
 /// pictures, nothing else. The chapter is cleaned at ingest; this is the
 /// second wall.
 const EPUB_CSP: &str = "default-src 'none'; img-src 'self'; style-src 'self'; \
-     script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; \
-     frame-ancestors 'none'";
+     font-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; \
+     form-action 'none'; frame-ancestors 'none'";
 
 /// `GET /e/<book>/<n>`: chapter `n` (1-based) of an EPUB.
 async fn epub_chapter(
@@ -1156,7 +1359,7 @@ async fn epub_chapter(
 ) -> Result<Response, Failure> {
     let blobs = state.inner.blobs.clone();
     let (id, keys) = (me.id, kept::epub_keys(book_id));
-    let kept = kept::to_json(&state.accounts(move |a| Ok(a.kept(id, &keys)?)).await?);
+    let kept = state.accounts(move |a| Ok(a.kept(id, &keys)?)).await?;
     let page = state
         .query(move |c| {
             let (book, series) = book_for(c, &me, book_id)?;
@@ -1170,24 +1373,23 @@ async fn epub_chapter(
             let html = std::fs::read_to_string(blobs.path(&chapter.hash, "html"))
                 .map_err(|e| Failure::Internal(format!("chapter: {e}")))?;
             let toc = c.toc(book_id)?;
+            let lengths = c.chapter_lengths(book_id)?;
             let language = c.book_language(book_id)?;
-            // Only on the last chapter: the book after it.
-            let next_book = if number == total {
-                let books = c.books(book.series_id)?;
-                books.iter().skip_while(|b| b.id != book_id).nth(1).cloned()
-            } else {
-                None
-            };
-            Ok(html::epub_chapter(&html::EpubPage {
-                series: &series,
-                book: &book,
+            let label = label_of(c, &book)?;
+            Ok(ui::epub::chapter(&ui::epub::Chapter {
+                me: &me,
+                series_id: series.id,
+                series: &series.name,
+                book_id,
+                label: &label,
                 number,
                 total,
                 html: &html,
                 toc: &toc,
+                lengths: &lengths,
                 language: &language,
-                next_book: next_book.as_ref(),
-                kept: &kept,
+                text: ui::epub::Text::of(&kept),
+                kept: &kept::to_json(&kept),
             }))
         })
         .await?;
@@ -1202,7 +1404,7 @@ async fn epub_chapter(
 }
 
 /// A book's pages with their variants, for the reader.
-fn reader_pages(c: &Catalog, book_id: i64) -> Result<Vec<html::ReaderPage>, Failure> {
+fn reader_pages(c: &Catalog, book_id: i64) -> Result<Vec<ui::reader::PageImage>, Failure> {
     let mut made: std::collections::HashMap<i64, Vec<(u32, u8)>> = Default::default();
     for (number, width, format) in c.book_variants(book_id, variants::VERSION)? {
         let bit = variants::Format::from_ext(&format).map_or(0, variants::Format::bit);
@@ -1214,7 +1416,7 @@ fn reader_pages(c: &Catalog, book_id: i64) -> Result<Vec<html::ReaderPage>, Fail
     }
     Ok(c.pages(book_id)?
         .iter()
-        .map(|p| html::ReaderPage::new(p, made.remove(&p.number).unwrap_or_default()))
+        .map(|p| ui::reader::PageImage::new(p, made.remove(&p.number).unwrap_or_default()))
         .collect())
 }
 
@@ -1225,43 +1427,18 @@ async fn book_json(
     Extension(me): Extension<Viewer>,
     UrlPath(book_id): UrlPath<i64>,
 ) -> Result<Response, Failure> {
-    let id = me.id;
-    let (book, series, pages, next) = state
+    let pages = state
         .query(move |c| {
-            let (book, series) = book_for(c, &me, book_id)?;
-            // The book after this one in its series, for the end card.
-            let books = c.books(book.series_id)?;
-            let next = books
-                .iter()
-                .skip_while(|b| b.id != book_id)
-                .nth(1)
-                .map(|b| -> Result<_, Failure> {
-                    let cover = c.book_cover(b.id, html::COVER_WIDTH, variants::VERSION)?;
-                    Ok((b.clone(), cover))
-                })
-                .transpose()?;
-            Ok((book, series, reader_pages(c, book_id)?, next))
+            book_for(c, &me, book_id)?;
+            reader_pages(c, book_id)
         })
         .await?;
-    // Where the account left the next book.
-    let next_at = match &next {
-        Some((b, _)) => {
-            let keys = vec![format!("pos:{}", b.id)];
-            state
-                .accounts(move |a| Ok(a.kept(id, &keys)?))
-                .await?
-                .first()
-                .and_then(|(_, v)| v.parse().ok())
-        }
-        None => None,
-    };
-    let json = html::reader_json(&pages, &series, &book, next.as_ref(), next_at);
     Ok((
         [
             (CONTENT_TYPE, "application/json"),
             (CACHE_CONTROL, "no-cache"),
         ],
-        json,
+        ui::reader::pages_json(&pages),
     )
         .into_response())
 }
