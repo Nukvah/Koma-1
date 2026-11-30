@@ -120,6 +120,32 @@ pub(crate) fn back_to(back: &str, op: i64) -> Response {
 
 /// The note shown after a change: done (with undo), failed, or still going.
 pub async fn toast(state: &AppState, me: &Viewer, op: i64) -> Option<String> {
+    use crate::ui::series::Note;
+    Some(match outcome(state, me, op).await? {
+        Note::Done {
+            text,
+            undo: Some((action, _)),
+        } => format!(
+            "<form class=toast role=status method=post action={action}>{}\
+             <button class=btn type=submit>undo</button></form>",
+            escape(&text)
+        ),
+        Note::Done { text, undo: None } => {
+            format!("<p class=toast role=status>{}</p>", escape(&text))
+        }
+        Note::Failed(text) => format!("<p class=\"note err\" role=alert>{}</p>", escape(&text)),
+        Note::Going(text) => format!(
+            "<p class=note role=status>{}. <a href=/jobs>see jobs</a></p>",
+            escape(text.trim_end_matches('.'))
+        ),
+    })
+}
+
+/// How a change of the account's went: done (with its Undo, if it can be
+/// undone), failed and why, or still going. `None` if it is not one of
+/// its own.
+pub async fn outcome(state: &AppState, me: &Viewer, op: i64) -> Option<crate::ui::series::Note> {
+    use crate::ui::series::Note;
     let me_id = me.id;
     let o = state
         .accounts(move |a| Ok(a.op(op)?))
@@ -134,20 +160,109 @@ pub async fn toast(state: &AppState, me: &Viewer, op: i64) -> Option<String> {
         .await
         .ok()
         .flatten();
-    let title = escape(&o.title);
+    let title = &o.title;
     Some(match s.as_ref().map(|s| s.state.as_str()) {
-        Some("done") if organise::undoable(&o.kind) => format!(
-            "<form class=toast role=status method=post action=/jobs/{op}/undo>Done: {title}.\
-             <button class=btn type=submit>undo</button></form>"
-        ),
-        Some("done") => format!("<p class=toast role=status>Done: {title}.</p>"),
-        Some("failed") => format!(
-            "<p class=\"note err\" role=alert>{title}: {}</p>",
-            escape(&s.map(|s| s.message).unwrap_or_default())
-        ),
-        _ => format!(
-            "<p class=note role=status>{title}: going on in the background. <a href=/jobs>see jobs</a></p>"
-        ),
+        Some("done") => Note::Done {
+            text: format!("Done: {title}."),
+            undo: organise::undoable(&o.kind).then(|| (format!("/jobs/{op}/undo"), op.to_string())),
+        },
+        Some("failed") => Note::Failed(format!(
+            "{title}: {}",
+            s.map(|s| s.message).unwrap_or_default()
+        )),
+        _ => Note::Going(format!("{title}: going on in the background.")),
+    })
+}
+
+/// What the account keeps of the books it marked read or unread last, so
+/// it can put them back: `{"s": series, "read": bool, "books": [labels],
+/// "was": [[key, value or null, when or null]]}`.
+const MARKED: &str = "marked";
+
+/// The note after marking books of series `id` read or unread, with its
+/// Undo; `None` if what was marked last is not of it.
+pub async fn marked_note(
+    state: &AppState,
+    me: &Viewer,
+    id: i64,
+) -> Result<Option<crate::ui::series::Note>, Failure> {
+    let account = me.id;
+    let kept = state
+        .accounts(move |a| Ok(a.kept(account, &[MARKED.to_owned()])?))
+        .await?;
+    let Some(v) = kept
+        .first()
+        .and_then(|(_, v)| serde_json::from_str::<Value>(v).ok())
+    else {
+        return Ok(None);
+    };
+    if v["s"].as_i64() != Some(id) {
+        return Ok(None);
+    }
+    let labels: Vec<&str> = v["books"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    Ok(Some(crate::ui::series::Note::Done {
+        text: marked_text(&labels, v["read"].as_bool().unwrap_or(true)),
+        undo: Some(("/marked/undo".into(), id.to_string())),
+    }))
+}
+
+/// "Marked volumes 5 and 6 as read."
+pub(crate) fn marked_text(labels: &[&str], read: bool) -> String {
+    let how = if read { "read" } else { "unread" };
+    let numbers: Option<Vec<&str>> = labels.iter().map(|l| l.strip_prefix("Volume ")).collect();
+    let what = match numbers {
+        Some(n) if n.len() == 1 => format!("volume {}", n[0]),
+        Some(n) if !n.is_empty() => {
+            let (last, rest) = n.split_last().unwrap_or((&"", &[]));
+            format!("volumes {} and {last}", rest.join(", "))
+        }
+        _ => list_names(labels),
+    };
+    format!("Marked {what} as {how}.")
+}
+
+/// `POST /marked/undo`: puts back what the books marked last were.
+pub async fn marked_undo(
+    State(state): State<AppState>,
+    Extension(me): Extension<Viewer>,
+) -> Result<Response, Failure> {
+    let account = me.id;
+    let series = state
+        .accounts(move |a| {
+            let kept = a.kept(account, &[MARKED.to_owned()])?;
+            let Some(v) = kept
+                .first()
+                .and_then(|(_, v)| serde_json::from_str::<Value>(v).ok())
+            else {
+                return Ok(None);
+            };
+            let was: Vec<(String, Option<(String, i64)>)> = v["was"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|w| {
+                            let key = w[0].as_str()?;
+                            // Only reading positions are put back.
+                            if !(key.starts_with("pos:") || key.starts_with("epos:")) {
+                                return None;
+                            }
+                            let value = w[1].as_str().zip(w[2].as_i64());
+                            Some((key.to_owned(), value.map(|(v, t)| (v.to_owned(), t))))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            a.put_back(account, &was)?;
+            a.unkeep(account, &[MARKED.to_owned()])?;
+            Ok(v["s"].as_i64())
+        })
+        .await?;
+    Ok(match series {
+        Some(s) => see_other(&format!("/s/{s}?select")),
+        None => see_other("/"),
     })
 }
 
@@ -222,7 +337,8 @@ pub async fn organise(
     let back = format!("/s/{series}");
     let viewer = me.clone();
     let b2 = books.clone();
-    // The books, as the viewer may see them: (id, pages, epub, series path, name).
+    // The books, as the viewer may see them: (id, pages, epub, series
+    // path, name, what it is called).
     let (found, series_found) = state
         .query(move |c| {
             let mut found = Vec::new();
@@ -232,12 +348,19 @@ pub async fn organise(
                     continue;
                 };
                 if viewer.sees(&s.path) {
+                    let label = match c.book_label(book.id)? {
+                        Some((name, number, kind, _)) => {
+                            crate::ui::library::book_label(&name, number, kind.as_deref())
+                        }
+                        None => book.name.clone(),
+                    };
                     found.push((
                         book.id,
                         book.page_count,
                         crate::scan::is_epub(&book.path),
                         s.path,
                         book.name,
+                        label,
                     ));
                 }
             }
@@ -254,12 +377,33 @@ pub async fn organise(
     };
     match action.as_str() {
         "read" | "unread" => {
+            if found.is_empty() {
+                return Ok(see_other(&format!("{back}?select")));
+            }
             let (id, read) = (me.id, action == "read");
             let list: Vec<(i64, i64, bool)> = found.iter().map(|b| (b.0, b.1, b.2)).collect();
+            let labels: Vec<String> = found.iter().map(|b| b.5.clone()).collect();
             state
                 .accounts(move |a| {
+                    let key = |book: i64, epub: bool| {
+                        format!("{}:{book}", if epub { "epos" } else { "pos" })
+                    };
+                    let keys: Vec<String> = list.iter().map(|&(b, _, e)| key(b, e)).collect();
+                    // What they were, to put back on Undo.
+                    let before: HashMap<String, (String, i64)> = a
+                        .kept_at(id, &keys)?
+                        .into_iter()
+                        .map(|(k, v, t)| (k, (v, t)))
+                        .collect();
+                    let was: Vec<Value> = keys
+                        .iter()
+                        .map(|k| match before.get(k) {
+                            Some((v, t)) => json!([k, v, t]),
+                            None => json!([k, null, null]),
+                        })
+                        .collect();
                     for (book, total, epub) in list {
-                        let key = format!("{}:{book}", if epub { "epos" } else { "pos" });
+                        let key = key(book, epub);
                         if read {
                             let v = if epub {
                                 format!("{total}:0")
@@ -271,10 +415,12 @@ pub async fn organise(
                             a.unkeep(id, &[key])?;
                         }
                     }
+                    let record = json!({ "s": series, "read": read, "books": labels, "was": was });
+                    a.keep(id, &[(MARKED.to_owned(), record.to_string())], false)?;
                     Ok(())
                 })
                 .await?;
-            Ok(see_other(&format!("{back}?select")))
+            Ok(see_other(&format!("{back}?select&marked")))
         }
         "move" | "details" if found.is_empty() => Ok(see_other(&format!("{back}?select"))),
         "move" => Ok(see_other(&format!("/move?{}", qs("b")))),

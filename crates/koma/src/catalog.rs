@@ -478,6 +478,17 @@ pub struct Page {
     pub size: Option<Size>,
 }
 
+/// A book's number and kind, as [`Catalog::book_numbers`] reads them.
+pub type BookNumber = (Option<f64>, Option<String>);
+
+/// What a series' page says about it ([`Catalog::series_about`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SeriesAbout {
+    pub summary: String,
+    pub authors: Vec<String>,
+    pub genres: Vec<String>,
+}
+
 /// A series as a row of the library's table.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SeriesRow {
@@ -1796,6 +1807,71 @@ impl Catalog {
             (row.authors, row.genres) = self.terms(row.series.id)?;
         }
         Ok(())
+    }
+
+    /// What a series' page says about it, from its books' details: its
+    /// summary (the first book's that has one, in natural order), and
+    /// its authors and genres, each in the order they were first given.
+    pub fn series_about(&self, series_id: i64) -> Result<SeriesAbout, Error> {
+        let summary = self
+            .conn
+            .prepare_cached(
+                "SELECT summary FROM books WHERE series_id = ?1 AND gone IS NULL AND summary <> ''
+                 ORDER BY path COLLATE natsort LIMIT 1",
+            )?
+            .query_row([series_id], |r| r.get::<_, String>(0))
+            .optional()?
+            .unwrap_or_default();
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT t.name FROM book_terms t JOIN books b ON b.id = t.book_id
+             WHERE b.series_id = ?1 AND b.gone IS NULL AND t.kind = ?2
+             GROUP BY t.name ORDER BY MIN(t.pos), MIN(b.path COLLATE natsort), t.name LIMIT ?3",
+        )?;
+        let mut list = |kind: &str, limit: i64| -> Result<Vec<String>, Error> {
+            stmt.query_map(params![series_id, kind, limit], |r| r.get::<_, String>(0))?
+                .collect()
+        };
+        Ok(SeriesAbout {
+            summary,
+            authors: list("author", 3)?,
+            genres: list("genre", 8)?,
+        })
+    }
+
+    /// Each present book of a series: its number and kind (`volume`,
+    /// `chapter`), as its details have them.
+    pub fn book_numbers(
+        &self,
+        series_id: i64,
+    ) -> Result<std::collections::HashMap<i64, BookNumber>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, number, kind FROM books WHERE series_id = ?1 AND gone IS NULL",
+        )?;
+        let rows = stmt.query_map([series_id], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?;
+        rows.collect()
+    }
+
+    /// The series with a present book by `author`, but `except`, as `(id,
+    /// path, name, books)` in natural order of names: at most `limit`.
+    pub fn series_by_author(
+        &self,
+        author: &str,
+        except: i64,
+        limit: i64,
+    ) -> Result<Vec<(i64, String, String, i64)>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT s.id, s.path, s.name,
+                    (SELECT COUNT(*) FROM books WHERE series_id = s.id AND gone IS NULL)
+             FROM series s
+             WHERE s.id <> ?2 AND s.id IN (
+                 SELECT b.series_id FROM book_terms t JOIN books b ON b.id = t.book_id
+                 WHERE t.kind = 'author' AND t.name = ?1 AND b.gone IS NULL)
+             ORDER BY s.name COLLATE natsort, s.path COLLATE natsort LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(params![author, except, limit], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?;
+        rows.collect()
     }
 
     /// A series' first two authors and first three genres, each

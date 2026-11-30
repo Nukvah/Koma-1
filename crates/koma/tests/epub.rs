@@ -184,9 +184,9 @@ async fn epub_pages() {
     tokio::task::spawn_blocking(move || {
         // The series links to the EPUB reader and counts chapters.
         let (_, page) = get(addr, &format!("/s/{}", series.id));
-        assert!(page.contains(&format!("<a class=\"btn primary\" href=\"/e/{one}/1\">")), "{page}");
-        assert!(page.contains("<span>5 chapters</span>"));
-        assert!(page.contains("<span>3 chapters</span>"));
+        assert!(page.contains(&format!("href=\"/e/{one}/1\" data-read-on>")), "{page}");
+        assert!(page.contains("<span class=\"chip glass\">5 chapters</span>"), "{page}");
+        assert!(page.contains(">3 chapters · ") && page.contains(">2 chapters · "), "{page}");
 
         // A chapter: its cleaned text, where it is, the chapters around it.
         let (status, ch) = get(addr, &format!("/e/{one}/1"));

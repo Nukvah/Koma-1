@@ -72,9 +72,12 @@
 
 /* The page beside it. */
 .main {
+  /* Its margins, which a banner reaching to its edges takes back. */
+  --pad-top: 20px;
+  --pad-x: 40px;
   flex: 1;
   min-width: 0;
-  padding: 20px 40px 72px;
+  padding: var(--pad-top) var(--pad-x) 72px;
 }
 .top {
   display: flex;
@@ -248,12 +251,12 @@ button.avatar:hover { box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--accent); 
 
 /* A tablet held upright, or a narrow window: less margin beside the sidebar. */
 @media (min-width: 721px) and (max-width: 1100px) {
-  .main { padding: 20px 24px 72px; }
+  .main { --pad-x: 24px; }
 }
 
 /* A phone: the sidebar is a drawer behind the menu button. */
 @media (max-width: 720px) {
-  .main { padding: 12px 16px 56px; }
+  .main { --pad-top: 12px; --pad-x: 16px; padding-bottom: 56px; }
   .top { gap: 10px; margin-bottom: 14px; }
   .nav-btn,
   .search-btn { display: grid; }

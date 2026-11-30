@@ -715,7 +715,7 @@ pub fn book_label(name: &str, number: Option<f64>, kind: Option<&str>) -> String
 }
 
 /// A cover's colour: the worker's, else a shade by `id`.
-fn tint(cover: Option<&Cover>, id: i64) -> String {
+pub(crate) fn tint(cover: Option<&Cover>, id: i64) -> String {
     cover
         .and_then(|c| c.colour.clone())
         .unwrap_or_else(|| shade(id).to_owned())
@@ -772,7 +772,7 @@ fn also(rs: &[ReadOn]) -> Markup {
 }
 
 /// "Vol 4" for "Volume 4", in the small cards.
-fn short_book(b: &str) -> String {
+pub(crate) fn short_book(b: &str) -> String {
     match b.strip_prefix("Volume ") {
         Some(n) => format!("Vol {n}"),
         None => match b.strip_prefix("Chapter ") {
@@ -783,7 +783,7 @@ fn short_book(b: &str) -> String {
 }
 
 /// A cover's colour while it loads, or if it has no picture.
-fn shade(id: i64) -> &'static str {
+pub(crate) fn shade(id: i64) -> &'static str {
     const SHADES: [&str; 8] = [
         "#1E3A6E", "#2F5E4C", "#6B3426", "#4E3A6B", "#6E5A22", "#1F5468", "#704622", "#3F4C5C",
     ];
@@ -792,7 +792,7 @@ fn shade(id: i64) -> &'static str {
 
 /// A cover's picture: its variant at [`crate::html::COVER_WIDTH`] (WebP
 /// where the browser takes it, else JPEG), else the page itself.
-fn picture(c: &Cover) -> Markup {
+pub(crate) fn picture(c: &Cover) -> Markup {
     let has = |f: Format| c.variant_formats.iter().any(|x| x == f.ext());
     let w = crate::html::COVER_WIDTH;
     let src = match (has(Format::Jpeg), has(Format::Webp)) {
@@ -810,12 +810,12 @@ fn picture(c: &Cover) -> Markup {
     }
 }
 
-fn plural(n: i64, (one, many): (&str, &str)) -> String {
+pub(crate) fn plural(n: i64, (one, many): (&str, &str)) -> String {
     format!("{} {}", thousands(n), if n == 1 { one } else { many })
 }
 
 /// `2,341`.
-fn thousands(n: i64) -> String {
+pub(crate) fn thousands(n: i64) -> String {
     let digits = n.unsigned_abs().to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3 + 1);
     if n < 0 {
@@ -916,7 +916,7 @@ fn collection_tile(
     }
 }
 
-fn capitalised(s: &str) -> String {
+pub(crate) fn capitalised(s: &str) -> String {
     let mut c = s.chars();
     c.next()
         .map(|f| f.to_uppercase().chain(c).collect())
