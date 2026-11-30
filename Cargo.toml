@@ -22,6 +22,17 @@ lto = "fat"
 codegen-units = 1
 strip = true
 
+# A quicker build for one's own server: `docker build --build-arg PROFILE=local`.
+# Fat LTO with one codegen unit optimises the whole program on one CPU thread,
+# which is most of the image build after any change to the code. Thin LTO over
+# 16 units uses every CPU: about half the time, a binary about a third larger
+# (still well under the image budget), a little less tuned. CI and published
+# images keep `release`.
+[profile.local]
+inherits = "release"
+lto = "thin"
+codegen-units = 16
+
 # Dependencies optimised even in debug builds: decoding, resizing and
 # encoding page variants unoptimised makes the tests minutes instead of seconds.
 [profile.dev.package."*"]

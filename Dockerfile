@@ -2,6 +2,7 @@
 #
 # Koma-1: one static binary in an empty image.
 #   docker build -t koma .
+#   docker build --build-arg PROFILE=local -t koma .   # about twice as quick to build
 #   docker run --read-only --cap-drop ALL -p 8080:8080 koma serve
 
 FROM rust:1.97-alpine AS build
@@ -13,10 +14,13 @@ COPY . .
 # cmake, make, g++: jpegli (JPEG variants) is C++, built with CMake; Rust
 # links its libstdc++ statically like the rest.
 RUN apk add --no-cache nasm cmake make g++
+# `release` (fat LTO, the smallest and fastest binary) or `local` (thin LTO,
+# a much quicker build): see Cargo.toml.
+ARG PROFILE=release
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
-    cargo build --locked --release --package koma --features asm \
- && cp target/release/koma /koma \
+    cargo build --locked --profile "$PROFILE" --package koma --features asm \
+ && cp "target/$PROFILE/koma" /koma \
  && mkdir /data
 
 FROM scratch
