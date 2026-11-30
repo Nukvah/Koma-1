@@ -12,6 +12,7 @@ pub mod icons;
 pub mod library;
 pub mod page;
 pub mod parts;
+pub mod series;
 pub mod shell;
 pub mod theme;
 

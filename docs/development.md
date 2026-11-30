@@ -707,10 +707,12 @@ docs/prototype/design (select, move, jobs, trash, details).
 - **Jobs**: `/jobs` lists changes (the admin sees everyone's, others their
   own), and `GET /jobs/events` streams their state as server-sent events
   every half second; `assets/curator/curator.js`
-  updates the page from it, and gives select mode shift-click runs.
+  updates the page from it.
 - **Progress** on series pages comes from what the account keeps
-  (`pos:`, `epos:`): the edge strip and corner tag of each book, “read on”
-  to the first one started, and read or unread from select mode.
+  (`pos:`, `epos:`): the edge strip and corner tag of each book, Read on
+  to the one read last (`ui::series::Start`), and read or unread from
+  select mode. Marking keeps what the positions were (`marked`), so its
+  note's Undo (`POST /marked/undo`) puts the last marking back.
 - Schema 13 adds `books.trash`, `ops`, `journal`, `trash` and `edits`;
   accounts.db schema 2 adds `ops`. `tests/organise.rs` is M6's exit check:
   a series moved and renamed keeps its id, progress and edits through a
@@ -859,7 +861,9 @@ each screen it takes over leaves `koma::html`.
 - **Preview**: `cargo run -p koma --example ui_preview -- 127.0.0.1:8090`
   serves the shell and every component with made-up libraries
   (`/?theme=paper` for another theme) and the pages before the library
-  (`/signin`, `/setup`, `/first`, `/join`, `/dead`, `/refusal`), to look at a wave's work at desktop,
+  (`/signin`, `/setup`, `/first`, `/join`, `/dead`, `/refusal`), the
+  library (`/l/manga`), the collections (`/collections`) and a series
+  (`/s/4`, `?select` for select mode), to look at a wave's work at desktop,
   tablet and phone sizes.
 - **Icons**: Lucide's, in `assets/ui/icons` (only those used), written into
   the page as inline SVG by `ui::icons::icon`. To add one, copy its file
@@ -920,7 +924,7 @@ round (`-<column>`, `aria-sort` says which).
 | `GET /takeout`, `POST /takeout` | the viewer's takeouts, and making one (`l`: library folders, or `trash` for a guest's kept ones) |
 | `GET /takeout/<id>/<n>` | the `n`th chunk of one of the viewer's takeouts, a stored ZIP made while it is sent, with byte ranges |
 | `POST /takeout/remove` | forget a takeout's plan |
-| `GET /d/s/<series>` | the series' books in one stored ZIP made while it is sent (`zipstream`), with byte ranges |
+| `GET /d/s/<series>` (`?b=<book>`…) | the series' books (or those picked) in one stored ZIP made while it is sent (`zipstream`), with byte ranges |
 | `GET /settings`, `POST /settings` | the libraries and their settings; a change is queued for the worker |
 | `GET /libraries/new`, `POST /libraries/new` | make a library (name, type; shared for the admin, else private); before any library, setup's second step |
 | `POST /libraries/remove` | remove an empty library |
@@ -931,7 +935,8 @@ round (`-<column>`, `aria-sort` says which).
 | `GET /users`, `POST /users/{add,role,link,remove,handover}` | accounts, the admin's |
 | `POST /passkey/{new,add}`, `POST /passkey/signin/{begin,finish}` | passkeys (JSON) |
 | `POST /kept` | what the account keeps (form fields from `sendBeacon`) |
-| `GET /s/{id}?select`, `POST /organise` | select mode: mark read or unread, move, details, delete |
+| `GET /s/{id}?select` (`=all`, `=unread`), `POST /organise` | select mode: mark read or unread, move, details, delete |
+| `POST /marked/undo` | put back the positions the last marking changed |
 | `GET /move`, `POST /move` | where to move books or a series, the plan, and applying it |
 | `GET /details`, `POST /details` | editing one or several books' details |
 | `GET /trash`, `POST /trash` | the trash: restore, delete for good, keep time |
@@ -939,7 +944,7 @@ round (`-<column>`, `aria-sort` says which).
 | `GET /fixup`, `POST /fixup` | the fix-up queue: rename from answers, or keep the name |
 | `GET /jobs`, `GET /jobs/events`, `POST /jobs/{id}/{pause,resume,cancel,undo}` | changes, live |
 | `GET /search?q={query}&l={folder}` | search, in every library or one (see Search) |
-| `GET /s/{id}` | a series: its cover, facts and books, each with its cover |
+| `GET /s/{id}` (`?order=desc`) | a series: its banner, facts and books, each with its cover; More by its author |
 | `GET /a/koma.{hash}.css`, `/a/scroll.{hash}.js`, `/a/account.{hash}.js` | the stylesheet and scripts, cached for a year |
 | `GET /d/{book}` | the book's original: the file as it is, or a photo folder as a stored ZIP of its images in reading order |
 | `GET /r/{book}/{n}` | the reader, page `n` (1-based): see Reader |

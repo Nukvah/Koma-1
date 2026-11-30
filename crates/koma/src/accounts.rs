@@ -1010,6 +1010,56 @@ impl Accounts {
         )
     }
 
+    /// What `account` keeps for `keys`, with when each was kept: `(key,
+    /// value, at)`, those it has.
+    pub fn kept_at(
+        &self,
+        account: i64,
+        keys: &[String],
+    ) -> Result<Vec<(String, String, i64)>, Error> {
+        let mut st = self
+            .conn
+            .prepare_cached("SELECT value, at FROM kept WHERE account = ?1 AND key = ?2")?;
+        let mut out = Vec::new();
+        for k in keys {
+            if let Some((v, at)) = st
+                .query_row(params![account, k], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get(1)?))
+                })
+                .optional()?
+            {
+                out.push((k.clone(), v, at));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Puts back what `account` kept for each key, as [`Accounts::kept_at`]
+    /// read it (its value and its time); a key with `None` is forgotten.
+    /// Undoes marking books read or unread.
+    pub fn put_back(
+        &self,
+        account: i64,
+        was: &[(String, Option<(String, i64)>)],
+    ) -> Result<(), Error> {
+        let tx = self.conn.unchecked_transaction()?;
+        for (k, v) in was {
+            match v {
+                Some((value, at)) => tx.execute(
+                    "INSERT INTO kept (account, key, value, at) VALUES (?1, ?2, ?3, ?4) \
+                     ON CONFLICT (account, key) DO UPDATE SET value = ?3, at = ?4",
+                    params![account, k, value, at],
+                )?,
+                None => tx.execute(
+                    "DELETE FROM kept WHERE account = ?1 AND key = ?2",
+                    params![account, k],
+                )?,
+            };
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Forgets `keys` for `account` (marking a book unread).
     pub fn unkeep(&self, account: i64, keys: &[String]) -> Result<(), Error> {
         for k in keys {

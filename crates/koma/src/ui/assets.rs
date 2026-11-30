@@ -28,6 +28,12 @@ pub const LIBRARY_CSS: &str = include_str!("../../assets/ui/library.css");
 /// The library's script: the grid that scrolls on, the sort menu.
 pub const LIBRARY_JS: &str = include_str!("../../assets/ui/library.js");
 
+/// The series page: banner, volumes, select mode.
+pub const SERIES_CSS: &str = include_str!("../../assets/ui/series.css");
+
+/// The series page's script: what is picked in select mode, R to read on.
+pub const SERIES_JS: &str = include_str!("../../assets/ui/series.js");
+
 /// The shell's script: `/` to search, the theme picker, the drawer.
 pub const SHELL_JS: &str = include_str!("../../assets/ui/shell.js");
 
@@ -255,7 +261,8 @@ pub fn font_url(font: &Font) -> String {
 }
 
 /// The stylesheet: the fonts' @font-face rules, the tokens, the base, the
-/// shell, the components, the pages before the library and the library.
+/// shell, the components, the pages before the library, the library and
+/// the series page.
 static CSS: LazyLock<String> = LazyLock::new(|| {
     let mut css = String::with_capacity(TOKENS_CSS.len() + BASE_CSS.len() + 8192);
     for f in FONTS {
@@ -275,6 +282,7 @@ static CSS: LazyLock<String> = LazyLock::new(|| {
     css.push_str(COMPONENTS_CSS);
     css.push_str(GATE_CSS);
     css.push_str(LIBRARY_CSS);
+    css.push_str(SERIES_CSS);
     css
 });
 
@@ -298,6 +306,14 @@ static LIBRARY_JS_URL: LazyLock<String> =
 /// The library's script's URL.
 pub fn library_js_url() -> &'static str {
     &LIBRARY_JS_URL
+}
+
+static SERIES_JS_URL: LazyLock<String> =
+    LazyLock::new(|| named("series", "js", SERIES_JS.as_bytes()));
+
+/// The series page's script's URL.
+pub fn series_js_url() -> &'static str {
+    &SERIES_JS_URL
 }
 
 /// The fonts a page asks for before its stylesheet has said so: the
@@ -330,7 +346,12 @@ static ASSETS: LazyLock<HashMap<String, Asset>> = LazyLock::new(|| {
         content_type: "text/javascript; charset=utf-8",
         body: LIBRARY_JS.as_bytes(),
     };
-    [css, js, library]
+    let series = Asset {
+        url: series_js_url().to_owned(),
+        content_type: "text/javascript; charset=utf-8",
+        body: SERIES_JS.as_bytes(),
+    };
+    [css, js, library, series]
         .into_iter()
         .chain(fonts)
         .map(|a| (a.url.clone(), a))
@@ -358,7 +379,8 @@ mod tests {
         }
         assert_eq!(get(shell_js_url()).unwrap().body, SHELL_JS.as_bytes());
         assert_eq!(get(library_js_url()).unwrap().body, LIBRARY_JS.as_bytes());
-        assert_eq!(ASSETS.len(), FONTS.len() + 3);
+        assert_eq!(get(series_js_url()).unwrap().body, SERIES_JS.as_bytes());
+        assert_eq!(ASSETS.len(), FONTS.len() + 4);
         assert!(get("/a/ui.0000000000000000.css").is_none());
     }
 

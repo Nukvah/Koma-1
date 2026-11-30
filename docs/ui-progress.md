@@ -20,8 +20,8 @@ adds them to the browser speed run (`xtask/speed/speed.cjs`).
 | 1-1 | Library: sidebar with libraries and counts, ingest card, filter pills, sort, grid/table switch, covers with progress strip and NEW/READ tags; the table | — | done |
 | 1-2 | Hero banner with Read on (R), "Also reading", Recent | a colour per cover, taken once by the worker (catalogue schema bump, backfilled) | done |
 | 1-3 | Collections as stacks; one collection | — | done |
-| 2-1 | Series page: banner, chips, summary with More, volume grid, current volume ringed, a download per volume, order switch, More by the author | — | to do |
-| 2-2 | Select mode, the floating action bar, the undo note | — | to do |
+| 2-1 | Series page: banner, chips, summary with More, volume grid, current volume ringed, a download per volume, order switch, More by the author | — | done |
+| 2-2 | Select mode, the floating action bar, the undo note | marking read or unread undoable; some of a series as one ZIP | done |
 | 3-1 | Reader: top bar and dock, scrubber with page preview, visible previous and next, a page number to type, key hints, bars kept off the page | — | to do |
 | 3-2 | Settings sheet (mode, fit, direction, shift, background, kept per series); thumbnails that don't cover the controls; double page; first-open tap zones | — | to do |
 | 3-3 | End of volume; webtoon strip | — | to do |
@@ -99,5 +99,38 @@ adds them to the browser speed run (`xtask/speed/speed.cjs`).
   page (`?c=` on its library) gets a card over its series with its size,
   where to read on and Add files, and the sidebar lists the library's
   collections.
+- **A series' facts** (wave 2-1): from its books' details: the summary is
+  the first book's that has one (clipped to three lines with More when it
+  is long), the authors (up to three, each a link to an `author:` search)
+  and genres (`genre:` searches) in the order first given. The reading
+  direction is the library's. The design's status chip (Ongoing) is left
+  out: nothing in the catalogue says whether a series is finished. A
+  volume's cover carries its number when its details have one.
+- **Read on on a series** (wave 2-1): the volume read last and not
+  finished, at its page; when every volume begun is finished, the first
+  unread one after the last finished, from its start; with nothing read,
+  or everything, "Read from the start". That volume is the one ringed.
+- **The order switch** (wave 2-1) is a link (`?order=desc`), not kept for
+  the account: a series opens first to last.
+- **More by** (wave 2-1): the first author's other series, up to six, that
+  the account sees, in the sidebar.
+- **A series on a phone** (wave 2-1): as drawn, back, the breadcrumb and ⋯
+  take the top bar's place, so the menu button and the account menu are not
+  on that page; back leads to the library or collection.
+- **The ⋯ menu** (wave 2-1), for whoever may organise: Move or rename,
+  Naming standard, Add files, Edit details (every book) and Delete series.
+  They open the prototype's pages until wave 6 rebuilds them.
+- **Select mode keeps the sidebar** (wave 2-2): the design draws it without
+  one; here the banner folds into the slim header and the rest of the shell
+  stays, so leaving it is one click. Select all and Select unread are links
+  that work without the script; with it they pick in place, the bar counts
+  what is picked and its size, and shift-click picks a run. Download sends
+  what is picked as one ZIP (`/d/s/<series>?b=…`, made while it is sent).
+- **Undo for marking read or unread** (wave 2-2): marking is not a change
+  to the library, so it is not in the journal. Instead the account keeps
+  what the positions were before its last marking (`marked` in its kept
+  values, written only by the server), and Undo puts them back as they were,
+  times included. Only the last marking can be undone. Deleting from select
+  mode goes to the trash, and its note's Undo is the journal's.
 - **Designs asked for when needed:** organising many at once and browsing a
   cosplay library get design pages from the owner when wave 6-0 is reached.

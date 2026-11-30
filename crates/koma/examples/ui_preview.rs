@@ -7,8 +7,10 @@
 //! `/setup`, `/first`, `/join`, `/dead` and `/refusal` the pages before the
 //! library; `/l/manga` the library (`?view=table`, `?show=reading`,
 //! `?sort=-added`, `?c=Moonforge`, `?theme=` as on the real page);
-//! `/collections` (`?l=manga`) the collections. Nothing here is a real
-//! page.
+//! `/collections` (`?l=manga`) the collections; `/s/4` a series
+//! (`?order=desc`, `?select`, `?select=unread`, `?marked` for the note
+//! after marking, `?reader` as an account that may not organise). Nothing
+//! here is a real page.
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -315,6 +317,105 @@ fn library_page(theme: Theme, query: &str) -> Option<String> {
     }))
 }
 
+/// A made-up series: twelve volumes, six read, the seventh begun.
+fn series_preview(theme: Theme, query: &str) -> String {
+    use koma::ui::series::{MoreBy, Note, Pick, Progress, SeriesPage, Volume, series_page};
+    let has = |k: &str| {
+        query
+            .split('&')
+            .any(|p| p == k || p.starts_with(&format!("{k}=")))
+    };
+    let value = |k: &str| {
+        query
+            .split('&')
+            .find_map(|p| p.strip_prefix(&format!("{k}=")))
+            .unwrap_or("")
+    };
+    let me = Viewer {
+        id: 1,
+        name: "mirelle".into(),
+        role: if has("reader") {
+            Role::Guest
+        } else {
+            Role::Admin
+        },
+        session: None,
+        owners: Default::default(),
+        theme,
+        follow: false,
+    };
+    let libraries = [
+        Library::from_folder("manga", 0, 214),
+        Library::from_folder("comics", 1, 58),
+        Library::from_folder("webtoon", 2, 31),
+        Library::from_folder("cosplay", 3, 12),
+    ];
+    let now = koma::accounts::now();
+    const PAGES: [i64; 12] = [188, 192, 196, 184, 200, 190, 196, 204, 198, 194, 190, 109];
+    let volumes: Vec<Volume> = PAGES
+        .iter()
+        .enumerate()
+        .map(|(i, &pages)| {
+            let n = i as i64 + 1;
+            Volume {
+                id: 100 + n,
+                label: format!("Volume {n}"),
+                number: Some(n as f64),
+                length: pages,
+                epub: false,
+                size: 140_000_000 + (n as u64 * 7_300_000) % 30_000_000,
+                progress: match n {
+                    1..=6 => Progress::Done,
+                    7 => Progress::At {
+                        at: 112,
+                        percent: 57,
+                        when: now - 3600,
+                    },
+                    12 => Progress::Unread { new: true },
+                    _ => Progress::Unread { new: false },
+                },
+                cover: None,
+            }
+        })
+        .collect();
+    let about = koma::catalog::SeriesAbout {
+        summary: "A harbour town lights a lantern for every ship still at sea. When the \
+            lamplighter's apprentice finds one burning for a ship that sank forty years ago, \
+            she starts asking the questions the town stopped asking. Quiet, patient and warm, \
+            with the sea always just out of frame: the kind of story that is about the people \
+            who stay behind."
+            .into(),
+        authors: vec!["Mirelle Osk".into()],
+        genres: vec!["Drama".into(), "Slice of life".into(), "Seinen".into()],
+    };
+    let more = MoreBy {
+        author: "Mirelle Osk".into(),
+        series: vec![
+            (1, "Blue Hour Courier".into(), 9, None),
+            (8, "Paper Moon Shrine".into(), 11, None),
+        ],
+    };
+    let note = Note::Done {
+        text: "Marked volumes 5 and 6 as read.".into(),
+        undo: Some(("/marked/undo".into(), "4".into())),
+    };
+    series_page(&SeriesPage {
+        me: &me,
+        libraries: &libraries,
+        library: &libraries[0],
+        id: 4,
+        name: "Harbor of Lanterns",
+        collection: Some("Moonforge"),
+        about: &about,
+        volumes: &volumes,
+        reversed: value("order") == "desc",
+        more_by: Some(&more),
+        organise: !has("reader"),
+        select: has("select").then(|| Pick::parse(value("select"))),
+        note: has("marked").then_some(&note),
+    })
+}
+
 const COLLECTIONS: [&str; 3] = ["Moonforge", "Night picks", "Starfall Press"];
 
 /// A made-up collection's card, from its series.
@@ -508,6 +609,17 @@ fn main() {
                 "200 OK",
                 "text/html; charset=utf-8",
                 collections_page(theme, query).into_bytes(),
+            )
+        } else if path == "/s/4" {
+            let theme = query
+                .split('&')
+                .find_map(|p| p.strip_prefix("theme="))
+                .and_then(Theme::parse)
+                .unwrap_or_default();
+            (
+                "200 OK",
+                "text/html; charset=utf-8",
+                series_preview(theme, query).into_bytes(),
             )
         } else if let Some(gate) = gate_page(path) {
             ("200 OK", "text/html; charset=utf-8", gate.into_bytes())

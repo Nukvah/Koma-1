@@ -304,11 +304,12 @@ async fn each_library_has_its_page() {
         let (status, series) = get(addr, &format!("/s/{zero}"));
         assert_eq!(status, 200);
         assert!(
-            series
-                .contains("~/<a href=\"/l/manga\">manga</a>/<a href=\"/l/manga?c=Saga\">Saga</a>/"),
+            series.contains(
+                "<a href=\"/l/manga\">Manga</a><span>/</span><a href=\"/l/manga?c=Saga\">Saga</a>"
+            ),
             "{series}"
         );
-        assert!(series.contains("read from the start"));
+        assert!(series.contains("Read from the start"));
 
         // The admin (the first account) sees every setting as a form.
         let (status, settings) = get(addr, "/settings");

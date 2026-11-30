@@ -264,6 +264,7 @@ pub fn router(state: AppState) -> Router {
         .route("/kept", post(admin::kept_save))
         .route("/theme", post(crate::ui::theme::save))
         .route("/organise", post(curate::organise))
+        .route("/marked/undo", post(curate::marked_undo))
         .route("/move", get(curate::move_page).post(curate::move_apply))
         .route(
             "/details",
@@ -972,31 +973,56 @@ async fn stylesheet(UrlPath(file): UrlPath<String>) -> Result<Response, Failure>
         .into_response())
 }
 
-/// `GET /s/<id>`: a series and its books, with the account's progress;
-/// `?select` turns the books into a form, `?done=<change>` notes a change
-/// just made.
+/// Other series by a series' first author shown in its sidebar.
+const MORE_BY: usize = 6;
+
+/// `GET /s/<id>`: a series and its books, with the account's progress.
+/// `?order=desc` lists them last first; `?select` (`=all`, `=unread`) is
+/// select mode; `?done=<change>` notes a change just made, `?marked` books
+/// just marked read or unread.
 async fn series(
     State(state): State<AppState>,
     Extension(me): Extension<Viewer>,
     UrlPath(id): UrlPath<i64>,
     RawQuery(q): RawQuery,
 ) -> Result<Html<String>, Failure> {
+    use ui::series::{MoreBy, Pick, Progress, SeriesPage, Volume};
+    let q = q.as_deref();
+    let select = query_value(q, "select").map(|v| Pick::parse(&v));
+    let reversed = query_value(q, "order").as_deref() == Some("desc");
+    let reading = reading_of(&state, &me).await?;
     let viewer = me.clone();
-    let (libraries, series, books, collections) = state
+    let (libraries, series, books, about, more_by) = state
         .query(move |c| {
             let series = series_for(c, &viewer, id)?;
+            let numbers = c.book_numbers(id)?;
             let mut books = Vec::new();
             for book in c.books(id)? {
                 let cover = c.book_cover(book.id, html::COVER_WIDTH, variants::VERSION)?;
-                books.push((book, cover));
+                let (number, kind) = numbers.get(&book.id).cloned().unwrap_or_default();
+                books.push((book, number, kind, cover));
             }
             if books.is_empty() {
                 return Err(Failure::NotFound);
             }
+            let about = c.series_about(id)?;
+            let more_by = match about.authors.first() {
+                Some(author) => {
+                    let mut more = Vec::new();
+                    for (sid, path, name, count) in c.series_by_author(author, id, 50)? {
+                        if more.len() < MORE_BY && viewer.sees(&path) {
+                            more.push((sid, name, count, series_cover(c, sid)?));
+                        }
+                    }
+                    Some(MoreBy {
+                        author: author.clone(),
+                        series: more,
+                    })
+                }
+                None => None,
+            };
             let libraries = libraries_for(c, &viewer)?;
-            let folder = libraries::library_of(&series.path);
-            let collections = collections_of(c, folder)?;
-            Ok((libraries, series, books, collections))
+            Ok((libraries, series, books, about, more_by))
         })
         .await?;
     let folder = libraries::library_of(&series.path);
@@ -1004,52 +1030,42 @@ async fn series(
         .iter()
         .find(|l| l.folder == folder)
         .ok_or(Failure::NotFound)?;
-    let list: Vec<(i64, i64, bool)> = books
-        .iter()
-        .map(|(b, _)| (b.id, b.page_count, crate::scan::is_epub(&b.path)))
+    let positions: std::collections::HashMap<i64, (i64, i64)> =
+        reading.iter().map(|r| (r.0, (r.2, r.3))).collect();
+    let now = crate::accounts::now();
+    let volumes: Vec<Volume> = books
+        .into_iter()
+        .map(|(b, number, kind, cover)| Volume {
+            id: b.id,
+            label: ui::library::book_label(&b.name, number, kind.as_deref()),
+            number,
+            length: b.page_count,
+            epub: crate::scan::is_epub(&b.path),
+            size: b.size,
+            progress: Progress::of(positions.get(&b.id).copied(), b.page_count, b.added, now),
+            cover,
+        })
         .collect();
-    let progress = curate::progress(&state, &me, &list).await?;
-    let toast = match query_value(q.as_deref(), "done").and_then(|d| d.parse().ok()) {
-        Some(op) => curate::toast(&state, &me, op).await,
+    let note = match query_value(q, "done").and_then(|d| d.parse().ok()) {
+        Some(op) => curate::outcome(&state, &me, op).await,
+        None if query_value(q, "marked").is_some() => curate::marked_note(&state, &me, id).await?,
         None => None,
     };
-    let select = q
-        .as_deref()
-        .is_some_and(|q| q.split('&').any(|p| p == "select"));
-    let page = html::series(
-        &me.me(),
-        &libraries,
+    Ok(Html(ui::series::series_page(&SeriesPage {
+        me: &me,
+        libraries: &libraries,
         library,
-        &collections,
-        &series,
-        &books,
-        &html::SeriesView {
-            progress,
-            select,
-            organise: curate::may_organise(&me, folder),
-            toast: toast.as_deref(),
-        },
-    );
-    Ok(Html(if select {
-        page.replacen(
-            "</head>",
-            &format!(
-                "<script defer src=\"{}\"></script></head>",
-                curate::curator_js_url()
-            ),
-            1,
-        )
-    } else {
-        page
-    }))
-}
-
-/// A library's collections, in natural order.
-fn collections_of(c: &Catalog, library: &str) -> Result<Vec<String>, Failure> {
-    Ok(c.collections(library)?
-        .into_iter()
-        .map(|(n, ..)| n)
-        .collect())
+        id,
+        name: &series.name,
+        collection: libraries::collection_of(&series.path),
+        about: &about,
+        volumes: &volumes,
+        reversed,
+        more_by: more_by.as_ref(),
+        organise: curate::may_organise(&me, folder),
+        select,
+        note: note.as_ref(),
+    })))
 }
 
 async fn reader(
@@ -1299,13 +1315,15 @@ pub(crate) fn ranged(
 /// `GET /d/s/<series>`: the series' books, each its original as it is, in
 /// one stored ZIP made while it is sent (`<Series>/<book file>`), with byte
 /// ranges: nothing is written on the server. Anyone who may read the series
-/// may.
+/// may. `?b=<book>` (again for more) sends only those books.
 async fn download_series(
     State(state): State<AppState>,
     Extension(me): Extension<Viewer>,
     UrlPath(series_id): UrlPath<i64>,
+    RawQuery(q): RawQuery,
     headers: HeaderMap,
 ) -> Result<Response, Failure> {
+    let only = curate::query_ids(q.as_deref(), "b");
     let inner = Arc::clone(&state.inner);
     let (layout, name) = state
         .query(move |c| {
@@ -1313,6 +1331,9 @@ async fn download_series(
             let folder = series.name.replace('/', "_");
             let mut items = Vec::new();
             for book in c.books(series_id)? {
+                if !only.is_empty() && !only.contains(&book.id) {
+                    continue;
+                }
                 let (Some((hash, ext)), Some(crc)) =
                     (c.original(book.id)?, c.original_crc(book.id)?)
                 else {

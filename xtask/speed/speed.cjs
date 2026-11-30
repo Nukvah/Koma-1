@@ -94,6 +94,17 @@ try {
   const s = await paints();
   say('click to the next screen painted: a series', s.origin + s.fcp - clicked, page.url().replace(base, ''));
 
+  // Select mode (U wave 2-2): Select on the series page, then back.
+  {
+    const series = page.url();
+    const at = Date.now();
+    await page.locator('.series-actions a[href$="select"]').first().click();
+    await page.waitForLoadState('load');
+    const p = await paints();
+    say('click to the next screen painted: select mode', p.origin + p.fcp - at, page.url().replace(base, ''));
+    await page.goto(series, { waitUntil: 'load' });
+  }
+
   // The reader: each turn timed from the key's own time to the frame
   // after the new page is on screen.
   await page.locator('a[href^="/r/"]').first().click();

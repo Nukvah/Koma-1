@@ -11,6 +11,7 @@
 //! | `dir:<series>`, `mode:<series>`, `shift:<series>`, `fit:<series>` | the reader's settings |
 //! | `seen` | the tap zones were shown once |
 //! | `esize`, `ewidth`, `espace` | the EPUB reader's text size, width, spacing |
+//! | `marked` | what the positions were before the books marked read or unread last, for Undo (written by the server only, [`crate::curate`]) |
 
 /// Keys for one book and its series, as the reader asks for them.
 pub fn reader_keys(book: i64, series: i64) -> Vec<String> {
