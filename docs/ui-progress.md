@@ -18,8 +18,8 @@ adds them to the browser speed run (`xtask/speed/speed.cjs`).
 | 0-2 | The shell: sidebar, top bar, user menu with the theme picker; the components (buttons, pills, chips, cards, sheets, floating action bar, undo note, empty and error state cards) | the theme kept on the account, written into the page (no flash) | done |
 | 0-3 | Sign in, first start (both steps), sign-in link; the dead-link and not-allowed pages | — | done |
 | 1-1 | Library: sidebar with libraries and counts, ingest card, filter pills, sort, grid/table switch, covers with progress strip and NEW/READ tags; the table | — | done |
-| 1-2 | Hero banner with Read on (R), "Also reading", Recent | a colour per cover, taken once by the worker (catalogue schema bump, backfilled) | to do |
-| 1-3 | Collections as stacks; one collection | — | to do |
+| 1-2 | Hero banner with Read on (R), "Also reading", Recent | a colour per cover, taken once by the worker (catalogue schema bump, backfilled) | done |
+| 1-3 | Collections as stacks; one collection | — | done |
 | 2-1 | Series page: banner, chips, summary with More, volume grid, current volume ringed, a download per volume, order switch, More by the author | — | to do |
 | 2-2 | Select mode, the floating action bar, the undo note | — | to do |
 | 3-1 | Reader: top bar and dock, scrubber with page preview, visible previous and next, a page number to type, key hints, bars kept off the page | — | to do |
@@ -83,5 +83,21 @@ adds them to the browser speed run (`xtask/speed/speed.cjs`).
   script, with the cover-dropping camera of the prototype; without the
   script the chunks are pages. The table has 50 rows a page with Previous
   and Next, as drawn.
+- **A cover's colour** (wave 1-2): the worker takes it once, when its queue
+  is empty, from the cover page's thumbnail (else the page itself): the
+  page's average weighted toward its vivid pixels, so a small red figure on
+  white comes out red. Kept in the catalogue (schema 22, `cover_colours`);
+  a catalogue from before fills itself in the same way. It tints the banner
+  and stands for a cover until its picture is in.
+- **The banner and "Also reading"** (wave 1-2): on the grid's first page of
+  a whole library, the series read last and not finished, then up to three
+  more. R reads on from anywhere but a field.
+- **Recent** (wave 1-2): what the account read lately, then what came in
+  lately, 24 series each, across every library it sees.
+- **Collections** (wave 1-3): `/collections` shows the collections of one
+  library (`?l=`) or of every library, as fanned covers; a collection's own
+  page (`?c=` on its library) gets a card over its series with its size,
+  where to read on and Add files, and the sidebar lists the library's
+  collections.
 - **Designs asked for when needed:** organising many at once and browsing a
   cosplay library get design pages from the owner when wave 6-0 is reached.

@@ -6,7 +6,8 @@
 //! `/?theme=paper` shows another theme; `/signin`, `/signin-wrong`,
 //! `/setup`, `/first`, `/join`, `/dead` and `/refusal` the pages before the
 //! library; `/l/manga` the library (`?view=table`, `?show=reading`,
-//! `?sort=-added`, `?theme=` as on the real page). Nothing here is a real
+//! `?sort=-added`, `?c=Moonforge`, `?theme=` as on the real page);
+//! `/collections` (`?l=manga`) the collections. Nothing here is a real
 //! page.
 
 use std::io::{BufRead, BufReader, Write};
@@ -101,6 +102,7 @@ fn gallery(theme: Theme) -> String {
         query: "",
         back: "/",
         head: html! {},
+        list: None,
         side: Some(html! {
             div class="card" style="font-size:12px;color:var(--dim);padding:12px" {
                 "Scanning " b style="color:var(--text)" { "Webtoon" } " · 3 new books"
@@ -166,7 +168,7 @@ const SERIES: [(&str, Option<&str>, &str, &str); 14] = [
 ];
 
 fn library_page(theme: Theme, query: &str) -> Option<String> {
-    use koma::ui::library::{Ask, Entry, Ingest, Reading, Shelf, Tile, shelf};
+    use koma::ui::library::{Ask, Entry, Ingest, ReadOn, Reading, Shelf, Tile, shelf};
     let ask = Ask::parse(|k| {
         query.split('&').find_map(|p| {
             let (a, b) = p.split_once('=')?;
@@ -249,6 +251,10 @@ fn library_page(theme: Theme, query: &str) -> Option<String> {
         entries.retain(|e| e.collection.as_deref() == Some(c));
     }
     let series = entries.len();
+    let head = ask
+        .collection
+        .as_ref()
+        .map(|c| pile(&libraries[0], c, &entries));
     ask.sort.apply(&mut entries);
     let mut tiles = Vec::new();
     if ask.stacks() {
@@ -278,7 +284,147 @@ fn library_page(theme: Theme, query: &str) -> Option<String> {
         series,
         ingest: &ingest,
         notice: None,
+        collections: &COLLECTIONS.map(String::from),
+        head: head.as_ref(),
+        reading: &if ask.page == 1
+            && ask.collection.is_none()
+            && ask.view == koma::ui::library::View::Grid
+        {
+            [
+                ("Harbor of Lanterns", 12, "Volume 7", 112, 196, 4),
+                ("Blue Hour Courier", 9, "Volume 4", 81, 100, 1),
+                ("Paper Moon Shrine", 11, "Volume 9", 34, 100, 8),
+                ("Moth & Meridian", 5, "Volume 2", 22, 100, 7),
+            ]
+            .into_iter()
+            .map(|(series, books, book, at, of, id)| ReadOn {
+                series_id: id,
+                series: series.into(),
+                books,
+                book: book.into(),
+                book_id: id,
+                at,
+                of,
+                epub: false,
+                cover: None,
+            })
+            .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        },
     }))
+}
+
+const COLLECTIONS: [&str; 3] = ["Moonforge", "Night picks", "Starfall Press"];
+
+/// A made-up collection's card, from its series.
+fn pile(
+    library: &Library,
+    name: &str,
+    series: &[koma::ui::library::Entry],
+) -> koma::ui::library::Pile {
+    use koma::ui::library::{Pile, ReadOn, Reading};
+    let reading = series
+        .iter()
+        .find(|e| matches!(e.reading, Reading::At { .. }));
+    Pile {
+        name: name.into(),
+        library: library.clone(),
+        series: series.len() as i64,
+        books: series.iter().map(|e| e.books).sum(),
+        size: series.iter().map(|e| e.pages as u64 * 410_000).sum(),
+        reading: series
+            .iter()
+            .filter(|e| matches!(e.reading, Reading::At { .. }))
+            .count() as i64,
+        new: series
+            .iter()
+            .filter(|e| e.reading == Reading::Unread { new: true })
+            .count() as i64,
+        covers: series.iter().take(3).map(|e| (e.id, None)).collect(),
+        read_on: reading.map(|e| ReadOn {
+            series_id: e.id,
+            series: e.name.clone(),
+            books: e.books,
+            book: "Volume 3".into(),
+            book_id: e.id,
+            at: 40,
+            of: 180,
+            epub: false,
+            cover: None,
+        }),
+        may_add: true,
+    }
+}
+
+/// `/collections`: the made-up collections, of Manga (`?l=manga`) or all.
+fn collections_page(theme: Theme, query: &str) -> String {
+    use koma::ui::library::{Entry, Reading};
+    let me = Viewer {
+        id: 1,
+        name: "mirelle".into(),
+        role: Role::Admin,
+        session: None,
+        owners: Default::default(),
+        theme,
+        follow: false,
+    };
+    let libraries = [
+        Library::from_folder("manga", 0, 214),
+        Library::from_folder("comics", 1, 58),
+        Library::from_folder("webtoon", 2, 31),
+        Library::from_folder("cosplay", 3, 12),
+    ];
+    let entries: Vec<Entry> = SERIES
+        .iter()
+        .enumerate()
+        .map(|(i, &(name, collection, ..))| Entry {
+            id: i as i64 + 1,
+            name: name.into(),
+            collection: collection.map(str::to_owned),
+            books: 3 + (i as i64 * 7) % 19,
+            pages: 580 + (i as i64 * 397) % 3500,
+            added: 0,
+            authors: String::new(),
+            genres: String::new(),
+            reading: match i % 4 {
+                0 => Reading::At {
+                    percent: Some(40),
+                    done: 1,
+                },
+                1 => Reading::Unread { new: true },
+                _ => Reading::Unread { new: false },
+            },
+            read_at: 0,
+            cover: None,
+        })
+        .collect();
+    let mut piles: Vec<_> = COLLECTIONS
+        .iter()
+        .map(|c| {
+            let of: Vec<_> = entries
+                .iter()
+                .filter(|e| e.collection.as_deref() == Some(c))
+                .cloned()
+                .collect();
+            let mut p = pile(&libraries[0], c, &of);
+            p.read_on = None;
+            p
+        })
+        .collect();
+    let current = query.contains("l=manga").then_some(&libraries[0]);
+    if current.is_none() {
+        let mut more = pile(&libraries[1], "Ironclad Annuals", &entries[3..5]);
+        more.read_on = None;
+        piles.push(more);
+    }
+    koma::ui::library::collections_page(
+        &me,
+        &libraries,
+        current,
+        &[&libraries[0], &libraries[1]],
+        &piles,
+    )
 }
 
 /// The pages before the library, by path.
@@ -352,6 +498,17 @@ fn main() {
             .flatten()
         {
             ("200 OK", "text/html; charset=utf-8", lib.into_bytes())
+        } else if path == "/collections" {
+            let theme = query
+                .split('&')
+                .find_map(|p| p.strip_prefix("theme="))
+                .and_then(Theme::parse)
+                .unwrap_or_default();
+            (
+                "200 OK",
+                "text/html; charset=utf-8",
+                collections_page(theme, query).into_bytes(),
+            )
         } else if let Some(gate) = gate_page(path) {
             ("200 OK", "text/html; charset=utf-8", gate.into_bytes())
         } else if path == "/" {

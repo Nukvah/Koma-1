@@ -204,10 +204,128 @@
   to { transform: translateX(250%); }
 }
 
+/* The banner (wave 1-2): the series read last, tinted by its cover. */
+.hero {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 40px;
+  padding: 40px;
+  border-radius: var(--r-panel);
+  overflow: hidden;
+  color: #EDEEF2;
+  background:
+    linear-gradient(100deg, color-mix(in srgb, var(--tint) 55%, #0B0C10) 0%, color-mix(in srgb, var(--tint) 30%, #0B0C10) 100%);
+  margin-bottom: 8px;
+}
+.hero-cover {
+  flex: none;
+  width: 200px;
+  border-radius: 14px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, .5);
+}
+.hero-text { flex: 1 1 320px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.hero .eyebrow { color: color-mix(in srgb, var(--tint), white 65%); }
+.hero h2 {
+  margin: 0;
+  font-size: clamp(34px, 4vw, 56px);
+  line-height: 1;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+}
+.hero-where { margin: 0; color: #C9CDD6; font-size: 15px; }
+.hero-bar {
+  display: block;
+  height: 4px;
+  max-width: 420px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, .18);
+  overflow: hidden;
+}
+.hero-bar::before {
+  content: "";
+  display: block;
+  height: 100%;
+  width: calc(var(--p, 0) * 1%);
+  background: #EDEEF2;
+}
+.hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 6px; }
+.hero .btn.light { background: #EDEEF2; color: #0B0C10; }
+.btn.glass { height: 48px; padding: 0 22px; background: rgba(255, 255, 255, .12); color: #EDEEF2; }
+.btn.glass:hover { background: rgba(255, 255, 255, .2); }
+
+/* "Also reading": small cards with a bar. */
+.also-head { margin: 32px 0 14px; font-size: 18px; font-weight: 600; }
+.also {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 16px;
+  margin-bottom: 36px;
+}
+.also-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px;
+  border-radius: var(--r-card);
+  background: var(--surface);
+}
+.also-card:hover { background: var(--raised); }
+.also-card .mini { width: 52px; border-radius: 8px; }
+.also-card b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.also-card .dim { font-size: 13px; }
+.also-card .bar { display: block; height: 3px; margin-top: 10px; }
+.hero + .lib-head { margin-top: 36px; }
+
+/* Recent: two grids. */
+.recent { margin-bottom: 40px; }
+.recent h2 { margin: 0 0 16px; font-size: 18px; font-weight: 600; }
+
+/* Collections (wave 1-3): three covers fanned out, on their own page as
+ * cards and over one collection's series. */
+.fan { position: relative; display: block; aspect-ratio: 4 / 3.4; border-radius: var(--r-card-l); background: var(--surface); overflow: hidden; }
+.fan > .cover { position: absolute; left: 50%; top: 14%; width: 38%; border-radius: 10px; box-shadow: 0 10px 24px rgba(0, 0, 0, .4); }
+.fan > .fan-left { transform: translateX(-50%) translateX(-58%) rotate(-9deg); }
+.fan > .fan-right { transform: translateX(-50%) translateX(58%) rotate(9deg); }
+.fan > .fan-front { top: 9%; width: 40%; transform: translateX(-50%); box-shadow: 0 14px 30px rgba(0, 0, 0, .5); }
+.pile:hover .fan > .fan-front { transform: translateX(-50%) translateY(-4px); }
+.fan.big { flex: none; width: 150px; height: 140px; aspect-ratio: auto; border-radius: 0; background: none; overflow: visible; }
+.fan.big > .cover { top: 18px; width: 72px; border-radius: 9px; }
+.fan.big > .fan-left { left: 0; transform: rotate(-8deg); }
+.fan.big > .fan-right { left: auto; right: 0; transform: rotate(8deg); }
+.fan.big > .fan-front { top: 0; left: 36px; width: 78px; transform: none; }
+.intro { margin: 0 0 28px; max-width: 760px; }
+.piles { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 28px 24px; }
+.pile { display: flex; flex-direction: column; gap: 12px; }
+.pile-text b { display: block; font-size: 16px; font-weight: 600; }
+.pile-text .dim { font-size: 13px; }
+.crumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; color: var(--dim); font-size: 13px; }
+.crumbs a { color: var(--dim); }
+.crumbs a:hover, .crumbs .here { color: var(--text); }
+.pile-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 28px;
+  padding: 28px;
+  border-radius: 28px;
+  background: var(--surface);
+  margin-bottom: 32px;
+}
+.pile-head .grow { flex: 1 1 320px; min-width: 0; }
+.pile-head h1 { margin: 0; font-size: 40px; font-weight: 700; letter-spacing: -0.035em; line-height: 1.1; }
+.pile-head .row { display: flex; flex-wrap: wrap; gap: 10px; }
+.lib-title h2 { margin: 0; font-size: 22px; font-weight: 700; }
+.side-sub { height: 36px; color: color-mix(in srgb, var(--text) 80%, var(--dim)); }
+
 /* A tablet held upright, or a narrow window: three or four covers across
  * beside the sidebar. */
 @media (min-width: 721px) and (max-width: 1100px) {
   .covers { grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 24px 16px; }
+  .hero { flex-wrap: nowrap; align-items: center; gap: 28px; padding: 28px; }
+  .hero-cover { width: 150px; }
+  .hero-text { flex: 1 1 auto; }
 }
 
 /* A phone: the libraries as pills, three covers across, the table's main
@@ -239,5 +357,34 @@
   .stack .stack-count { top: auto; right: auto; left: 6px; bottom: 6px; }
   .cover-name { inset: auto 8px 10px; font-size: 11px; }
   .lib-table .opt { display: none; }
+  .hero { flex-wrap: nowrap; align-items: center; gap: 16px; padding: 16px; border-radius: var(--r-card-l); }
+  .hero-cover { width: 92px; border-radius: 10px; }
+  .hero-text { flex: 1 1 auto; gap: 6px; }
+  .hero .eyebrow { font-size: 10px; }
+  .hero h2 { font-size: 20px; letter-spacing: -0.02em; }
+  .hero-where { font-size: 12px; }
+  .hero-actions { margin-top: 4px; }
+  .hero-actions .btn.light { height: 38px; padding: 0 16px; font-size: 14px; }
+  .hero-actions .btn kbd,
+  .hero-actions .btn.glass { display: none; }
+  .also-head { margin: 22px 0 10px; font-size: 15px; }
+  .also { display: flex; overflow-x: auto; scrollbar-width: none; margin: 0 -16px 24px; padding: 0 16px; gap: 10px; }
+  .also-card { flex: none; width: 240px; }
+  .hero + .lib-head,
+  .also + .lib-head { margin-top: 0; }
   .row-title { min-width: 0; }
+  .piles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 12px; }
+  .pile { gap: 8px; }
+  .pile-text b { font-size: 14px; }
+  .pile-text .dim { font-size: 12px; }
+  .intro { margin-bottom: 18px; font-size: 13px; }
+  .pile-head { gap: 16px; padding: 16px; border-radius: var(--r-card-l); margin-bottom: 20px; }
+  .fan.big { width: 96px; height: 92px; }
+  .fan.big > .cover { top: 12px; width: 46px; border-radius: 6px; }
+  .fan.big > .fan-front { left: 24px; width: 50px; }
+  .pile-head .grow { flex: 1 1 0; }
+  .pile-head h1 { font-size: 24px; letter-spacing: -0.02em; }
+  .pile-head .dim { font-size: 12px; }
+  .pile-head .row { flex: 1 1 100%; }
+  .pile-head .row .btn { height: 40px; padding: 0 16px; font-size: 14px; }
 }

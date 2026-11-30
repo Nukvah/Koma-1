@@ -152,7 +152,7 @@ fn schema_7_is_upgraded_in_place() {
     let version: i64 = conn
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 21);
+    assert_eq!(version, 22);
     let formats: i64 = conn
         .query_row("SELECT formats FROM variant_pages", [], |r| r.get(0))
         .unwrap();
@@ -240,7 +240,11 @@ async fn each_library_has_its_page() {
         assert_eq!(status, 200);
         assert!(saga.contains("<b>Starfall Tales</b>") && saga.contains("<b>Starfall Zero</b>"));
         assert!(!saga.contains("<b>Moonforge</b>"));
-        assert!(saga.contains("<a class=\"crumb\" href=\"/l/manga\">Manga /</a><h1>Saga</h1>"));
+        assert!(saga.contains(
+            "<nav class=\"crumbs\" aria-label=\"Breadcrumb\"><a href=\"/l/manga\">Manga</a>"
+        ));
+        assert!(saga.contains("<h1>Saga</h1><p class=\"dim\">2 series · 2 books"), "{saga}");
+        assert!(saga.contains("<a class=\"side-link side-sub\" href=\"/l/manga?c=Saga\" aria-current=\"page\">Saga</a>"));
         assert_eq!(get(addr, "/l/manga?c=Nothing").0, 404);
 
         // Sorted or filtered, every series shows, wherever it is.
@@ -262,6 +266,19 @@ async fn each_library_has_its_page() {
         assert_eq!(get(addr, "/l/manga?page=2").0, 404);
         assert_eq!(get(addr, "/l/manga?page=0").0, 404);
         assert_eq!(get(addr, "/?page=x").0, 404);
+
+        // The collections, of one library or of all; Recent.
+        let (status, piles) = get(addr, "/collections?l=manga");
+        assert_eq!(status, 200);
+        assert!(piles.contains("<a class=\"pile\" href=\"/l/manga?c=Saga\">"), "{piles}");
+        assert!(piles.contains("<b>Saga</b><span class=\"dim\">2 series · 2 books · 2 new</span>"), "{piles}");
+        let (status, all) = get(addr, "/collections");
+        assert_eq!(status, 200);
+        assert!(all.contains("<span class=\"dim\">Manga · 2 series"), "{all}");
+        assert_eq!(get(addr, "/collections?l=nothing").0, 404);
+        let (status, recent) = get(addr, "/recent");
+        assert_eq!(status, 200);
+        assert!(recent.contains("<b>Moonforge</b>"), "{recent}");
 
         // The default library never has collections: no such column.
         let (status, flat) = get(addr, "/?view=table");

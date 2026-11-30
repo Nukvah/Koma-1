@@ -13,6 +13,7 @@ pub mod b64;
 pub mod blobs;
 pub mod catalog;
 pub mod cli;
+pub mod colour;
 pub mod curate;
 pub mod download;
 pub mod drops;

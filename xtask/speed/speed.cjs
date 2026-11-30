@@ -74,6 +74,9 @@ try {
   for (const [what, link] of [
     ['the table', '.seg a[href*="view=table"]'],
     ['a filter (Unread)', '.lib-head .pills a[href*="show=unread"]'],
+    // Recent and Collections from the sidebar (U wave 1-2, 1-3).
+    ['Recent', '.side-link[href="/recent"]'],
+    ['Collections', '.side-link[href^="/collections"]'],
   ]) {
     const at = Date.now();
     await page.locator(link).first().click();

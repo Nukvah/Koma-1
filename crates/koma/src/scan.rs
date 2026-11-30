@@ -507,6 +507,10 @@ pub fn run_jobs(
                     continue;
                 }
             }
+            // Every page has its copies: the covers' colours, for those
+            // that have none yet (new books, and every cover the first time
+            // after schema 22).
+            crate::colour::fill(library, &blobs, catalog, should_stop)?;
             break;
         };
         if job.attempts > MAX_ATTEMPTS && job.kind == JobKind::Variants {
