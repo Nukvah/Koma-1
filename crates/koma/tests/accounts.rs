@@ -801,8 +801,8 @@ async fn libraries_are_made_in_the_ui_and_removed_when_empty() {
             (303, Some("/libraries/new"))
         );
         let r = get("mirelle", "/libraries/new");
-        assert!(r.body.contains("Make your first library"), "{}", r.body);
-        assert!(r.body.contains("name=shared"));
+        assert!(r.body.contains("<h1>Your first library</h1>"), "{}", r.body);
+        assert!(r.body.contains("name=\"shared\""));
         // A guest makes none, and sees an empty home.
         assert_eq!(get("bram", "/").status, 200);
         assert_eq!(

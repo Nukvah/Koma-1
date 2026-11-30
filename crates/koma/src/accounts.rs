@@ -16,7 +16,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 pub use rusqlite::Error;
 
-const SCHEMA_VERSION: i64 = 6;
+const SCHEMA_VERSION: i64 = 7;
 
 /// Schema 3 to 4: variant widths in library settings.
 const WIDTHS: &str = "ALTER TABLE setting_changes ADD COLUMN widths INTEGER NOT NULL DEFAULT 7;";
@@ -38,6 +38,14 @@ const TAKEOUTS: &str = "CREATE TABLE IF NOT EXISTS takeouts (
     expires   INTEGER NOT NULL,       -- downloadable until then (7 days)
     plan      TEXT NOT NULL           -- JSON: crate::takeout::Plan
 );";
+
+/// Schema 6 to 7 (U, wave 0-2): each account's colour theme, and whether
+/// it follows the system's light and dark (Paper when light).
+const THEME: &str = "ALTER TABLE accounts ADD COLUMN theme TEXT NOT NULL DEFAULT 'afterglow';
+ALTER TABLE accounts ADD COLUMN follow INTEGER NOT NULL DEFAULT 0;";
+
+/// An account's columns, in the order [`Accounts::account`] reads them.
+const ACCOUNT: &str = "id, name, role, password, created, seen, theme, follow";
 
 const SCHEMA: &str = "
 CREATE TABLE meta (
@@ -196,6 +204,10 @@ pub struct Account {
     pub password: Option<String>,
     pub created: i64,
     pub seen: Option<i64>,
+    /// Its colour theme.
+    pub theme: crate::ui::Theme,
+    /// Follows the system's light and dark: Paper when it is light.
+    pub follow: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -351,22 +363,25 @@ impl Accounts {
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         match version {
             0 => conn.execute_batch(&format!(
-                "BEGIN; {SCHEMA} {OPS} {KEPT_NAMES} {TAKEOUTS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN; {SCHEMA} {OPS} {KEPT_NAMES} {TAKEOUTS} {THEME} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))?,
             1 => conn.execute_batch(&format!(
-                "BEGIN; {OPS} {KEPT_NAMES} {WIDTHS} {ROLES} {TAKEOUTS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN; {OPS} {KEPT_NAMES} {WIDTHS} {ROLES} {TAKEOUTS} {THEME} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))?,
             2 => conn.execute_batch(&format!(
-                "BEGIN; {KEPT_NAMES} {WIDTHS} {ROLES} {TAKEOUTS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN; {KEPT_NAMES} {WIDTHS} {ROLES} {TAKEOUTS} {THEME} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))?,
             3 => conn.execute_batch(&format!(
-                "BEGIN; {WIDTHS} {ROLES} {TAKEOUTS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN; {WIDTHS} {ROLES} {TAKEOUTS} {THEME} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))?,
             4 => conn.execute_batch(&format!(
-                "BEGIN; {ROLES} {TAKEOUTS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN; {ROLES} {TAKEOUTS} {THEME} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))?,
             5 => conn.execute_batch(&format!(
-                "BEGIN; {TAKEOUTS} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN; {TAKEOUTS} {THEME} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+            ))?,
+            6 => conn.execute_batch(&format!(
+                "BEGIN; {THEME} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))?,
             SCHEMA_VERSION => {}
             _ => return Err(Error::InvalidQuery),
@@ -464,13 +479,15 @@ impl Accounts {
             password: r.get(3)?,
             created: r.get(4)?,
             seen: r.get(5)?,
+            theme: crate::ui::Theme::parse(&r.get::<_, String>(6)?).unwrap_or_default(),
+            follow: r.get(7)?,
         })
     }
 
     pub fn by_name(&self, name: &str) -> Result<Option<Account>, Error> {
         self.conn
             .query_row(
-                "SELECT id, name, role, password, created, seen FROM accounts WHERE name = ?1",
+                &format!("SELECT {ACCOUNT} FROM accounts WHERE name = ?1"),
                 [name],
                 Self::account,
             )
@@ -480,7 +497,7 @@ impl Accounts {
     pub fn by_id(&self, id: i64) -> Result<Option<Account>, Error> {
         self.conn
             .query_row(
-                "SELECT id, name, role, password, created, seen FROM accounts WHERE id = ?1",
+                &format!("SELECT {ACCOUNT} FROM accounts WHERE id = ?1"),
                 [id],
                 Self::account,
             )
@@ -489,11 +506,24 @@ impl Accounts {
 
     /// Every account, the admin first, then by name.
     pub fn all(&self) -> Result<Vec<Account>, Error> {
-        let mut st = self.conn.prepare(
-            "SELECT id, name, role, password, created, seen FROM accounts \
-             ORDER BY role <> 'admin', name",
-        )?;
+        let mut st = self.conn.prepare(&format!(
+            "SELECT {ACCOUNT} FROM accounts ORDER BY role <> 'admin', name"
+        ))?;
         st.query_map([], Self::account)?.collect()
+    }
+
+    /// Sets the account's colour theme, and whether it follows the system.
+    pub fn set_theme(
+        &self,
+        account: i64,
+        theme: crate::ui::Theme,
+        follow: bool,
+    ) -> Result<(), Error> {
+        self.conn.execute(
+            "UPDATE accounts SET theme = ?2, follow = ?3 WHERE id = ?1",
+            params![account, theme.name(), follow],
+        )?;
+        Ok(())
     }
 
     /// Sets the password and signs out every session but `keep`.
@@ -587,7 +617,7 @@ impl Accounts {
         let found = self
             .conn
             .query_row(
-                "SELECT a.id, a.name, a.role, a.password, a.created, a.seen, \
+                "SELECT a.id, a.name, a.role, a.password, a.created, a.seen, a.theme, a.follow, \
                  s.keep, s.created, s.seen, s.agent, s.addr \
                  FROM sessions s JOIN accounts a ON a.id = s.account WHERE s.hash = ?1",
                 [&h[..]],
@@ -596,11 +626,11 @@ impl Accounts {
                         Self::account(r)?,
                         Session {
                             hash: h,
-                            keep: r.get(6)?,
-                            created: r.get(7)?,
-                            seen: r.get(8)?,
-                            agent: r.get(9)?,
-                            addr: r.get(10)?,
+                            keep: r.get(8)?,
+                            created: r.get(9)?,
+                            seen: r.get(10)?,
+                            agent: r.get(11)?,
+                            addr: r.get(12)?,
                         },
                     ))
                 },
@@ -1216,6 +1246,7 @@ impl Accounts {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::Theme;
 
     fn db() -> (Accounts, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!(
@@ -1328,6 +1359,12 @@ mod tests {
                     )
                     .unwrap();
             }
+            // As schema 4 had them: no themes yet.
+            a.conn
+                .execute_batch(
+                    "ALTER TABLE accounts DROP COLUMN theme; ALTER TABLE accounts DROP COLUMN follow;",
+                )
+                .unwrap();
             a.conn.pragma_update(None, "user_version", 4).unwrap();
         }
         let a = Accounts::open(&path).unwrap();
@@ -1336,6 +1373,37 @@ mod tests {
             (role("mirelle"), role("tamsin"), role("bram")),
             (Role::Admin, Role::User, Role::Guest)
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn schema_6_accounts_get_the_default_theme() {
+        let dir = std::env::temp_dir().join(format!("koma-theme-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("accounts.db");
+        {
+            let a = Accounts::open(&path).unwrap();
+            a.create("mirelle", Role::Admin, Some("x")).unwrap();
+            a.conn
+                .execute_batch(
+                    "ALTER TABLE accounts DROP COLUMN theme; ALTER TABLE accounts DROP COLUMN follow;",
+                )
+                .unwrap();
+            a.conn.pragma_update(None, "user_version", 6).unwrap();
+        }
+        let a = Accounts::open(&path).unwrap();
+        let m = a.by_name("mirelle").unwrap().unwrap();
+        assert_eq!((m.theme, m.follow), (Theme::Afterglow, false));
+
+        a.set_theme(m.id, Theme::Sakura, true).unwrap();
+        let m = a.by_id(m.id).unwrap().unwrap();
+        assert_eq!((m.theme, m.follow), (Theme::Sakura, true));
+        let token = a
+            .new_session(m.id, false, "Firefox on Linux", "10.0.0.1")
+            .unwrap();
+        let (m, _) = a.session(&token, "10.0.0.1").unwrap().unwrap();
+        assert_eq!((m.theme, m.follow), (Theme::Sakura, true));
         let _ = std::fs::remove_dir_all(dir);
     }
 

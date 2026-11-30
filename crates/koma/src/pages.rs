@@ -7,7 +7,7 @@ use std::fmt::Write;
 use std::sync::LazyLock;
 
 use crate::accounts::{Account, Passkey, Role, Session};
-use crate::html::{Here, css_url, escape, shell};
+use crate::html::{Here, escape, shell};
 use crate::libraries::{COLOURS, Direction, Kind, Library, WIDTH_CHOICES};
 
 /// Who is signed in, as pages show it.
@@ -63,129 +63,10 @@ pub fn user_menu(me: &Me<'_>) -> String {
     )
 }
 
-/// A page outside the shell: the brand and one box in the middle.
-fn gate(title: &str, body: &str, script: bool) -> String {
-    format!(
-        "<!doctype html>\n<html lang=en><head><meta charset=utf-8>\
-         <meta name=viewport content=\"width=device-width,initial-scale=1\">\
-         <title>{} · Koma-1</title><link rel=stylesheet href=\"{}\">{}</head><body>\
-         <header class=top><a class=brand href=/>KOMA-1</a></header><main class=gate>{body}</main>\
-         </body></html>\n",
-        escape(title),
-        css_url(),
-        if script {
-            format!("<script defer src=\"{}\"></script>", account_js_url())
-        } else {
-            String::new()
-        }
-    )
-}
-
 fn error_note(error: Option<&str>) -> String {
     error.map_or_else(String::new, |e| {
         format!("<p class=\"note err\" role=alert>{}</p>", escape(e))
     })
-}
-
-/// `/signin`.
-pub fn signin(error: Option<&str>, name: &str, next: &str) -> String {
-    let body = format!(
-        "<form class=\"box form\" method=post action=/signin data-kept><strong>Sign in</strong>{}\
-         <label>name or email<input name=name value=\"{}\" autocomplete=\"username webauthn\" required autofocus \
-         autocapitalize=none></label>\
-         <label>password<input name=password type=password autocomplete=current-password required></label>\
-         <input type=hidden name=next value=\"{}\"><input type=hidden name=kept value=\"\">\
-         <div class=row><button class=\"btn primary\" type=submit>sign in</button>\
-         <label class=check><input type=checkbox name=keep value=1 checked> keep me signed in on this device</label></div>\
-         <div id=pk hidden><p class=or>or</p><button class=btn type=button id=pk-signin>sign in with a passkey</button></div>\
-         <p id=pk-msg class=\"note err\" hidden></p>\
-         <small>Forgot your password? Ask the admin for a new sign-in link.</small></form>",
-        error_note(error),
-        escape(name),
-        escape(next)
-    );
-    gate("Sign in", &body, true)
-}
-
-/// `/setup`: the first account.
-pub fn setup(error: Option<&str>, name: &str) -> String {
-    let body = format!(
-        "<form class=\"box form\" method=post action=/setup><span class=label>first start · 1 of 2</span>\
-         <strong>Create the admin account</strong>{}\
-         <p class=hint>No account exists yet. The first one is the admin: it adds and removes the \
-         others and keeps the shared libraries. Next, its first library.</p>\
-         <label>setup code<input name=code autocomplete=one-time-code required autocapitalize=characters>\
-         <small>Printed in the log when <code>koma serve</code> starts (<code>docker logs koma</code>), \
-         so only whoever runs the server can claim it.</small></label>\
-         <label>name or email<input name=name value=\"{}\" autocomplete=username required autocapitalize=none>\
-         <small>Lower-case letters, digits, . _ -; or your email: the name is what comes before its @.</small></label>\
-         <label>password<input name=password type=password autocomplete=new-password minlength=10 required>\
-         <small>At least 10 characters.</small></label>\
-         <label>password again<input name=again type=password autocomplete=new-password required></label>\
-         <button class=\"btn primary\" type=submit>create and sign in</button></form>",
-        error_note(error),
-        escape(name)
-    );
-    gate("First start", &body, false)
-}
-
-/// `/join/<token>`: a sign-in link.
-pub fn join(account: &Account, error: Option<&str>) -> String {
-    let what = match account.role {
-        Role::Guest => "a <b>guest</b>: you can read and download the shared libraries",
-        Role::User => "a <b>user</b>: you can read the shared libraries and keep your own",
-        Role::Admin => "the <b>admin</b>",
-    };
-    let (title, lead) = if account.password.is_some() {
-        (
-            "Choose a new password",
-            "Choose a new password to sign in; this link then stops working.".to_owned(),
-        )
-    } else {
-        (
-            "Welcome",
-            format!(
-                "Your account is {what}. Choose a password to finish; this link then stops working."
-            ),
-        )
-    };
-    let body = format!(
-        "<form class=\"box form\" method=post><span class=label>sign-in link</span>\
-         <strong>{title}, {}</strong>{}<p class=hint>{lead}</p>\
-         <input type=hidden name=name value=\"{}\" autocomplete=username>\
-         <label>password<input name=password type=password autocomplete=new-password minlength=10 required>\
-         <small>At least 10 characters.</small></label>\
-         <label>password again<input name=again type=password autocomplete=new-password required></label>\
-         <button class=\"btn primary\" type=submit>set password and sign in</button>\
-         <small>You can add a passkey afterwards, in your account.</small></form>",
-        escape(&account.name),
-        error_note(error),
-        escape(&account.name),
-    );
-    gate(title, &body, false)
-}
-
-pub fn dead_link() -> String {
-    gate(
-        "Sign-in link",
-        "<div class=\"box form\"><span class=label>link</span><strong>This sign-in link no longer works</strong>\
-         <p class=hint>Each link works once, for 24 hours. Ask the admin for a new one.</p>\
-         <a class=btn href=/signin>sign in</a></div>",
-        false,
-    )
-}
-
-/// A refusal (403): what was asked, and why not.
-pub fn refusal(text: &str) -> String {
-    gate(
-        "Not allowed",
-        &format!(
-            "<div class=\"box form\"><span class=label>403</span><strong>Not allowed</strong>\
-             <p class=hint>{}</p><a class=btn href=/>back to the library</a></div>",
-            escape(text)
-        ),
-        false,
-    )
 }
 
 /// `5 minutes ago`, `yesterday`, `2026-09-02`.
@@ -890,11 +771,6 @@ pub fn new_library_form(me: &Me<'_>, first: bool, error: Option<&str>) -> String
         error_note(error),
         u8::from(first)
     )
-}
-
-/// `/libraries/new` before any library: setup's second step.
-pub fn first_library(me: &Me<'_>, error: Option<&str>) -> String {
-    gate("First library", &new_library_form(me, true, error), true)
 }
 
 /// What `/takeout` shows.

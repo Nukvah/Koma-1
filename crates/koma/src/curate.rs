@@ -1643,6 +1643,8 @@ mod tests {
             role,
             session: None,
             owners: std::sync::Arc::new(owners),
+            theme: Default::default(),
+            follow: false,
         }
     }
 

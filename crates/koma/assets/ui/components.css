@@ -1,0 +1,270 @@
+/* The pieces every screen is made of (src/ui/parts.rs; docs/UI). */
+
+/* Buttons: a pill. `.btn` is the quiet one; `.primary` the accent, `.light`
+ * the bright one on a banner (Read on), `.danger` red text. */
+.btn {
+  height: 42px;
+  padding: 0 18px;
+  border-radius: var(--r-pill);
+  border: 0;
+  background: var(--raised);
+  color: var(--text);
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.btn:hover { background: color-mix(in srgb, var(--raised), var(--text) 8%); }
+.btn .i { width: 18px; height: 18px; }
+.btn.primary { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.btn.primary:hover { background: color-mix(in srgb, var(--accent), white 22%); }
+.btn.light { background: var(--text); color: var(--bg); font-weight: 600; height: 48px; padding: 0 24px; }
+.btn.danger { color: var(--danger); }
+.btn.big { height: 48px; padding: 0 24px; }
+.btn kbd { border: 0; padding: 0; color: inherit; opacity: .6; }
+.btn:disabled { opacity: .45; cursor: default; }
+
+/* Filter pills: one is current. */
+.pills { display: flex; gap: 6px; flex-wrap: wrap; }
+.pill {
+  height: 36px;
+  padding: 0 14px;
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.pill:hover { background: var(--raised); }
+.pill[aria-current],
+.pill[aria-pressed="true"] { background: var(--text); color: var(--bg); font-weight: 600; }
+.pill .n { color: var(--dim); font-size: 12px; }
+.pill[aria-current] .n { color: inherit; opacity: .6; }
+
+/* A segmented switch (grid / table). */
+.seg {
+  display: flex;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--surface);
+}
+.seg > * { padding: 6px 12px; border-radius: 8px; color: var(--dim); }
+.seg > [aria-current] { background: var(--raised); color: var(--text); }
+
+/* Chips: facts about a thing (author, volumes, status). `.solid` stands out. */
+.chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.chip {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--dim);
+}
+.chip.solid { border-color: transparent; background: var(--text); color: var(--bg); font-weight: 600; }
+a.chip:hover { color: var(--text); }
+
+/* A tag on a cover: NEW, READ, a percentage. */
+.tag {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.tag.quiet { background: rgba(0, 0, 0, .6); color: #EDEEF2; }
+
+/* A progress bar; `--p` is how far, 0 to 100. */
+.bar {
+  height: 4px;
+  border-radius: 4px;
+  background: var(--line);
+  overflow: hidden;
+}
+.bar::before {
+  content: "";
+  display: block;
+  height: 100%;
+  width: calc(var(--p, 0) * 1%);
+  background: var(--accent);
+  border-radius: inherit;
+}
+
+/* Cards and panels. */
+.card { border-radius: var(--r-card); background: var(--surface); padding: 16px; }
+.panel { border-radius: var(--r-panel); background: var(--surface); padding: 26px; }
+
+/* An eyebrow: the small capitals over a title. */
+.eyebrow {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+/* A note after a change, with its Undo; and other notes by tone. */
+.note {
+  margin: 0 0 24px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: var(--r-card);
+  background: var(--ok-bg);
+  color: color-mix(in srgb, var(--ok), var(--text) 70%);
+}
+.note form { display: contents; }
+.note > .i { color: var(--ok); width: 18px; height: 18px; stroke-width: 2.2; }
+.note a,
+.note button {
+  font-weight: 600;
+  color: var(--text);
+  text-decoration: underline;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.note.warn { background: var(--warn-bg); color: color-mix(in srgb, var(--warn), var(--text) 60%); }
+.note.warn > .i { color: var(--warn); }
+.note.danger { background: var(--danger-bg); color: color-mix(in srgb, var(--danger), var(--text) 60%); }
+.note.danger > .i { color: var(--danger); }
+.note.info { background: color-mix(in srgb, var(--accent) 14%, var(--surface)); color: var(--text); }
+.note.info > .i { color: var(--accent); }
+
+/* The floating action bar: the one main action of a selection or a flow. */
+.actions {
+  position: fixed;
+  z-index: 5;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  width: min(980px, calc(100% - 48px));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 10px 10px 20px;
+  border-radius: var(--r-panel);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  backdrop-filter: blur(var(--bar-blur));
+  -webkit-backdrop-filter: blur(var(--bar-blur));
+  border: 1px solid var(--line);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, .55);
+}
+.actions > b { margin-right: auto; font-weight: 600; }
+/* Centred on the page beside the sidebar; the page leaves room under it. */
+.shell .actions { left: calc(50% + 130px); width: min(980px, calc(100% - 260px - 48px)); }
+.main:has(.actions) { padding-bottom: 120px; }
+
+/* A sheet: a panel from the right (a <dialog>). */
+.sheet {
+  margin: 0 0 0 auto;
+  height: 100vh;
+  max-height: none;
+  width: min(440px, 100vw);
+  padding: 28px;
+  border: 0;
+  border-left: 1px solid var(--line);
+  border-radius: var(--r-panel-l) 0 0 var(--r-panel-l);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: -24px 0 70px rgba(0, 0, 0, .45);
+}
+.sheet::backdrop { background: rgba(0, 0, 0, .45); }
+
+/* An empty or error state (docs/UI/states/States.html): where it is, an
+ * icon in its tone, a title, a sentence or two, the next step. */
+.state {
+  border-radius: var(--r-panel);
+  background: var(--surface);
+  padding: 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 260px;
+  max-width: 520px;
+}
+.state-icon {
+  width: 56px;
+  height: 56px;
+  border-radius: 18px;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+}
+.state-icon .i { width: 26px; height: 26px; stroke-width: 1.8; }
+.state.ok .state-icon { color: var(--ok); background: var(--ok-bg); }
+.state.warn .state-icon { color: var(--warn); background: var(--warn-bg); }
+.state.danger .state-icon { color: var(--danger); background: var(--danger-bg); }
+.state h2 { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -0.01em; }
+.state p { margin: 0; color: color-mix(in srgb, var(--text) 82%, var(--dim)); line-height: 1.5; }
+.state .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; }
+.state .btn { height: 40px; }
+
+@media (max-width: 720px) {
+  .shell .actions,
+  .actions { left: 50%; bottom: 12px; width: calc(100% - 24px); padding: 10px; gap: 6px; }
+  .actions > b { flex-basis: 100%; padding: 0 4px 4px; }
+  .actions .btn { flex: 1; height: 40px; padding: 0 12px; }
+  .sheet { width: 100vw; border-radius: 0; }
+}
+
+/* Forms: a label over its field, with an optional hint under it. */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: color-mix(in srgb, var(--text) 82%, var(--dim));
+}
+.field input,
+.field select,
+.field textarea {
+  height: 50px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg), var(--surface) 30%);
+  color: var(--text);
+  font-size: 15px;
+}
+.field input:focus,
+.field select:focus,
+.field textarea:focus { outline: none; border-color: var(--accent); }
+.field small { color: var(--dim); font-size: 12px; }
+.btn.wide { width: 100%; height: 52px; font-size: 15px; }
+.small { font-size: 13px; margin: 0; }
+.alert { margin: 0; color: var(--danger); font-size: 13px; }
+.or {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--dim);
+  font-size: 13px;
+}
+.or::before,
+.or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+/* An account: its avatar, name and a line under it. */
+.who {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--r-card);
+  background: var(--surface);
+}
+.who b { display: block; font-weight: 600; }
+.who .dim { font-size: 13px; }

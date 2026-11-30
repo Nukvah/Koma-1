@@ -40,6 +40,7 @@ pub mod serve;
 mod signal;
 pub mod staging;
 pub mod takeout;
+pub mod ui;
 pub mod upload;
 pub mod uplog;
 pub mod variants;

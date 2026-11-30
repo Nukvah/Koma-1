@@ -1,0 +1,72 @@
+# U progress: the UI, from the ground up
+
+Where milestone U (the first goal in [GOALS.md](GOALS.md)) stands, for whoever
+picks it up next. The design is [UI/](UI/README.md) (Afterglow). Update this
+file as waves land; remove it when U is done. The prototype's remaining M
+work ([GOALS.md](GOALS.md#left-from-m9)) is finished once the UI is
+rebuilt.
+
+## The plan, in waves
+
+Each wave is a few small pull requests, each green before the next starts.
+Every wave builds its screens for desktop QHD, tablet and phone together, and
+adds them to the browser speed run (`xtask/speed/speed.cjs`).
+
+| Wave | What | New on the server | State |
+|---|---|---|---|
+| 0-1 | Groundwork: templates checked at compile time, one token stylesheet with the six themes, the three fonts bundled (content-addressed, preloaded), one icon set, hover prefetch (Speculation Rules) | — | done |
+| 0-2 | The shell: sidebar, top bar, user menu with the theme picker; the components (buttons, pills, chips, cards, sheets, floating action bar, undo note, empty and error state cards) | the theme kept on the account, written into the page (no flash) | done |
+| 0-3 | Sign in, first start (both steps), sign-in link; the dead-link and not-allowed pages | — | done |
+| 1-1 | Library: sidebar with libraries and counts, ingest card, filter pills, sort, grid/table switch, covers with progress strip and NEW/READ tags; the table | — | to do |
+| 1-2 | Hero banner with Read on (R), "Also reading", Recent | a colour per cover, taken once by the worker (catalogue schema bump, backfilled) | to do |
+| 1-3 | Collections as stacks; one collection | — | to do |
+| 2-1 | Series page: banner, chips, summary with More, volume grid, current volume ringed, a download per volume, order switch, More by the author | — | to do |
+| 2-2 | Select mode, the floating action bar, the undo note | — | to do |
+| 3-1 | Reader: top bar and dock, scrubber with page preview, visible previous and next, a page number to type, key hints, bars kept off the page | — | to do |
+| 3-2 | Settings sheet (mode, fit, direction, shift, background, kept per series); thumbnails that don't cover the controls; double page; first-open tap zones | — | to do |
+| 3-3 | End of volume; webtoon strip | — | to do |
+| 3-4 | EPUB: chapter bar, text settings sheet, contents | — | to do |
+| 4-1 | Quick search (`/` from anywhere), as you type, with keys | a fast endpoint for the panel | to do |
+| 4-2 | All results; recent searches | recent searches per account | to do |
+| 5-1 | Settings shell; Account and devices, Appearance, Reading | the series with their own reader settings, with Reset | to do |
+| 5-2 | Admin: Libraries, Users and roles | — | to do |
+| 5-3 | Jobs (live), Trash, Upload log, Takeout | — | to do |
+| 6-0 | Designs from the owner: organising many at once (whole libraries, collections, cosplayers, sets and variants: trash, move, rename); browsing a cosplay library | — | to do |
+| 6-1 | The organise flow layout; Move | — | to do |
+| 6-2 | Naming standard, Fix-up queue, Details | — | to do |
+| 6-3 | Add files: drop and review, sending, undo note | Pause on an upload in progress | to do |
+| 7-1 | Clean-up: the prototype's UI removed; the speed run covers every screen and its numbers become budgets; every theme's contrast checked on the real components | `budgets.toml` | to do |
+| 7-2 | README, GOALS, the design README's "new compared to the current code" | — | to do |
+
+## Decisions already taken
+
+- **Server-rendered pages** (owner's choice, over a client-side app or a
+  mix): the server sends finished HTML; each screen gets its own script
+  modules for what is interactive (the reader, quick search, select mode,
+  organise and upload flows). Fastest first paint, no Node toolchain, the
+  existing handlers and HTML tests kept. Chromium's Speculation Rules
+  prefetch on hover make clicks feel instant; other browsers load normally.
+  If a heavy screen becomes painful in plain scripts, it can become a
+  self-contained island later.
+- **Swapped one screen at a time:** each wave replaces the prototype's
+  routes for its screens; the prototype's CSS, scripts and templates are
+  removed in wave 7-1.
+- **Phone and tablet in each wave**, not at the end. A tablet (1600 × 2560,
+  800 × 1280 CSS pixels) gets the desktop layout (owner's choice); each wave
+  shows the owner a preview at that size, and at the desktop's and the
+  phone's, from `cargo run -p koma --example ui_preview` or the real pages.
+- **Status colours per theme:** the design's status colours are dark-page
+  ones; Paper (and following a light system) has its own light pair of
+  each, so notes and state icons read on paper.
+- **Lucide icons** (owner's choice, over Material Symbols): the design
+  pages are drawn in stroked icons like Lucide's. Inline SVG, not an icon
+  font: nothing to wait for.
+- **The sign-in mosaic is coloured tiles, not covers:** nothing of a
+  library shows before signing in.
+- **A passkey from a sign-in link** (the design's "Make a passkey" on the
+  link page) is not built yet: a passkey needs a signed-in account today,
+  so the link page sets a password and says a passkey can be added in the
+  account. Open: build it (the link would authorise making the passkey),
+  with the account page in wave 5-1.
+- **Designs asked for when needed:** organising many at once and browsing a
+  cosplay library get design pages from the owner when wave 6-0 is reached.

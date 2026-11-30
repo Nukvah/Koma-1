@@ -68,10 +68,19 @@ Copyright (c) 2017-2023, the rav1e contributors, under the BSD 2-Clause
 licence, for AVIF. Every other dependency is under the MIT, Apache-2.0,
 BSD-2-Clause, BSD-3-Clause, Zlib or Unicode-3.0 licence; `cargo deny check` lists them.
 
+The interface's fonts, Inter Tight (Copyright 2022 The Inter Project
+Authors), Literata (Copyright 2017 The Literata Project Authors) and
+JetBrains Mono (Copyright 2020 The JetBrains Mono Project Authors), are under
+the SIL Open Font License 1.1. Its icons are Lucide's, Copyright (c) Lucide
+Icons and Contributors, under the ISC licence, some derived from the Feather
+project, under the MIT licence. Their licence texts and copyright notices
+are in `crates/koma/assets/ui/`.
+
 ## Docs
 
 - [docs/running.md](docs/running.md): running Koma-1 with Docker or Compose: folders, accounts, scans, health
 - [docs/development.md](docs/development.md): building, testing, budgets, test libraries
 - [docs/naming.md](docs/naming.md): what Koma-1 reads from file names and metadata files
 - [docs/GOALS.md](docs/GOALS.md): what comes next, the UI rebuild first
+- [docs/ui-progress.md](docs/ui-progress.md): the UI rebuild (milestone U), wave by wave
 - [docs/prototype/](docs/prototype/README.md): the prototype (M0 to M9), its roadmap, M9's log and its UI design pages

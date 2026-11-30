@@ -673,7 +673,7 @@ pub async fn new_library_page(
         return Err(crate::curate::refuse(&me));
     }
     if me.is_admin() && all_libraries(&state).await?.is_empty() {
-        return Ok(Html(pages::first_library(&me.me(), None)).into_response());
+        return Ok(Html(crate::ui::gate::first_library(me.role, None)).into_response());
     }
     Ok(see_other("/settings#new"))
 }
@@ -722,7 +722,7 @@ pub async fn new_library(
         return if first {
             Ok((
                 StatusCode::BAD_REQUEST,
-                Html(pages::first_library(&me.me(), Some(error))),
+                Html(crate::ui::gate::first_library(me.role, Some(error))),
             )
                 .into_response())
         } else {

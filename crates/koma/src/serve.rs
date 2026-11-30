@@ -210,7 +210,7 @@ impl IntoResponse for Failure {
             )
                 .into_response(),
             Failure::Forbidden(why) => {
-                (StatusCode::FORBIDDEN, Html(crate::pages::refusal(&why))).into_response()
+                (StatusCode::FORBIDDEN, Html(crate::ui::gate::refusal(&why))).into_response()
             }
             Failure::Internal(e) => {
                 log::error("serve: request failed", &[("error", &e)]);
@@ -258,6 +258,7 @@ pub fn router(state: AppState) -> Router {
         .route("/passkey/signin/begin", post(auth::passkey_signin_begin))
         .route("/passkey/signin/finish", post(auth::passkey_signin_finish))
         .route("/kept", post(admin::kept_save))
+        .route("/theme", post(crate::ui::theme::save))
         .route("/organise", post(curate::organise))
         .route("/move", get(curate::move_page).post(curate::move_apply))
         .route(
@@ -720,29 +721,40 @@ pub(crate) fn percent_decode(s: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// `GET /a/koma.<hash>.css` and `/a/scroll.<hash>.js`: the stylesheet and
-/// the library pages' script, cached for good (their URLs change with their
-/// content).
+/// `GET /a/<name>.<hash>.<ext>`: stylesheets, scripts and fonts (the
+/// prototype's and the new UI's, [`crate::ui::assets`]), cached for good
+/// (their URLs change with their content).
 async fn stylesheet(UrlPath(file): UrlPath<String>) -> Result<Response, Failure> {
     let url = format!("/a/{file}");
     let (content_type, body) = if url == html::css_url() {
-        ("text/css; charset=utf-8", html::CSS)
+        ("text/css; charset=utf-8", html::CSS.as_bytes())
     } else if url == html::scroll_url() {
-        ("text/javascript; charset=utf-8", html::SCROLL_JS)
+        ("text/javascript; charset=utf-8", html::SCROLL_JS.as_bytes())
     } else if url == html::reader_css_url() {
-        ("text/css; charset=utf-8", html::READER_CSS)
+        ("text/css; charset=utf-8", html::READER_CSS.as_bytes())
     } else if url == html::reader_js_url() {
-        ("text/javascript; charset=utf-8", html::READER_JS)
+        ("text/javascript; charset=utf-8", html::READER_JS.as_bytes())
     } else if url == html::epub_css_url() {
-        ("text/css; charset=utf-8", html::EPUB_CSS)
+        ("text/css; charset=utf-8", html::EPUB_CSS.as_bytes())
     } else if url == html::epub_js_url() {
-        ("text/javascript; charset=utf-8", html::EPUB_JS)
+        ("text/javascript; charset=utf-8", html::EPUB_JS.as_bytes())
     } else if url == curate::curator_js_url() {
-        ("text/javascript; charset=utf-8", curate::CURATOR_JS)
+        (
+            "text/javascript; charset=utf-8",
+            curate::CURATOR_JS.as_bytes(),
+        )
     } else if url == crate::upload::upload_js_url() {
-        ("text/javascript; charset=utf-8", crate::upload::UPLOAD_JS)
+        (
+            "text/javascript; charset=utf-8",
+            crate::upload::UPLOAD_JS.as_bytes(),
+        )
     } else if url == crate::pages::account_js_url() {
-        ("text/javascript; charset=utf-8", crate::pages::ACCOUNT_JS)
+        (
+            "text/javascript; charset=utf-8",
+            crate::pages::ACCOUNT_JS.as_bytes(),
+        )
+    } else if let Some(asset) = crate::ui::assets::get(&url) {
+        (asset.content_type, asset.body)
     } else {
         return Err(Failure::NotFound);
     };
