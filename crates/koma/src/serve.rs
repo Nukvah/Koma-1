@@ -9,6 +9,8 @@
 //! |---|---|
 //! | `GET /` | the default library (or the first): its series and collections |
 //! | `GET /l/{folder}` | a library: its series and collections |
+//! | `GET /recent` | what the account read lately, and what came in lately |
+//! | `GET /collections?l=…` | the collections of a library, or of every library |
 //! | `GET /settings`, `POST /settings` | the libraries and their settings; a change is queued for the worker |
 //! | `GET /signin`, `POST /signin`, `POST /signout` | signing in and out |
 //! | `GET /setup`, `POST /setup` | the first account, the admin |
@@ -224,6 +226,8 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/", get(library))
         .route("/l/{folder}", get(named_library))
+        .route("/recent", get(recent))
+        .route("/collections", get(collections))
         .route(
             "/settings",
             get(admin::settings_page).post(admin::settings_save),
@@ -459,7 +463,7 @@ fn shelf(
     notice: Option<&str>,
 ) -> Result<Html<String>, Failure> {
     use std::collections::HashMap;
-    use ui::library::{Entry, Reading, Tile};
+    use ui::library::{Entry, Tile};
     let library = &libraries[at];
     let collections = c.collections(&library.folder)?;
     if let Some(name) = &ask.collection
@@ -472,38 +476,49 @@ fn shelf(
         c.series_terms(&mut rows)?;
     }
 
-    // How far the account is in each series: its positions, by series.
-    let ids: Vec<i64> = reading.iter().map(|r| r.0).collect();
-    let when: HashMap<i64, (i64, i64)> = reading.iter().map(|r| (r.0, (r.2, r.3))).collect();
-    let mut positions: HashMap<i64, Vec<(i64, i64, i64)>> = HashMap::new();
-    if !ids.is_empty() {
-        for (book, series, pages, _) in c.books_brief(&ids)? {
-            if let Some(&(at, t)) = when.get(&book) {
-                positions.entry(series).or_default().push((at, pages, t));
-            }
-        }
-    }
+    // How far the account is in each series.
+    let (positions, last) = positions_by_series(c, reading)?;
+    let epub: HashMap<i64, bool> = reading.iter().map(|r| (r.0, r.1)).collect();
     let now = crate::accounts::now();
     let series = rows.len();
     let mut entries: Vec<Entry> = rows
         .into_iter()
-        .map(|r| {
-            let p = positions.get(&r.series.id).map_or(&[][..], Vec::as_slice);
-            Entry {
-                id: r.series.id,
-                collection: libraries::collection_of(&r.series.path).map(str::to_owned),
-                name: r.series.name,
-                books: r.books,
-                pages: r.pages,
-                added: r.added,
-                authors: r.authors,
-                genres: r.genres,
-                reading: Reading::of(r.books, r.latest, now, p),
-                read_at: p.iter().map(|x| x.2).max().unwrap_or(0),
-                cover: None,
-            }
-        })
+        .map(|r| entry_of(r, &positions, now))
         .collect();
+    // The banner and "Also reading": on the grid's first page, browsing
+    // the whole library.
+    let mut read_on = Vec::new();
+    if ask.view == ui::library::View::Grid && ask.page == 1 && ask.collection.is_none() {
+        let mut going: Vec<&Entry> = entries
+            .iter()
+            .filter(|e| last.contains_key(&e.id))
+            .collect();
+        going.sort_by_key(|e| std::cmp::Reverse(last[&e.id].0));
+        for e in going.into_iter().take(4) {
+            read_on.extend(read_on_of(c, e, last[&e.id], &epub)?);
+        }
+    }
+    // One collection: its card over its series.
+    let head = match &ask.collection {
+        Some(name) => {
+            let all: Vec<&Entry> = entries.iter().collect();
+            let mut p = pile_of(me, library, name, &all);
+            p.size = c.collection_size(&library.folder, name)?;
+            for (id, cover) in &mut p.covers {
+                *cover = series_cover(c, *id)?;
+            }
+            let latest = all
+                .iter()
+                .filter_map(|e| last.get(&e.id).map(|l| (*e, *l)))
+                .max_by_key(|(_, l)| l.0);
+            if let Some((e, l)) = latest {
+                p.read_on = read_on_of(c, e, l, &epub)?;
+            }
+            Some(p)
+        }
+        None => None,
+    };
+    let names: Vec<String> = collections.iter().map(|(n, ..)| n.clone()).collect();
     entries.retain(|e| ask.filter.keeps(e.reading));
     ask.sort.apply(&mut entries);
 
@@ -570,7 +585,214 @@ fn shelf(
         series,
         ingest: &ingest,
         notice,
+        reading: &read_on,
+        collections: &names,
+        head: head.as_ref(),
     })))
+}
+
+/// Where the account reads on in series `e`: its book read last and not
+/// finished, `(when, book, at, of)`.
+fn read_on_of(
+    c: &Catalog,
+    e: &ui::library::Entry,
+    (_, book, at, of): (i64, i64, i64, i64),
+    epub: &std::collections::HashMap<i64, bool>,
+) -> Result<Option<ui::library::ReadOn>, Failure> {
+    let Some((name, number, kind, _)) = c.book_label(book)? else {
+        return Ok(None);
+    };
+    Ok(Some(ui::library::ReadOn {
+        series_id: e.id,
+        series: e.name.clone(),
+        books: e.books,
+        book: ui::library::book_label(&name, number, kind.as_deref()),
+        book_id: book,
+        at,
+        of,
+        epub: epub.get(&book).copied().unwrap_or(false),
+        cover: c.book_cover(book, html::COVER_WIDTH, variants::VERSION)?,
+    }))
+}
+
+/// A collection of `library` from its series (natural order): its counts,
+/// and its first three series by id (covers still to look up).
+fn pile_of(
+    me: &Viewer,
+    library: &Library,
+    name: &str,
+    series: &[&ui::library::Entry],
+) -> ui::library::Pile {
+    use ui::library::Reading;
+    ui::library::Pile {
+        name: name.to_owned(),
+        library: library.clone(),
+        series: series.len() as i64,
+        books: series.iter().map(|e| e.books).sum(),
+        size: 0,
+        reading: series
+            .iter()
+            .filter(|e| matches!(e.reading, Reading::At { .. }))
+            .count() as i64,
+        new: series
+            .iter()
+            .filter(|e| e.reading == Reading::Unread { new: true })
+            .count() as i64,
+        covers: series.iter().take(3).map(|e| (e.id, None)).collect(),
+        read_on: None,
+        may_add: curate::may_organise(me, &library.folder),
+    }
+}
+
+/// The account's positions by series (`(at, of, when)` each), and each
+/// series' book read last and not finished (`(when, book, at, of)`).
+#[allow(clippy::type_complexity)]
+fn positions_by_series(
+    c: &Catalog,
+    reading: &[(i64, bool, i64, i64)],
+) -> Result<
+    (
+        std::collections::HashMap<i64, Vec<(i64, i64, i64)>>,
+        std::collections::HashMap<i64, (i64, i64, i64, i64)>,
+    ),
+    Failure,
+> {
+    use std::collections::HashMap;
+    let ids: Vec<i64> = reading.iter().map(|r| r.0).collect();
+    let when: HashMap<i64, (i64, i64)> = reading.iter().map(|r| (r.0, (r.2, r.3))).collect();
+    let mut positions: HashMap<i64, Vec<(i64, i64, i64)>> = HashMap::new();
+    let mut last: HashMap<i64, (i64, i64, i64, i64)> = HashMap::new();
+    if !ids.is_empty() {
+        for (book, series, pages, _) in c.books_brief(&ids)? {
+            if let Some(&(at, t)) = when.get(&book) {
+                positions.entry(series).or_default().push((at, pages, t));
+                if at < pages && last.get(&series).is_none_or(|l| l.0 < t) {
+                    last.insert(series, (t, book, at, pages));
+                }
+            }
+        }
+    }
+    Ok((positions, last))
+}
+
+/// A series as the library shows it, with how far the account is.
+fn entry_of(
+    r: catalog::SeriesRow,
+    positions: &std::collections::HashMap<i64, Vec<(i64, i64, i64)>>,
+    now: i64,
+) -> ui::library::Entry {
+    let p = positions.get(&r.series.id).map_or(&[][..], Vec::as_slice);
+    ui::library::Entry {
+        id: r.series.id,
+        collection: libraries::collection_of(&r.series.path).map(str::to_owned),
+        name: r.series.name,
+        books: r.books,
+        pages: r.pages,
+        added: r.added,
+        authors: r.authors,
+        genres: r.genres,
+        reading: ui::library::Reading::of(r.books, r.latest, now, p),
+        read_at: p.iter().map(|x| x.2).max().unwrap_or(0),
+        cover: None,
+    }
+}
+
+/// Series shown on `/recent`, read lately and added lately.
+const RECENT: usize = 24;
+
+/// `GET /recent`: what the account read lately, then what came in lately,
+/// in every library it sees.
+async fn recent(
+    State(state): State<AppState>,
+    Extension(me): Extension<Viewer>,
+) -> Result<Html<String>, Failure> {
+    let reading = reading_of(&state, &me).await?;
+    state
+        .query(move |c| {
+            let libraries = libraries_for(c, &me)?;
+            let (positions, _) = positions_by_series(c, &reading)?;
+            let now = crate::accounts::now();
+            let mut all = Vec::new();
+            let mut latest = std::collections::HashMap::new();
+            for l in &libraries {
+                for r in c.series_rows(&l.folder, None)? {
+                    latest.insert(r.series.id, r.latest);
+                    all.push(entry_of(r, &positions, now));
+                }
+            }
+            let mut read: Vec<_> = all.iter().filter(|e| e.read_at > 0).cloned().collect();
+            read.sort_by_key(|e| std::cmp::Reverse(e.read_at));
+            read.truncate(RECENT);
+            all.sort_by_key(|e| std::cmp::Reverse(latest[&e.id]));
+            all.truncate(RECENT);
+            for e in read.iter_mut().chain(all.iter_mut()) {
+                e.cover = series_cover(c, e.id)?;
+            }
+            Ok(Html(ui::library::recent(&me, &libraries, &read, &all)))
+        })
+        .await
+}
+
+/// `GET /collections?l=<folder>`: the collections of one library, or of
+/// every library the account sees.
+async fn collections(
+    State(state): State<AppState>,
+    Extension(me): Extension<Viewer>,
+    RawQuery(query): RawQuery,
+) -> Result<Html<String>, Failure> {
+    let folder = query_value(query.as_deref(), "l");
+    let reading = reading_of(&state, &me).await?;
+    state
+        .query(move |c| {
+            let libraries = libraries_for(c, &me)?;
+            let current = match &folder {
+                Some(f) => Some(
+                    libraries
+                        .iter()
+                        .position(|l| &l.folder == f)
+                        .ok_or(Failure::NotFound)?,
+                ),
+                None => None,
+            };
+            let (positions, _) = positions_by_series(c, &reading)?;
+            let now = crate::accounts::now();
+            let mut with = Vec::new();
+            let mut piles = Vec::new();
+            for (i, l) in libraries.iter().enumerate() {
+                let names = c.collections(&l.folder)?;
+                if names.is_empty() {
+                    continue;
+                }
+                with.push(l);
+                if current.is_some_and(|at| at != i) {
+                    continue;
+                }
+                let entries: Vec<_> = c
+                    .series_rows(&l.folder, None)?
+                    .into_iter()
+                    .map(|r| entry_of(r, &positions, now))
+                    .collect();
+                for (name, ..) in names {
+                    let of: Vec<_> = entries
+                        .iter()
+                        .filter(|e| e.collection.as_deref() == Some(name.as_str()))
+                        .collect();
+                    let mut p = pile_of(&me, l, &name, &of);
+                    for (id, cover) in &mut p.covers {
+                        *cover = series_cover(c, *id)?;
+                    }
+                    piles.push(p);
+                }
+            }
+            Ok(Html(ui::library::collections_page(
+                &me,
+                &libraries,
+                current.map(|at| &libraries[at]),
+                &with,
+                &piles,
+            )))
+        })
+        .await
 }
 
 /// A series' cover: its first book's.

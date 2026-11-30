@@ -19,6 +19,10 @@ pub enum Here<'a> {
     Library,
     /// One library, by folder.
     In(&'a str),
+    /// What was read and added lately.
+    Recent,
+    /// Collections.
+    Collections,
     /// Adding files.
     Ingest,
     /// Somewhere the sidebar has no entry for.
@@ -39,7 +43,10 @@ pub struct Shell<'a> {
     pub back: &'a str,
     /// The page's own stylesheets and scripts.
     pub head: Markup,
-    /// Under the libraries in the sidebar (the ingest card).
+    /// Under the libraries in the sidebar: a list of its own (a library's
+    /// collections).
+    pub list: Option<Markup>,
+    /// At the foot of the sidebar (the ingest card).
     pub side: Option<Markup>,
     pub main: Markup,
 }
@@ -103,6 +110,12 @@ fn sidebar(s: &Shell<'_>) -> Markup {
                 }] {
                     (icon(Icon::Library)) "Library"
                 }
+                a class="side-link" href="/recent" aria-current=[(s.here == Here::Recent).then_some("page")] {
+                    (icon(Icon::Clock)) "Recent"
+                }
+                a class="side-link" href=(collections_url(s)) aria-current=[(s.here == Here::Collections).then_some("page")] {
+                    (icon(Icon::Layers)) "Collections"
+                }
                 @if may_add {
                     a class="side-link" href="/add" aria-current=[(s.here == Here::Ingest).then_some("page")] {
                         (icon(Icon::ArrowDownToLine)) "Ingest"
@@ -122,8 +135,20 @@ fn sidebar(s: &Shell<'_>) -> Markup {
                     }
                 }
             }
+            @if let Some(list) = &s.list { (list) }
             @if let Some(side) = &s.side { div class="side-foot" { (side) } }
         }
+    }
+}
+
+/// The collections of the library open, else of every library.
+fn collections_url(s: &Shell<'_>) -> String {
+    match s.here {
+        Here::In(folder) if !folder.is_empty() => format!(
+            "/collections?l={}",
+            crate::libraries::encode_path_part(folder)
+        ),
+        _ => "/collections".to_owned(),
     }
 }
 
@@ -234,6 +259,7 @@ mod tests {
             query: "lan\"tern",
             back: "/l/manga?page=2",
             head: html! {},
+            list: None,
             side: None,
             main: html! { p { "Moonforge" } },
         })

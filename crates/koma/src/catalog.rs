@@ -14,7 +14,7 @@ pub use crate::archive::size::Size;
 
 pub use rusqlite::Error;
 
-const SCHEMA_VERSION: i64 = 21;
+const SCHEMA_VERSION: i64 = 22;
 
 /// A job claimed this many times without finishing is given up: the worker
 /// died on it each time (crash, out of memory), so it would only die again.
@@ -360,6 +360,15 @@ ALTER TABLE books ADD COLUMN original_ext TEXT;";
 /// download resumed.
 const MIGRATE_20_TO_21: &str = "ALTER TABLE books ADD COLUMN original_crc INTEGER;";
 
+/// Schema 21 to 22 (U wave 1-2): each cover's colour, taken once by the
+/// worker from the page (crate::colour): the library's banner is tinted
+/// by it, and a cover shows it until its picture is in. Filled for the
+/// covers already there by the worker's next pass.
+const COVER_COLOURS: &str = "CREATE TABLE IF NOT EXISTS cover_colours (
+    hash      BLOB PRIMARY KEY,       -- the cover page's
+    colour    TEXT                    -- #rrggbb; NULL: the page could not be read
+) WITHOUT ROWID;";
+
 /// Schema 19 to 20 (M9, wave 2c-2): every library a row, its settings and
 /// its owner, an account id (NULL: shared). The worker makes the rows
 /// (`Catalog::ensure_libraries`); until then a library with none is read
@@ -484,6 +493,10 @@ pub struct SeriesRow {
     pub genres: String,
 }
 
+/// What a book is called where it is read on: `(name, number, kind,
+/// pages)`.
+pub type BookLabel = (String, Option<f64>, Option<String>, i64);
+
 /// The page shown as a book's or series' cover.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cover {
@@ -492,6 +505,8 @@ pub struct Cover {
     pub format: String,
     /// Formats (`jpg`, `webp`) of its variant at the asked width, if made.
     pub variant_formats: Vec<String>,
+    /// Its colour (`#rrggbb`), once the worker has taken it.
+    pub colour: Option<String>,
 }
 
 /// Where a page's bytes are, found by hash.
@@ -654,7 +669,7 @@ impl Catalog {
         match version {
             // From 7 on the catalogue is upgraded in place, one step at a
             // time: remaking page variants is too costly to start over.
-            7..=20 => {
+            7..=21 => {
                 let mut steps = String::new();
                 if version == 7 {
                     steps.push_str(&migrate_7_to_8());
@@ -710,7 +725,8 @@ impl Catalog {
                     [],
                     |r| r.get(0),
                 )?;
-                if version >= 12 && !settings_widths {
+                // From 20 on the table is `libraries`, made with the column.
+                if (12..20).contains(&version) && !settings_widths {
                     steps.push_str(MIGRATE_15_TO_16_SETTINGS);
                 }
                 if version <= 16 {
@@ -743,6 +759,7 @@ impl Catalog {
                 steps.push_str(ORGANISE);
                 steps.push_str(NAMING);
                 steps.push_str(META);
+                steps.push_str(COVER_COLOURS);
                 self.conn.execute_batch(&format!(
                     "BEGIN; {steps} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 ))?;
@@ -759,7 +776,8 @@ impl Catalog {
                     + MIGRATE_20_TO_21
                     + ORGANISE
                     + NAMING
-                    + META;
+                    + META
+                    + COVER_COLOURS;
                 self.conn.execute_batch(&format!(
                     "BEGIN; {drop} {schema} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 ))?;
@@ -1562,7 +1580,8 @@ impl Catalog {
                 "SELECT pages.hash, pages.format,
                         (SELECT group_concat(v.format) FROM variants v
                          JOIN variant_pages vp ON vp.hash = v.hash AND vp.version = ?3
-                         WHERE v.hash = pages.hash AND v.width = ?2)
+                         WHERE v.hash = pages.hash AND v.width = ?2),
+                        (SELECT colour FROM cover_colours c WHERE c.hash = pages.hash)
                  FROM books JOIN pages ON pages.book_id = books.id
                   AND pages.number = CASE WHEN books.cover_page < books.page_count
                                           THEN books.cover_page ELSE 0 END
@@ -1576,6 +1595,7 @@ impl Catalog {
                     variant_formats: formats
                         .map(|f| f.split(',').map(str::to_owned).collect())
                         .unwrap_or_default(),
+                    colour: r.get(3)?,
                 })
             })
             .optional()
@@ -1815,6 +1835,18 @@ impl Catalog {
         rows.collect()
     }
 
+    /// The bytes of a collection's present books.
+    pub fn collection_size(&self, library: &str, collection: &str) -> Result<u64, Error> {
+        self.conn
+            .prepare_cached(
+                "SELECT COALESCE(SUM(b.size), 0) FROM series s
+                 JOIN books b ON b.series_id = s.id AND b.gone IS NULL
+                 WHERE s.library = ?1 AND s.collection = ?2",
+            )?
+            .query_row([library, collection], |r| r.get::<_, i64>(0))
+            .map(|n| n.max(0) as u64)
+    }
+
     /// One page of the series of a library shelf: those in `collection`
     /// (`''`: those in no collection), natural order, with their book
     /// counts; and how many there are in all.
@@ -2005,6 +2037,53 @@ impl Catalog {
                     original: original_from_row(r, 4)?,
                 })
             })
+            .optional()
+    }
+
+    /// Up to `limit` cover pages of present books whose colour is not taken
+    /// yet, with where their bytes are.
+    pub fn covers_lacking_colour(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<(blake3::Hash, PageLocation)>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT DISTINCT pages.hash FROM books JOIN pages ON pages.book_id = books.id
+              AND pages.number = CASE WHEN books.cover_page < books.page_count
+                                      THEN books.cover_page ELSE 0 END
+             WHERE books.gone IS NULL
+               AND NOT EXISTS (SELECT 1 FROM cover_colours c WHERE c.hash = pages.hash)
+             LIMIT ?1",
+        )?;
+        let hashes = stmt
+            .query_map([limit as i64], |r| hash_from_row(r, 0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut out = Vec::with_capacity(hashes.len());
+        for h in hashes {
+            if let Some(place) = self.page_by_hash(&h)? {
+                out.push((h, place));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Keeps a cover page's colour (`None`: it could not be taken; not
+    /// tried again).
+    pub fn set_cover_colour(&self, hash: &blake3::Hash, colour: Option<&str>) -> Result<(), Error> {
+        self.conn.execute(
+            "INSERT INTO cover_colours (hash, colour) VALUES (?1, ?2)
+             ON CONFLICT (hash) DO UPDATE SET colour = excluded.colour",
+            params![hash.as_bytes(), colour],
+        )?;
+        Ok(())
+    }
+
+    /// What a book is called where it is read on, if it is present.
+    pub fn book_label(&self, id: i64) -> Result<Option<BookLabel>, Error> {
+        self.conn
+            .prepare_cached(
+                "SELECT name, number, kind, page_count FROM books WHERE id = ?1 AND gone IS NULL",
+            )?
+            .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
             .optional()
     }
 

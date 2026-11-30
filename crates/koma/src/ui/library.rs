@@ -451,6 +451,335 @@ pub struct Shelf<'a> {
     pub ingest: &'a [Ingest],
     /// A note at the top (escaped HTML): what a guest is told.
     pub notice: Option<&'a str>,
+    /// What the account reads on in this library: the banner first, then
+    /// "Also reading". Empty: neither shows.
+    pub reading: &'a [ReadOn],
+    /// The library's collections, for the sidebar.
+    pub collections: &'a [String],
+    /// One collection's card, over its series.
+    pub head: Option<&'a Pile>,
+}
+
+/// A collection as its card shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pile {
+    pub name: String,
+    /// Its library: name, folder and kind.
+    pub library: Library,
+    pub series: i64,
+    pub books: i64,
+    /// Bytes, on its own page.
+    pub size: u64,
+    /// Series begun and not finished, and series new.
+    pub reading: i64,
+    pub new: i64,
+    /// Its first three series' covers, by series id.
+    pub covers: Vec<(i64, Option<Cover>)>,
+    /// Where it reads on, on its own page.
+    pub read_on: Option<ReadOn>,
+    /// Whoever may add files to its library.
+    pub may_add: bool,
+}
+
+impl Pile {
+    pub fn url(&self) -> String {
+        format!("{}?c={}", self.library.url(), encode_path_part(&self.name))
+    }
+
+    /// "6 series · 61 books · reading 2 · 3 new".
+    fn counts(&self, size: bool) -> String {
+        let w = self.library.kind.words();
+        let mut parts = vec![plural(self.series, w.series), plural(self.books, w.book)];
+        if size && self.size > 0 {
+            parts.push(crate::html::human_size(self.size));
+        }
+        if self.reading > 0 {
+            parts.push(if size {
+                format!("you’re reading {}", self.reading)
+            } else {
+                format!("reading {}", self.reading)
+            });
+        }
+        if self.new > 0 {
+            parts.push(format!("{} new", self.new));
+        }
+        parts.join(" · ")
+    }
+}
+
+/// Three covers fanned out: the first in front, the next two behind it.
+fn fan(covers: &[(i64, Option<Cover>)], class: &str) -> Markup {
+    let at = |i: usize| covers.get(i).or(covers.first());
+    html! {
+        span class=(class) aria-hidden="true" {
+            @for (i, side) in [(1, "fan-left"), (2, "fan-right"), (0, "fan-front")] {
+                @if let Some((id, c)) = at(i) {
+                    span class={ "cover " (side) } style={ "--c:" (tint(c.as_ref(), id + i as i64)) } {
+                        @if let Some(c) = c { (picture(c)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The sidebar's list of the library's collections.
+fn collection_list(s: &Shelf<'_>) -> Option<Markup> {
+    if s.collections.is_empty() {
+        return None;
+    }
+    let l = s.library;
+    Some(html! {
+        div class="side-list" {
+            p class="side-head" { (capitalised(l.kind.words().collection.1)) " in " (l.name) }
+            @for c in s.collections {
+                a class="side-link side-sub" href={ (l.url()) "?c=" (encode_path_part(c)) }
+                    aria-current=[(s.ask.collection.as_deref() == Some(c.as_str())).then_some("page")] { (c) }
+            }
+        }
+    })
+}
+
+/// One collection's card, over its series.
+fn pile_head(p: &Pile) -> Markup {
+    let l = &p.library;
+    html! {
+        nav class="crumbs" aria-label="Breadcrumb" {
+            a href=(l.url()) { (l.name) }
+            span { "/" }
+            a href={ "/collections?l=" (encode_path_part(&l.folder)) } { (capitalised(l.kind.words().collection.1)) }
+            span { "/" }
+            span class="here" { (p.name) }
+        }
+        section class="pile-head" {
+            (fan(&p.covers, "fan big"))
+            div class="grow" {
+                h1 { (p.name) }
+                p class="dim" { (p.counts(true)) }
+            }
+            div class="row" {
+                @if let Some(r) = &p.read_on {
+                    a class="btn light" href=(r.url()) data-read-on {
+                        (icon(Icon::Play)) "Read on · " (r.series)
+                    }
+                }
+                @if p.may_add {
+                    a class="btn" href={ "/add?l=" (encode_path_part(&l.folder)) } { (icon(Icon::Upload)) "Add files" }
+                }
+            }
+        }
+    }
+}
+
+/// `/collections`: the collections of one library (`?l=`), or of all, as
+/// fanned stacks.
+pub fn collections_page(
+    me: &Viewer,
+    libraries: &[Library],
+    current: Option<&Library>,
+    with: &[&Library],
+    piles: &[Pile],
+) -> String {
+    let words = current.map_or(crate::libraries::Kind::Manga.words(), |l| l.kind.words());
+    let back = match current {
+        Some(l) => format!("/collections?l={}", encode_path_part(&l.folder)),
+        None => "/collections".to_owned(),
+    };
+    let main = html! {
+        div class="lib-head" {
+            div class="lib-title" {
+                h1 { (capitalised(words.collection.1)) }
+                span class="dim" {
+                    @match current { Some(l) => { "in " (l.name) " · " } None => { "in every library · " } }
+                    (piles.len())
+                }
+            }
+            span class="grow" {}
+            nav class="pills" aria-label="Library" {
+                @for l in with {
+                    a class="pill" href={ "/collections?l=" (encode_path_part(&l.folder)) }
+                        aria-current=[(current.is_some_and(|c| c.folder == l.folder)).then_some("true")] { (l.name) }
+                }
+                a class="pill" href="/collections" aria-current=[current.is_none().then_some("true")] { "All libraries" }
+            }
+        }
+        p class="dim intro" {
+            "A folder that holds series folders is a collection. It shows as a stack and opens to its series; it also comes first on the library page."
+        }
+        @if piles.is_empty() {
+            (state(State {
+                tone: Tone::Nothing,
+                place: "Collections · none yet",
+                icon: Icon::Layers,
+                title: "No collections here",
+                text: html! { "Put series folders in a folder of their own, and it shows here as a stack." },
+                next: html! { a class="btn" href="/" { "Back to the library" } },
+            }))
+        } @else {
+            div class="piles" {
+                @for p in piles {
+                    a class="pile" href=(p.url()) {
+                        (fan(&p.covers, "fan"))
+                        span class="pile-text" {
+                            b { (p.name) }
+                            span class="dim" {
+                                @if current.is_none() { (p.library.name) " · " }
+                                (p.counts(false))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    page(Shell {
+        title: "Collections",
+        me,
+        libraries,
+        here: Here::Collections,
+        query: "",
+        back: &back,
+        head: html! {},
+        list: None,
+        side: None,
+        main,
+    })
+    .into_string()
+}
+
+/// A series the account is part way through, where it reads on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReadOn {
+    pub series_id: i64,
+    pub series: String,
+    /// Books the series has.
+    pub books: i64,
+    /// The book read last: what it is called ("Volume 7"), its id, how far
+    /// (page, or chapter for an EPUB) and out of how many.
+    pub book: String,
+    pub book_id: i64,
+    pub at: i64,
+    pub of: i64,
+    pub epub: bool,
+    /// The book's cover.
+    pub cover: Option<Cover>,
+}
+
+impl ReadOn {
+    /// Where it is read on.
+    pub fn url(&self) -> String {
+        if self.epub {
+            format!("/e/{}/{}", self.book_id, self.at.max(1))
+        } else {
+            format!("/r/{}/{}", self.book_id, self.at.max(1))
+        }
+    }
+
+    fn percent(&self) -> i64 {
+        (self.at * 100 / self.of.max(1)).clamp(0, 100)
+    }
+
+    /// "Volume 7 · page 112 of 196 · 84 pages left".
+    fn whereabouts(&self) -> String {
+        if self.epub {
+            format!("{} · chapter {} of {}", self.book, self.at, self.of)
+        } else {
+            let left = (self.of - self.at).max(0);
+            format!(
+                "{} · page {} of {} · {}",
+                self.book,
+                thousands(self.at),
+                thousands(self.of),
+                plural(left, ("page left", "pages left"))
+            )
+        }
+    }
+}
+
+/// What a book is called where it is read on: "Volume 7", "Chapter 12",
+/// else its name.
+pub fn book_label(name: &str, number: Option<f64>, kind: Option<&str>) -> String {
+    let n = number.map(|n| {
+        if n.fract() == 0.0 {
+            format!("{}", n as i64)
+        } else {
+            format!("{n}")
+        }
+    });
+    match (kind, n) {
+        (Some("volume"), Some(n)) => format!("Volume {n}"),
+        (Some("chapter"), Some(n)) => format!("Chapter {n}"),
+        (None, Some(n)) => format!("Volume {n}"),
+        _ => name.to_owned(),
+    }
+}
+
+/// A cover's colour: the worker's, else a shade by `id`.
+fn tint(cover: Option<&Cover>, id: i64) -> String {
+    cover
+        .and_then(|c| c.colour.clone())
+        .unwrap_or_else(|| shade(id).to_owned())
+}
+
+/// The banner: the series read last, tinted by its cover, with Read on.
+fn hero(r: &ReadOn, library: &Library) -> Markup {
+    let w = library.kind.words();
+    html! {
+        section class="hero" style={ "--tint:" (tint(r.cover.as_ref(), r.series_id)) } {
+            a class="hero-cover cover" href=(r.url()) tabindex="-1" aria-hidden="true"
+                style={ "--c:" (tint(r.cover.as_ref(), r.series_id)) } {
+                @if let Some(c) = &r.cover { (picture(c)) }
+            }
+            div class="hero-text" {
+                p class="eyebrow" { "Continue · " (library.name) }
+                h2 { (r.series) }
+                p class="hero-where" { (r.whereabouts()) }
+                span class="hero-bar" style={ "--p:" (r.percent()) } {}
+                div class="hero-actions" {
+                    a class="btn light" href=(r.url()) data-read-on {
+                        (icon(Icon::Play)) "Read on " kbd { "R" }
+                    }
+                    a class="btn glass" href={ "/s/" (r.series_id) } {
+                        "All " (plural(r.books, w.book))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// "Also reading": the next few, as small cards.
+fn also(rs: &[ReadOn]) -> Markup {
+    html! {
+        @if !rs.is_empty() {
+            h2 class="also-head" { "Also reading" }
+            div class="also" {
+                @for r in rs {
+                    a class="also-card" href=(r.url()) {
+                        span class="mini" style={ "--c:" (tint(r.cover.as_ref(), r.series_id)) } {
+                            @if let Some(c) = &r.cover { (picture(c)) }
+                        }
+                        span class="grow" {
+                            b { (r.series) }
+                            span class="dim" { (short_book(&r.book)) " · " (r.percent()) "%" }
+                            span class="bar" style={ "--p:" (r.percent()) } {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// "Vol 4" for "Volume 4", in the small cards.
+fn short_book(b: &str) -> String {
+    match b.strip_prefix("Volume ") {
+        Some(n) => format!("Vol {n}"),
+        None => match b.strip_prefix("Chapter ") {
+            Some(n) => format!("Ch {n}"),
+            None => b.to_owned(),
+        },
+    }
 }
 
 /// A cover's colour while it loads, or if it has no picture.
@@ -539,7 +868,7 @@ fn series_tile(e: &Entry, words: crate::libraries::Words, flat: bool) -> Markup 
     let done = e.reading == Reading::Done;
     html! {
         a class="tile" href={ "/s/" (e.id) } {
-            span class=(if done { "cover done" } else { "cover" }) style={ "--c:" (shade(e.id)) } {
+            span class=(if done { "cover done" } else { "cover" }) style={ "--c:" (tint(e.cover.as_ref(), e.id)) } {
                 span class="cover-name" aria-hidden="true" { (e.name) }
                 @if let Some(c) = &e.cover { (picture(c)) }
                 (tag(e.reading))
@@ -573,7 +902,7 @@ fn collection_tile(
             span class="stack" {
                 span class="stack-back" style={ "--c:" (shade(id + 2)) } {}
                 span class="stack-mid" style={ "--c:" (shade(id + 1)) } {}
-                span class="cover" style={ "--c:" (shade(id)) } {
+                span class="cover" style={ "--c:" (tint(cover, id)) } {
                     span class="cover-name" aria-hidden="true" { (name) }
                     @if let Some(c) = cover { (picture(c)) }
                     span class="tag quiet stack-count" { (plural(series, w.series)) }
@@ -621,11 +950,16 @@ fn toolbar(s: &Shelf<'_>) -> Markup {
     html! {
         div class="lib-head" {
             div class="lib-title" {
-                @if a.collection.is_some() {
-                    a class="crumb" href=(l.url()) { (l.name) " /" }
+                @if s.head.is_some() {
+                    h2 { (capitalised(w.series.1)) }
+                    span class="dim" { (s.series) }
+                } @else {
+                    @if a.collection.is_some() {
+                        a class="crumb" href=(l.url()) { (l.name) " /" }
+                    }
+                    h1 { (title) }
+                    span class="dim" { (plural(s.series as i64, w.series)) }
                 }
-                h1 { (title) }
-                span class="dim" { (plural(s.series as i64, w.series)) }
             }
             span class="grow" {}
             nav class="pills" aria-label="Show" {
@@ -831,7 +1165,7 @@ fn table(s: &Shelf<'_>) -> Markup {
                             tr class=[(e.reading == Reading::Done).then_some("done")] {
                                 td {
                                     a class="row-title" href={ "/s/" (e.id) } {
-                                        span class="mini" style={ "--c:" (shade(e.id)) } {
+                                        span class="mini" style={ "--c:" (tint(e.cover.as_ref(), e.id)) } {
                                             @if let Some(c) = &e.cover { (picture(c)) }
                                         }
                                         (e.name)
@@ -875,6 +1209,11 @@ pub fn shelf(s: &Shelf<'_>) -> String {
         @if let Some(n) = s.notice {
             div class="note warn" role="status" { (icon(Icon::TriangleAlert)) span class="grow" { (PreEscaped(n)) } }
         }
+        @if let Some(p) = s.head { (pile_head(p)) }
+        @if let Some((first, rest)) = s.reading.split_first() {
+            (hero(first, l))
+            (also(rest))
+        }
         (toolbar(s))
         @if s.tiles.is_empty() {
             (nothing(s))
@@ -894,12 +1233,50 @@ pub fn shelf(s: &Shelf<'_>) -> String {
         query: "",
         back: &back,
         head: html! {
-            @if s.ask.view == View::Grid {
+            @if s.ask.view == View::Grid || !s.reading.is_empty() || s.head.is_some() {
                 script type="module" src=(assets::library_js_url()) {}
             }
         },
+        list: collection_list(s),
         side: ingest_card(s.ingest),
         main,
+    })
+    .into_string()
+}
+
+/// `/recent`: what the account read lately, then what came in lately, in
+/// every library it sees, newest first.
+pub fn recent(me: &Viewer, libraries: &[Library], read: &[Entry], added: &[Entry]) -> String {
+    let words = crate::libraries::Kind::Manga.words();
+    let section = |title: &str, entries: &[Entry], empty: &str| {
+        html! {
+            section class="recent" {
+                h2 { (title) }
+                @if entries.is_empty() {
+                    p class="dim" { (empty) }
+                } @else {
+                    div class="covers" {
+                        @for e in entries { (series_tile(e, words, true)) }
+                    }
+                }
+            }
+        }
+    };
+    page(Shell {
+        title: "Recent",
+        me,
+        libraries,
+        here: Here::Recent,
+        query: "",
+        back: "/recent",
+        head: html! {},
+        list: None,
+        side: None,
+        main: html! {
+            div class="lib-head" { div class="lib-title" { h1 { "Recent" } } }
+            (section("Read lately", read, "Nothing read yet: a series shows here once you open one of its books."))
+            (section("Added lately", added, "Nothing has come in yet."))
+        },
     })
     .into_string()
 }
@@ -914,6 +1291,7 @@ pub fn no_library(me: &Viewer) -> String {
         query: "",
         back: "/",
         head: html! {},
+        list: None,
         side: None,
         main: state(State {
             tone: Tone::Nothing,
@@ -1076,6 +1454,9 @@ mod tests {
                 library: "Comics".into(),
             }],
             notice: None,
+            reading: &[],
+            collections: &[],
+            head: None,
         })
     }
 
@@ -1181,6 +1562,120 @@ mod tests {
         let p = render(&ask, &[]);
         assert!(p.contains("Nothing you’re reading here"), "{p}");
         assert!(p.contains("href=\"/l/manga\">Show all</a>"), "{p}");
+    }
+
+    fn read_on(id: i64, series: &str, at: i64, epub: bool) -> ReadOn {
+        ReadOn {
+            series_id: id,
+            series: series.into(),
+            books: 12,
+            book: "Volume 7".into(),
+            book_id: 70 + id,
+            at,
+            of: 196,
+            epub,
+            cover: None,
+        }
+    }
+
+    #[test]
+    fn the_banner_reads_on_and_the_rest_are_also_read() {
+        let me = viewer();
+        let libraries = [Library::from_folder("manga", 0, 3)];
+        let reading = [
+            read_on(1, "Harbor of Lanterns", 112, false),
+            read_on(2, "Blue Hour Courier", 3, true),
+        ];
+        let p = shelf(&Shelf {
+            me: &me,
+            libraries: &libraries,
+            library: &libraries[0],
+            ask: &Ask::default(),
+            tiles: &[],
+            total: 0,
+            series: 3,
+            ingest: &[],
+            notice: None,
+            reading: &reading,
+            collections: &["Moonforge".into()],
+            head: None,
+        });
+        assert!(p.contains("<h2>Harbor of Lanterns</h2>"), "{p}");
+        assert!(
+            p.contains("Volume 7 · page 112 of 196 · 84 pages left"),
+            "{p}"
+        );
+        assert!(p.contains("href=\"/r/71/112\" data-read-on"), "{p}");
+        assert!(p.contains("href=\"/e/72/3\""), "{p}");
+        assert!(p.contains(assets::library_js_url()), "R reads on");
+        assert!(p.contains(
+            "<a class=\"side-link side-sub\" href=\"/l/manga?c=Moonforge\">Moonforge</a>"
+        ));
+    }
+
+    #[test]
+    fn a_collection_has_its_card() {
+        let me = viewer();
+        let libraries = [Library::from_folder("manga", 0, 3)];
+        let pile = Pile {
+            name: "Moonforge".into(),
+            library: libraries[0].clone(),
+            series: 6,
+            books: 61,
+            size: 0,
+            reading: 2,
+            new: 0,
+            covers: vec![(1, None), (2, None)],
+            read_on: Some(read_on(1, "Harbor of Lanterns", 9, false)),
+            may_add: true,
+        };
+        assert_eq!(pile.url(), "/l/manga?c=Moonforge");
+        assert_eq!(pile.counts(false), "6 series · 61 books · reading 2");
+        let ask = Ask {
+            collection: Some("Moonforge".into()),
+            ..Ask::default()
+        };
+        let p = shelf(&Shelf {
+            me: &me,
+            libraries: &libraries,
+            library: &libraries[0],
+            ask: &ask,
+            tiles: &[],
+            total: 0,
+            series: 6,
+            ingest: &[],
+            notice: None,
+            reading: &[],
+            collections: &["Moonforge".into()],
+            head: Some(&pile),
+        });
+        assert!(p.contains("<section class=\"pile-head\">"), "{p}");
+        assert!(p.contains("Read on · Harbor of Lanterns"), "{p}");
+        assert!(p.contains("href=\"/add?l=manga\""), "{p}");
+        assert_eq!(
+            p.matches("class=\"cover fan-").count(),
+            3,
+            "the first again for the third"
+        );
+        let all = collections_page(&me, &libraries, None, &[&libraries[0]], &[pile]);
+        assert!(
+            all.contains("<a class=\"pile\" href=\"/l/manga?c=Moonforge\">"),
+            "{all}"
+        );
+        assert!(all.contains("Manga · 6 series"), "{all}");
+        let none = collections_page(&me, &libraries, Some(&libraries[0]), &[], &[]);
+        assert!(none.contains("No collections here"), "{none}");
+    }
+
+    #[test]
+    fn books_are_called_by_number() {
+        assert_eq!(book_label("v07.cbz", Some(7.0), Some("volume")), "Volume 7");
+        assert_eq!(
+            book_label("c12", Some(12.5), Some("chapter")),
+            "Chapter 12.5"
+        );
+        assert_eq!(book_label("Extras", None, None), "Extras");
+        assert_eq!(book_label("v03", Some(3.0), None), "Volume 3");
     }
 
     #[test]

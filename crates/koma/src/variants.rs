@@ -986,7 +986,7 @@ pub fn give_up_page(catalog: &mut Catalog, rel: &str) -> Result<(), catalog::Err
     Ok(())
 }
 
-fn read_page(
+pub(crate) fn read_page(
     library: &Path,
     blobs: &BlobStore,
     hash: &blake3::Hash,

@@ -104,3 +104,16 @@ for (const d of document.querySelectorAll('details.drop')) {
     }
   });
 }
+
+// R reads on, from the banner, anywhere but a field.
+document.addEventListener('keydown', e => {
+  if (e.key !== 'r' && e.key !== 'R') return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const t = e.target;
+  if (t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+  const on = document.querySelector('a[data-read-on]');
+  if (on) {
+    e.preventDefault();
+    location.href = on.href;
+  }
+});
