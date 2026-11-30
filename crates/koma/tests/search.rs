@@ -133,7 +133,7 @@ fn every_kind_of_query() {
     assert_eq!(find(&c, "50%", None), (vec![], vec![]));
 
     let terms = c
-        .matching_terms(&koma::search::like_pattern("harbor"), 1, 10)
+        .matching_terms(&koma::search::like_pattern("harbor"), None, 1, 10)
         .unwrap();
     assert_eq!(terms, [("tag".to_owned(), "harbor-town".to_owned(), 2)]);
     let _ = fs::remove_dir_all(&root);
@@ -238,39 +238,77 @@ async fn the_results_page() {
     tokio::task::spawn_blocking(move || {
         let (status, page) = get(addr, "/search?q=harbor");
         assert_eq!(status, 200);
-        // The box keeps the query; matches are marked.
+        // The field keeps the query; matches are marked.
+        assert!(page.contains("value=\"harbor\""), "{page}");
+        assert!(page.contains("<b>Glass <mark>Harbor</mark></b>"), "{page}");
+        assert!(page.contains("<b><mark>Harbor</mark> Lights</b>"), "{page}");
+        // Series first, then books, then people and tags.
+        let at = |s: &str| page.find(s).unwrap_or_else(|| panic!("{s} in {page}"));
+        assert!(at("<h2>Series</h2>") < at("<h2>Volumes</h2>"));
+        assert!(at("<h2>Volumes</h2>") < at("<h2>People and tags</h2>"));
+        // A book found by its title; not one found only by its file's
+        // name whose series was found too.
+        assert!(page.contains("The <mark>Harbor</mark> Fire"), "{page}");
+        assert!(!page.contains("Glass <mark>Harbor</mark> v01"), "{page}");
+        assert!(page.contains("<mark>harbor</mark>-town"), "{page}");
+        assert!(page.contains("href=\"/search?q=tag%3A%22harbor-town%22\""));
+        // The libraries with what each holds.
         assert!(
-            page.contains("name=q type=search value=\"harbor\""),
+            page.contains("href=\"/search?q=harbor&amp;l=comics\""),
             "{page}"
         );
-        assert!(page.contains("<b>Glass <mark>Harbor</mark></b>"));
-        assert!(page.contains("<b><mark>Harbor</mark> Lights</b><span>1 book · Comics</span>"));
-        // Series first, then books, then tags.
-        let at = |s: &str| page.find(s).unwrap_or_else(|| panic!("{s} in {page}"));
-        assert!(at(">series</h2>") < at(">books</h2>"));
-        assert!(at(">books</h2>") < at(">people, genres and tags</h2>"));
-        assert!(page.contains("tag: <mark>harbor</mark>-town · 2</a>"));
-        assert!(page.contains("href=\"/search?q=tag%3A%22harbor-town%22\""));
-        // The library filter.
-        assert!(page.contains("<a href=\"/search?q=harbor&amp;l=comics\">comics</a>"));
         let (_, comics) = get(addr, "/search?q=harbor&l=comics");
         assert!(comics.contains("<b><mark>Harbor</mark> Lights</b>"));
-        assert!(!comics.contains("Glass"));
+        assert!(!comics.contains("<b>Glass"));
+        // The page is kept as a recent search, in the sidebar.
+        assert!(comics.contains("Recent searches"), "{comics}");
+        assert!(
+            comics.contains("class=\"side-link qr-recent\" href=\"/search?q=harbor\""),
+            "{comics}"
+        );
 
         // Short terms, encoded queries.
         let (_, short) = get(addr, "/search?q=%E6%B8%AF");
         assert!(short.contains("<b>星の<mark>港</mark></b>"), "{short}");
         let (_, plus) = get(addr, "/search?q=harbor+lights");
         assert!(plus.contains("<b><mark>Harbor</mark> <mark>Lights</mark></b>"));
+        let (_, named) = get(addr, "/search?q=name%3Aharbor");
+        assert!(
+            !named.contains("Tidecaller"),
+            "found by its tag only: {named}"
+        );
 
         let (status, none) = get(addr, "/search?q=zzzz");
         assert_eq!(status, 200);
-        assert!(none.contains("Nothing matches “zzzz”"));
+        assert!(none.contains("Nothing for “zzzz”"));
         let (_, empty) = get(addr, "/search");
         assert!(empty.contains("Search your libraries"));
         let (_, hostile) = get(addr, "/search?q=%3Cscript%3E");
         assert!(!hostile.contains("<script>") && hostile.contains("&lt;script&gt;"));
         assert_eq!(get(addr, "/search?q=x&l=nothing").0, 404);
+
+        // The quick search panel's results: a piece of a page.
+        let (status, quick) = get(addr, "/search/quick?q=harbor");
+        assert_eq!(status, 200);
+        assert!(quick.contains("content-type: text/html"), "{quick}");
+        assert!(!quick.contains("<html"), "{quick}");
+        assert!(
+            quick.contains("<b>Glass <mark>Harbor</mark></b>"),
+            "{quick}"
+        );
+        assert!(quick.contains("data-read=\"/r/"), "{quick}");
+        assert!(
+            quick.contains("href=\"/search?q=harbor\" data-all"),
+            "{quick}"
+        );
+        // With nothing typed: the recent searches, latest first.
+        let (_, recent) = get(addr, "/search/quick?q=");
+        let at = |s: &str| recent.find(s).unwrap_or_else(|| panic!("{s} in {recent}"));
+        assert!(
+            at("data-q=\"&lt;script&gt;\"") < at("data-q=\"harbor\""),
+            "{recent}"
+        );
+        assert_eq!(get(addr, "/search/quick?q=x&l=nothing").0, 404);
     })
     .await
     .unwrap();

@@ -16,7 +16,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 pub use rusqlite::Error;
 
-const SCHEMA_VERSION: i64 = 7;
+const SCHEMA_VERSION: i64 = 8;
 
 /// Schema 3 to 4: variant widths in library settings.
 const WIDTHS: &str = "ALTER TABLE setting_changes ADD COLUMN widths INTEGER NOT NULL DEFAULT 7;";
@@ -43,6 +43,17 @@ const TAKEOUTS: &str = "CREATE TABLE IF NOT EXISTS takeouts (
 /// it follows the system's light and dark (Paper when light).
 const THEME: &str = "ALTER TABLE accounts ADD COLUMN theme TEXT NOT NULL DEFAULT 'afterglow';
 ALTER TABLE accounts ADD COLUMN follow INTEGER NOT NULL DEFAULT 0;";
+
+/// Schema 7 to 8 (U, wave 4-2): each account's recent searches.
+const SEARCHES: &str = "CREATE TABLE IF NOT EXISTS searches (
+    account   INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    query     TEXT NOT NULL,
+    at        INTEGER NOT NULL,
+    PRIMARY KEY (account, query)
+) WITHOUT ROWID;";
+
+/// Recent searches an account keeps; older ones are forgotten.
+pub const RECENT_SEARCHES: usize = 8;
 
 /// An account's columns, in the order [`Accounts::account`] reads them.
 const ACCOUNT: &str = "id, name, role, password, created, seen, theme, follow";
@@ -363,25 +374,28 @@ impl Accounts {
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         match version {
             0 => conn.execute_batch(&format!(
-                "BEGIN; {SCHEMA} {OPS} {KEPT_NAMES} {TAKEOUTS} {THEME} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN; {SCHEMA} {OPS} {KEPT_NAMES} {TAKEOUTS} {THEME} {SEARCHES} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))?,
             1 => conn.execute_batch(&format!(
-                "BEGIN; {OPS} {KEPT_NAMES} {WIDTHS} {ROLES} {TAKEOUTS} {THEME} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN; {OPS} {KEPT_NAMES} {WIDTHS} {ROLES} {TAKEOUTS} {THEME} {SEARCHES} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))?,
             2 => conn.execute_batch(&format!(
-                "BEGIN; {KEPT_NAMES} {WIDTHS} {ROLES} {TAKEOUTS} {THEME} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN; {KEPT_NAMES} {WIDTHS} {ROLES} {TAKEOUTS} {THEME} {SEARCHES} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))?,
             3 => conn.execute_batch(&format!(
-                "BEGIN; {WIDTHS} {ROLES} {TAKEOUTS} {THEME} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN; {WIDTHS} {ROLES} {TAKEOUTS} {THEME} {SEARCHES} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))?,
             4 => conn.execute_batch(&format!(
-                "BEGIN; {ROLES} {TAKEOUTS} {THEME} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN; {ROLES} {TAKEOUTS} {THEME} {SEARCHES} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))?,
             5 => conn.execute_batch(&format!(
-                "BEGIN; {TAKEOUTS} {THEME} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN; {TAKEOUTS} {THEME} {SEARCHES} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))?,
             6 => conn.execute_batch(&format!(
-                "BEGIN; {THEME} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN; {THEME} {SEARCHES} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+            ))?,
+            7 => conn.execute_batch(&format!(
+                "BEGIN; {SEARCHES} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))?,
             SCHEMA_VERSION => {}
             _ => return Err(Error::InvalidQuery),
@@ -863,6 +877,43 @@ impl Accounts {
             "DELETE FROM passkeys WHERE account = ?1 AND id = ?2",
             params![account, id],
         )? == 1)
+    }
+
+    // Recent searches.
+
+    /// Keeps `query` as `account`'s latest search, forgetting all but the
+    /// last [`RECENT_SEARCHES`].
+    pub fn remember_search(&self, account: i64, query: &str) -> Result<(), Error> {
+        let tx = self.conn.unchecked_transaction()?;
+        // Later than any before, even within the same second.
+        tx.execute(
+            "INSERT INTO searches (account, query, at)
+             VALUES (?1, ?2, max(?3, (SELECT coalesce(max(at), 0) + 1 FROM searches WHERE account = ?1)))
+             ON CONFLICT (account, query) DO UPDATE SET at = excluded.at",
+            params![account, query, now()],
+        )?;
+        tx.execute(
+            "DELETE FROM searches WHERE account = ?1 AND query NOT IN
+             (SELECT query FROM searches WHERE account = ?1 ORDER BY at DESC LIMIT ?2)",
+            params![account, RECENT_SEARCHES as i64],
+        )?;
+        tx.commit()
+    }
+
+    /// `account`'s recent searches, latest first.
+    pub fn recent_searches(&self, account: i64) -> Result<Vec<String>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT query FROM searches WHERE account = ?1 ORDER BY at DESC LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![account, RECENT_SEARCHES as i64], |r| r.get(0))?;
+        rows.collect()
+    }
+
+    /// Forgets `account`'s recent searches.
+    pub fn forget_searches(&self, account: i64) -> Result<(), Error> {
+        self.conn
+            .execute("DELETE FROM searches WHERE account = ?1", [account])?;
+        Ok(())
     }
 
     // What an account keeps.
@@ -1389,6 +1440,31 @@ mod tests {
         assert_eq!(a.by_id(third.id).unwrap().unwrap().role, Role::Admin);
         assert!(!a.hand_over(first.id, second.id).unwrap());
         assert!(a.remove(first.id).unwrap());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn recent_searches_latest_first() {
+        let (a, dir) = db();
+        let m = a.create("mirelle", Role::User, None).unwrap();
+        let b = a.create("bram", Role::User, None).unwrap();
+        for q in ["fox", "author:\"Sela Marr\"", "fox"] {
+            a.remember_search(m.id, q).unwrap();
+        }
+        assert_eq!(
+            a.recent_searches(m.id).unwrap(),
+            ["fox", "author:\"Sela Marr\""]
+        );
+        assert!(a.recent_searches(b.id).unwrap().is_empty());
+        for i in 0..12 {
+            a.remember_search(m.id, &format!("starfall {i}")).unwrap();
+        }
+        let recent = a.recent_searches(m.id).unwrap();
+        assert_eq!(recent.len(), RECENT_SEARCHES);
+        assert_eq!(recent[0], "starfall 11");
+        assert_eq!(recent[7], "starfall 4");
+        a.forget_searches(m.id).unwrap();
+        assert!(a.recent_searches(m.id).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -40,7 +40,8 @@ in a real browser at 2560 × 1440 and shown too: `xtask/speed/speed.cjs`
 against the image serving the made-up library: the library's first byte, first
 and largest paint, clicks to the next screen painted (the table, a filter, a
 series; without hover prefetch, which a header set by Playwright cannot reach),
-reader page turns (key
+the quick search panel (`/` to the panel, a
+keystroke to its results painted, ⇧↵ to all results), reader page turns (key
 to the new page in place), and the slowest interaction the browser saw (Event
 Timing). Its budgets are set once the new UI exists. To run it locally against
 any server: `NODE_PATH=<where playwright is> node xtask/speed/speed.cjs

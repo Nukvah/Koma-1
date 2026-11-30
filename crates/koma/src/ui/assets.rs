@@ -47,6 +47,13 @@ pub const END_JS: &str = include_str!("../../assets/ui/end.js");
 /// The EPUB reader's script: text settings, how far, the position.
 pub const EPUB_JS: &str = include_str!("../../assets/ui/epub.js");
 
+/// Search: the quick search panel and the results page.
+pub const SEARCH_CSS: &str = include_str!("../../assets/ui/search.css");
+
+/// The quick search panel's script: `/` from anywhere, results as you
+/// type, the keys.
+pub const SEARCH_JS: &str = include_str!("../../assets/ui/search.js");
+
 /// The shell's script: `/` to search, the theme picker, the drawer.
 pub const SHELL_JS: &str = include_str!("../../assets/ui/shell.js");
 
@@ -296,6 +303,7 @@ static CSS: LazyLock<String> = LazyLock::new(|| {
     css.push_str(GATE_CSS);
     css.push_str(LIBRARY_CSS);
     css.push_str(SERIES_CSS);
+    css.push_str(SEARCH_CSS);
     css.push_str(READER_CSS);
     css
 });
@@ -336,6 +344,14 @@ static READER_JS_URL: LazyLock<String> =
 /// The picture reader's script's URL.
 pub fn reader_js_url() -> &'static str {
     &READER_JS_URL
+}
+
+static SEARCH_JS_URL: LazyLock<String> =
+    LazyLock::new(|| named("search", "js", SEARCH_JS.as_bytes()));
+
+/// The quick search panel's script's URL.
+pub fn search_js_url() -> &'static str {
+    &SEARCH_JS_URL
 }
 
 static END_JS_URL: LazyLock<String> = LazyLock::new(|| named("end", "js", END_JS.as_bytes()));
@@ -405,6 +421,7 @@ static ASSETS: LazyLock<HashMap<String, Asset>> = LazyLock::new(|| {
         series,
         script(reader_js_url(), READER_JS),
         script(end_js_url(), END_JS),
+        script(search_js_url(), SEARCH_JS),
         script(epub_js_url(), EPUB_JS),
     ]
     .into_iter()
@@ -438,7 +455,8 @@ mod tests {
         assert_eq!(get(reader_js_url()).unwrap().body, READER_JS.as_bytes());
         assert_eq!(get(end_js_url()).unwrap().body, END_JS.as_bytes());
         assert_eq!(get(epub_js_url()).unwrap().body, EPUB_JS.as_bytes());
-        assert_eq!(ASSETS.len(), FONTS.len() + 7);
+        assert_eq!(get(search_js_url()).unwrap().body, SEARCH_JS.as_bytes());
+        assert_eq!(ASSETS.len(), FONTS.len() + 8);
         assert!(get("/a/ui.0000000000000000.css").is_none());
     }
 

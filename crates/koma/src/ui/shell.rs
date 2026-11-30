@@ -25,6 +25,8 @@ pub enum Here<'a> {
     Collections,
     /// Adding files.
     Ingest,
+    /// Search results: the search field is the page's own.
+    Search,
     /// Somewhere the sidebar has no entry for.
     Elsewhere,
 }
@@ -76,6 +78,7 @@ pub fn page(s: Shell<'_>) -> Markup {
         follow: s.me.follow,
         head: html! {
             script type="module" src=(assets::shell_js_url()) {}
+            script type="module" src=(assets::search_js_url()) {}
             (s.head)
         },
         body: html! {
@@ -88,6 +91,7 @@ pub fn page(s: Shell<'_>) -> Markup {
                     main id="main" { (s.main) }
                 }
             }
+            (super::search::panel(s.libraries))
         },
     })
 }
@@ -153,17 +157,35 @@ fn collections_url(s: &Shell<'_>) -> String {
 }
 
 fn top(s: &Shell<'_>) -> Markup {
+    if s.here == Here::Search {
+        return html! {
+            header class="top searching" {
+                form class="search big" role="search" action="/search" {
+                    (icon(Icon::Search))
+                    input id="q" name="q" type="search" value=(s.query) autocomplete="off"
+                        aria-label="Search all libraries" placeholder="Search titles, authors, tags"
+                        autofocus[s.query.is_empty()];
+                    @if !s.query.is_empty() {
+                        a class="clear" href="/search" aria-label="Clear search" { (icon(Icon::X)) }
+                    }
+                }
+                a class="cancel" href="/" data-cancel { "Cancel" }
+                span class="grow" {}
+                (account_menu(s))
+            }
+        };
+    }
     html! {
         header class="top" {
             label for="nav" class="icon-btn nav-btn" aria-label="Menu" { (icon(Icon::Menu)) }
             span class="top-brand" { (brand()) }
-            form class="search" role="search" action="/search" {
+            form class="search" role="search" action="/search" data-quick {
                 (icon(Icon::Search))
-                input id="q" name="q" type="search" value=(s.query)
+                input id="q" name="q" type="search" value=(s.query) autocomplete="off"
                     aria-label="Search all libraries" placeholder="Search titles, authors, tags";
                 kbd { "/" }
             }
-            a class="icon-btn search-btn" href="/search" aria-label="Search" { (icon(Icon::Search)) }
+            a class="icon-btn search-btn" href="/search" aria-label="Search" data-quick { (icon(Icon::Search)) }
             span class="grow" {}
             (account_menu(s))
         }

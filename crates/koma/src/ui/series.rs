@@ -158,6 +158,16 @@ impl Start {
         }
     }
 
+    /// Where Read on goes in `volumes`: the volume at its page, else the
+    /// first from its start.
+    pub fn url(self, volumes: &[Volume]) -> String {
+        match self {
+            Start::On(i) => volumes[i].url(),
+            Start::Next(i) => volumes[i].reader(1),
+            Start::FromStart => volumes.first().map_or_else(String::new, |v| v.reader(1)),
+        }
+    }
+
     /// The volume ringed as the one being read.
     fn current(self) -> Option<usize> {
         match self {

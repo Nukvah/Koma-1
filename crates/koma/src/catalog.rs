@@ -508,6 +508,36 @@ pub struct SeriesRow {
 /// pages)`.
 pub type BookLabel = (String, Option<f64>, Option<String>, i64);
 
+/// A series or book a search found ([`Catalog::search_hits`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hit {
+    /// A series; else a book.
+    pub series: bool,
+    pub id: i64,
+    /// Its library's folder.
+    pub library: String,
+    /// The series, or the book's series.
+    pub series_id: i64,
+    /// A book with a title of its own.
+    pub titled: bool,
+}
+
+/// A book as a search shows it ([`Catalog::found_book`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FoundBook {
+    pub id: i64,
+    pub series_id: i64,
+    pub series: String,
+    pub path: String,
+    pub name: String,
+    pub title: String,
+    pub number: Option<f64>,
+    pub kind: Option<String>,
+    /// Pages, or chapters for an EPUB.
+    pub pages: i64,
+    pub added: i64,
+}
+
 /// The page shown as a book's or series' cover.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cover {
@@ -1732,10 +1762,11 @@ impl Catalog {
 
     /// People, genres and tags whose name contains `pattern` (a LIKE
     /// pattern), as `(kind, name, books)`, most books first, counting only
-    /// books the account `viewer` (by id) may see.
+    /// books the account `viewer` (by id) may see, in `library` if given.
     pub fn matching_terms(
         &self,
         pattern: &str,
+        library: Option<&str>,
         viewer: i64,
         limit: usize,
     ) -> Result<Vec<(String, String, i64)>, Error> {
@@ -1743,14 +1774,106 @@ impl Catalog {
             "SELECT kind, name, COUNT(DISTINCT book_id) AS n FROM book_terms
              WHERE name LIKE ?1 ESCAPE '\\'
                AND EXISTS (SELECT 1 FROM books JOIN series ON series.id = books.series_id
-                           WHERE books.id = book_id AND gone IS NULL AND {})
+                           WHERE books.id = book_id AND gone IS NULL AND {}
+                             AND (?4 IS NULL OR series.library = ?4))
              GROUP BY kind, name ORDER BY n DESC, name COLLATE natsort LIMIT ?2",
             visible("series.library", 3)
         ))?;
-        let rows = stmt.query_map(params![pattern, limit as i64, viewer], |r| {
+        let rows = stmt.query_map(params![pattern, limit as i64, viewer, library], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?))
         })?;
         rows.collect()
+    }
+
+    /// Like [`Catalog::search`], in every library the account `viewer` may
+    /// see, with what a results page counts and groups by: each hit's
+    /// library, its series (a book's own; a series' itself) and whether a
+    /// book has a title of its own (else it was found by its file's name).
+    /// Best first, series before books; at most `limit`.
+    pub fn search_hits(
+        &self,
+        fts: Option<&str>,
+        likes: &[(&str, String)],
+        viewer: i64,
+        limit: usize,
+    ) -> Result<Vec<Hit>, Error> {
+        let mut sql = String::from(
+            "SELECT search.kind, search.ref, coalesce(series.library, bs.library),
+                    coalesce(series.id, bs.id), coalesce(books.title, '') <> ''
+             FROM search
+             LEFT JOIN series ON search.kind = 's' AND series.id = search.ref
+             LEFT JOIN books ON search.kind = 'b' AND books.id = search.ref
+             LEFT JOIN series bs ON bs.id = books.series_id
+             WHERE coalesce(series.id, bs.id) IS NOT NULL",
+        );
+        let mut args: Vec<rusqlite::types::Value> = Vec::new();
+        if let Some(q) = fts {
+            args.push(q.to_owned().into());
+            sql.push_str(&format!(" AND search MATCH ?{}", args.len()));
+        }
+        for (column, pattern) in likes {
+            args.push(pattern.clone().into());
+            let n = args.len();
+            let cols: &[&str] = match *column {
+                "people" | "genres" | "tags" | "name" => std::slice::from_ref(column),
+                _ => &["name", "people", "genres", "tags"],
+            };
+            let any: Vec<String> = cols
+                .iter()
+                .map(|c| format!("search.{c} LIKE ?{n} ESCAPE '\\'"))
+                .collect();
+            sql.push_str(&format!(" AND ({})", any.join(" OR ")));
+        }
+        args.push(viewer.into());
+        sql.push_str(&format!(
+            " AND {}",
+            visible("coalesce(series.library, bs.library)", args.len())
+        ));
+        sql.push_str(if fts.is_some() {
+            " ORDER BY search.kind DESC, rank"
+        } else {
+            " ORDER BY search.kind DESC, search.name COLLATE natsort"
+        });
+        args.push((limit as i64).into());
+        sql.push_str(&format!(" LIMIT ?{}", args.len()));
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(args), |r| {
+            Ok(Hit {
+                series: r.get::<_, String>(0)? == "s",
+                id: r.get(1)?,
+                library: r.get(2)?,
+                series_id: r.get(3)?,
+                titled: r.get(4)?,
+            })
+        })?;
+        rows.collect()
+    }
+
+    /// What a book found by a search shows: its name, title, number and
+    /// kind, length, path and when it came in, and its series' name.
+    pub fn found_book(&self, id: i64) -> Result<Option<FoundBook>, Error> {
+        self.conn
+            .prepare_cached(
+                "SELECT b.id, b.series_id, s.name, b.path, b.name, b.title, b.number, b.kind,
+                        b.page_count, b.added
+                 FROM books b JOIN series s ON s.id = b.series_id
+                 WHERE b.id = ?1 AND b.gone IS NULL",
+            )?
+            .query_row([id], |r| {
+                Ok(FoundBook {
+                    id: r.get(0)?,
+                    series_id: r.get(1)?,
+                    series: r.get(2)?,
+                    path: r.get(3)?,
+                    name: r.get(4)?,
+                    title: r.get(5)?,
+                    number: r.get(6)?,
+                    kind: r.get(7)?,
+                    pages: r.get(8)?,
+                    added: r.get(9)?,
+                })
+            })
+            .optional()
     }
 
     /// Every series of a library (or of one of its collections) with what its

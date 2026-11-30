@@ -19,7 +19,9 @@
 //! | `GET /users`, `POST /users/…` | accounts (the admin's) |
 //! | `POST /passkey/…` | adding a passkey, signing in with one |
 //! | `POST /kept` | what an account keeps: reading positions, reader settings |
-//! | `GET /search?q=…&l=…` | search, in every library or one |
+//! | `GET /search?q=…&l=…&k=…` | search results, in every library or one |
+//! | `GET /search/quick?q=…&l=…` | the quick search panel's results |
+//! | `POST /search/recent` | keep a recent search, or forget them |
 //! | `GET /a/koma.{hash}.css`, `/a/scroll.{hash}.js` | the stylesheet and the library script, cached for a year |
 //! | `GET /s/{id}` | a series: its books |
 //! | `GET /r/{book}/{n}` | the reader, page `n` (1-based) |
@@ -299,6 +301,8 @@ pub fn router(state: AppState) -> Router {
         .route("/up/{id}/m", axum::routing::put(crate::upload::member))
         .route("/up/{id}/done", post(crate::upload::finish))
         .route("/search", get(search))
+        .route("/search/quick", get(search_quick))
+        .route("/search/recent", post(search_recent))
         .route("/a/{file}", get(stylesheet))
         .route("/s/{id}", get(series))
         .route("/r/{book}", get(reader_at))
@@ -809,93 +813,342 @@ fn series_cover(c: &Catalog, series_id: i64) -> Result<Option<catalog::Cover>, F
     })
 }
 
-/// Most series, books and people/genres/tags shown for one search.
-const SEARCH_SERIES: usize = 48;
-const SEARCH_BOOKS: usize = 50;
-const SEARCH_TERMS: usize = 20;
+/// Most hits read for one search: what the results page counts.
+const SEARCH_HITS: usize = 1000;
 
-/// `GET /search?q=<query>&l=<library folder>`: series, books, then people,
-/// genres and tags that match. See [`crate::search`].
+/// What a search finds, as the panel and the results page show it: every
+/// library the account sees is searched (for the results page's library
+/// pills), `library` (by index) picks what is shown. At most `series` and
+/// `books` are looked up in full. A book found only by its file's name,
+/// whose series was found too, is left out: its series stands for it.
+#[allow(clippy::too_many_arguments)]
+fn find(
+    c: &Catalog,
+    me: &Viewer,
+    libraries: &[Library],
+    terms: &[crate::search::Term],
+    library: Option<usize>,
+    reading: &[(i64, bool, i64, i64)],
+    series_max: usize,
+    books_max: usize,
+    terms_max: usize,
+) -> Result<ui::search::Found, Failure> {
+    use std::collections::{HashMap, HashSet};
+    use ui::search::{BookHit, Found, Going, SeriesHit, TermHit};
+    let mut found = Found::default();
+    if terms.is_empty() {
+        return Ok(found);
+    }
+    let plan = crate::search::plan(terms);
+    let hits = c.search_hits(plan.fts.as_deref(), &plan.likes, me.id, SEARCH_HITS)?;
+    let index: HashMap<&str, usize> = libraries
+        .iter()
+        .enumerate()
+        .map(|(i, l)| (l.folder.as_str(), i))
+        .collect();
+    let series_found: HashSet<i64> = hits
+        .iter()
+        .filter(|h| h.series)
+        .map(|h| h.series_id)
+        .collect();
+    let mut counts = vec![0usize; libraries.len()];
+    let mut series_ids = Vec::new();
+    let mut book_ids = Vec::new();
+    for h in &hits {
+        let Some(&at) = index.get(h.library.as_str()) else {
+            continue;
+        };
+        if !h.series && !h.titled && series_found.contains(&h.series_id) {
+            continue;
+        }
+        counts[at] += 1;
+        if library.is_some_and(|l| l != at) {
+            continue;
+        }
+        if h.series {
+            series_ids.push((h.id, at));
+        } else {
+            book_ids.push((h.id, at));
+        }
+    }
+    found.by_library = counts.into_iter().enumerate().collect();
+    found.series_total = series_ids.len();
+    found.books_total = book_ids.len();
+
+    let positions: HashMap<i64, (i64, i64)> = reading.iter().map(|r| (r.0, (r.2, r.3))).collect();
+    let now = crate::accounts::now();
+    for &(id, at) in series_ids.iter().take(series_max) {
+        let Some(s) = c.series_by_id(id)? else {
+            continue;
+        };
+        let numbers = c.book_numbers(id)?;
+        let books = c.books(id)?;
+        let volumes: Vec<ui::series::Volume> = books
+            .iter()
+            .map(|b| {
+                let (number, kind) = numbers.get(&b.id).cloned().unwrap_or_default();
+                ui::series::Volume {
+                    id: b.id,
+                    label: ui::library::book_label(&b.name, number, kind.as_deref()),
+                    number,
+                    length: b.page_count,
+                    epub: crate::scan::is_epub(&b.path),
+                    size: b.size,
+                    progress: ui::series::Progress::of(
+                        positions.get(&b.id).copied(),
+                        b.page_count,
+                        b.added,
+                        now,
+                    ),
+                    cover: None,
+                }
+            })
+            .collect();
+        let Some(first) = volumes.first() else {
+            continue;
+        };
+        let start = ui::series::Start::of(&volumes);
+        let done = volumes
+            .iter()
+            .filter(|v| v.progress == ui::series::Progress::Done)
+            .count();
+        let going = if done == volumes.len() {
+            Going::Done
+        } else if volumes
+            .iter()
+            .all(|v| matches!(v.progress, ui::series::Progress::Unread { .. }))
+        {
+            Going::Unread {
+                new: volumes
+                    .iter()
+                    .any(|v| v.progress == ui::series::Progress::Unread { new: true }),
+            }
+        } else {
+            let v = match start {
+                ui::series::Start::On(i) | ui::series::Start::Next(i) => &volumes[i],
+                ui::series::Start::FromStart => first,
+            };
+            let percent = match v.progress {
+                ui::series::Progress::At { percent, .. } => percent,
+                _ => 0,
+            };
+            Going::Reading {
+                book: v.label.clone(),
+                percent,
+            }
+        };
+        found.series.push(SeriesHit {
+            id,
+            name: s.name,
+            library: at,
+            books: volumes.len() as i64,
+            going,
+            read_on: start.url(&volumes),
+            cover: series_cover(c, id)?,
+        });
+    }
+    for &(id, at) in book_ids.iter().take(books_max) {
+        let Some(b) = c.found_book(id)? else {
+            continue;
+        };
+        let label = ui::library::book_label(&b.name, b.number, b.kind.as_deref());
+        let title = match (b.title.is_empty(), label == b.name) {
+            (true, _) => b.name.clone(),
+            (false, true) => b.title.clone(),
+            (false, false) => format!("{}: {}", ui::library::short_book(&label), b.title),
+        };
+        found.books.push(BookHit {
+            id,
+            title,
+            series: b.series,
+            library: at,
+            length: b.pages,
+            epub: crate::scan::is_epub(&b.path),
+            progress: ui::series::Progress::of(positions.get(&id).copied(), b.pages, b.added, now),
+            cover: c.book_cover(id, html::COVER_WIDTH, variants::VERSION)?,
+        });
+    }
+    // People, genres and tags named like the first term that looks
+    // anywhere.
+    if let Some(t) = terms.iter().find(|t| t.field == crate::search::Field::Any) {
+        found.terms = c
+            .matching_terms(
+                &crate::search::like_pattern(&t.text),
+                library.map(|i| libraries[i].folder.as_str()),
+                me.id,
+                terms_max,
+            )?
+            .into_iter()
+            .map(|(kind, name, books)| TermHit { kind, name, books })
+            .collect();
+    }
+    Ok(found)
+}
+
+/// The library `?l=` names, by index; `Err` if the account sees none by
+/// that name.
+fn library_asked(libraries: &[Library], folder: Option<&str>) -> Result<Option<usize>, Failure> {
+    match folder {
+        Some(f) => libraries
+            .iter()
+            .position(|l| l.folder == f)
+            .map(Some)
+            .ok_or(Failure::NotFound),
+        None => Ok(None),
+    }
+}
+
+/// `GET /search?q=<query>&l=<library folder>&k=<kind>`: every result,
+/// series, books, then people, genres and tags; the search is kept as a
+/// recent one (unless the browser only prefetched the page). See
+/// [`crate::search`] and [`ui::search`].
 async fn search(
     State(state): State<AppState>,
     Extension(me): Extension<Viewer>,
+    headers: axum::http::HeaderMap,
     RawQuery(query): RawQuery,
 ) -> Result<Html<String>, Failure> {
     let q = query_value(query.as_deref(), "q").unwrap_or_default();
-    let library = query_value(query.as_deref(), "l");
+    let folder = query_value(query.as_deref(), "l");
+    let kind = ui::search::Kind::parse(&query_value(query.as_deref(), "k").unwrap_or_default());
+    let prefetch = headers
+        .get("sec-purpose")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.contains("prefetch"));
+    let id = me.id;
+    let kept = q.trim().to_owned();
+    let recent = state
+        .accounts(move |a| {
+            if !kept.is_empty() && !prefetch {
+                a.remember_search(id, &kept)?;
+            }
+            Ok(a.recent_searches(id)?)
+        })
+        .await?;
+    let reading = reading_of(&state, &me).await?;
     state
         .query(move |c| {
             let libraries = libraries_for(c, &me)?;
-            let library = match &library {
-                Some(folder) => Some(
-                    libraries
-                        .iter()
-                        .find(|l| &l.folder == folder)
-                        .ok_or(Failure::NotFound)?,
-                ),
-                None => None,
-            };
+            let library = library_asked(&libraries, folder.as_deref())?;
             let terms = crate::search::parse(&q);
             let needles: Vec<&str> = terms.iter().map(|t| t.text.as_str()).collect();
-            let mut series = Vec::new();
-            let mut books = Vec::new();
-            let mut people = Vec::new();
-            if !terms.is_empty() {
-                let plan = crate::search::plan(&terms);
-                let likes: Vec<(&str, String)> = plan.likes.clone();
-                let hits = c.search(
-                    plan.fts.as_deref(),
-                    &likes,
-                    library.map(|l| l.folder.as_str()),
-                    me.id,
-                    SEARCH_SERIES + SEARCH_BOOKS,
-                )?;
-                let name_of = |folder: &str| {
-                    libraries
-                        .iter()
-                        .find(|l| l.folder == folder)
-                        .map_or_else(String::new, |l| l.name.clone())
-                };
-                for (kind, id) in hits {
-                    if kind == "s" && series.len() < SEARCH_SERIES {
-                        let Some(s) = c.series_by_id(id)? else {
-                            continue;
-                        };
-                        let count = c.books(id)?.len() as i64;
-                        let lib = name_of(libraries::library_of(&s.path));
-                        series.push((s, count, series_cover(c, id)?, lib));
-                    } else if kind == "b" && books.len() < SEARCH_BOOKS {
-                        let Some(b) = c.book(id)? else { continue };
-                        let Some(s) = c.series_by_id(b.series_id)? else {
-                            continue;
-                        };
-                        let lib = name_of(libraries::library_of(&s.path));
-                        books.push((b, s.name, lib));
-                    }
-                }
-                // People, genres and tags named like the first plain term.
-                if library.is_none()
-                    && let Some(t) = terms.iter().find(|t| t.field == crate::search::Field::Any)
-                {
-                    people = c.matching_terms(
-                        &crate::search::like_pattern(&t.text),
-                        me.id,
-                        SEARCH_TERMS,
-                    )?;
-                }
-            }
-            Ok(Html(html::search(&html::Found {
+            use ui::search::{ALL_BOOKS, ALL_SERIES, ALL_TERMS, Kind, PAGE_BOOKS, PAGE_SERIES};
+            // Every kind counts all it found; only what is shown is looked
+            // up. People and tags are counted by what is read of them.
+            let (series, books) = match kind {
+                Kind::All => (PAGE_SERIES, PAGE_BOOKS),
+                Kind::Series => (ALL_SERIES, 0),
+                Kind::Volumes => (0, ALL_BOOKS),
+                Kind::Tags => (0, 0),
+            };
+            let found = find(
+                c, &me, &libraries, &terms, library, &reading, series, books, ALL_TERMS,
+            )?;
+            Ok(Html(ui::search::results_page(&ui::search::ResultsPage {
+                me: &me,
                 libraries: &libraries,
                 query: &q,
                 needles: &needles,
                 library,
-                series: &series,
-                books: &books,
-                terms: &people,
-                me: &me.me(),
+                kind,
+                found: &found,
+                recent: &recent,
             })))
         })
         .await
+}
+
+/// `GET /search/quick?q=<query>&l=<library folder>`: what the quick
+/// search panel shows as you type, as a piece of HTML; with nothing typed,
+/// the recent searches.
+async fn search_quick(
+    State(state): State<AppState>,
+    Extension(me): Extension<Viewer>,
+    RawQuery(query): RawQuery,
+) -> Result<Response, Failure> {
+    let q = query_value(query.as_deref(), "q").unwrap_or_default();
+    let folder = query_value(query.as_deref(), "l");
+    let terms = crate::search::parse(&q);
+    let recent = if terms.is_empty() {
+        let id = me.id;
+        state.accounts(move |a| Ok(a.recent_searches(id)?)).await?
+    } else {
+        Vec::new()
+    };
+    let reading = if terms.is_empty() {
+        Default::default()
+    } else {
+        reading_of(&state, &me).await?
+    };
+    let body = state
+        .query(move |c| {
+            let libraries = libraries_for(c, &me)?;
+            let library = library_asked(&libraries, folder.as_deref())?;
+            let needles: Vec<&str> = terms.iter().map(|t| t.text.as_str()).collect();
+            use ui::search::{QUICK_BOOKS, QUICK_SERIES, QUICK_TERMS};
+            let found = find(
+                c,
+                &me,
+                &libraries,
+                &terms,
+                library,
+                &reading,
+                QUICK_SERIES,
+                QUICK_BOOKS,
+                QUICK_TERMS,
+            )?;
+            Ok(ui::search::quick(&ui::search::Quick {
+                query: &q,
+                needles: &needles,
+                libraries: &libraries,
+                library,
+                found: &found,
+                recent: &recent,
+            }))
+        })
+        .await?;
+    Ok((
+        [
+            (axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (axum::http::header::CACHE_CONTROL, "no-store"),
+        ],
+        body,
+    )
+        .into_response())
+}
+
+/// `POST /search/recent`: `q` kept as the account's latest search (the
+/// quick search panel's, when a result is opened from it), or `clear=1`
+/// to forget them all. The panel's script sends `X-Koma-Fetch` and gets
+/// nothing back; the sidebar's Clear comes back to the search page.
+async fn search_recent(
+    State(state): State<AppState>,
+    Extension(me): Extension<Viewer>,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+) -> Result<Response, Failure> {
+    let f = crate::auth::form(&body);
+    let q: String = crate::auth::field(&f, "q")
+        .trim()
+        .chars()
+        .take(200)
+        .collect();
+    let clear = crate::auth::field(&f, "clear") == "1";
+    let id = me.id;
+    state
+        .accounts(move |a| {
+            if clear {
+                a.forget_searches(id)?;
+            } else if !q.is_empty() {
+                a.remember_search(id, &q)?;
+            }
+            Ok(())
+        })
+        .await?;
+    if headers.contains_key("x-koma-fetch") {
+        return Ok(axum::http::StatusCode::NO_CONTENT.into_response());
+    }
+    Ok(crate::auth::see_other("/search"))
 }
 
 /// The value of `key` in a URL query string, percent-decoded (`+` as a

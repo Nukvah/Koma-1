@@ -26,8 +26,8 @@ adds them to the browser speed run (`xtask/speed/speed.cjs`).
 | 3-2 | Settings sheet (mode, fit, direction, shift, background, kept per series); thumbnails that don't cover the controls; double page; first-open tap zones | the background kept per series; the settings written into the page | done |
 | 3-3 | End of volume; webtoon strip | `GET /r/<book>/end` | done |
 | 3-4 | EPUB: chapter bar, text settings sheet, contents | a chapter's length; font, page colour and justification kept on the account | done |
-| 4-1 | Quick search (`/` from anywhere), as you type, with keys | a fast endpoint for the panel | to do |
-| 4-2 | All results; recent searches | recent searches per account | to do |
+| 4-1 | Quick search (`/` from anywhere), as you type, with keys | a fast endpoint for the panel | done |
+| 4-2 | All results; recent searches | recent searches per account | done |
 | 5-1 | Settings shell; Account and devices, Appearance, Reading | the series with their own reader settings, with Reset | to do |
 | 5-2 | Admin: Libraries, Users and roles | — | to do |
 | 5-3 | Jobs (live), Trash, Upload log, Takeout | — | to do |
@@ -191,5 +191,36 @@ adds them to the browser speed run (`xtask/speed/speed.cjs`).
   below on a phone), with each chapter's time and the ones read ticked.
   The bars hide as the text scrolls on and come back as it scrolls back.
   The last chapter's "Finish" leads to the end of the volume.
+- **Quick search** (wave 4-1) is a `<dialog>` in every shell page: `/`
+  from anywhere but a field opens it, and so do the top bar's field and,
+  on a phone, the search button (there it fills the screen, with Cancel).
+  Each keystroke asks `GET /search/quick?q=&l=` at once (a few
+  milliseconds on the server), which answers with the panel's results as
+  HTML; a request still under way is cancelled, and what was fetched is
+  kept for the page's life. The library picker starts at All libraries.
+  The first result is selected, ↵ opens it and ⇧↵ shows every result;
+  ↑ ↓ move the focus onto the results, where `r` reads on (a series where
+  its page's Read on goes, a volume where the account is in it) and any
+  letter goes back to the field. With nothing typed it shows the recent
+  searches. The page behind is blurred once with `filter`, not with a
+  backdrop filter: that one was drawn again at every keystroke (100 to
+  300 ms without a GPU, against about 40).
+- **What a search shows** (waves 4-1, 4-2): series, volumes, then people,
+  genres and tags (named like the first plain word, with their books). A
+  volume found only by its file's name, whose series was found too, is
+  left out: its series stands for it. A volume with a title shows as "Vol
+  3: The title". `name:` (or `title:`) looks in names and titles only.
+- **All results** (wave 4-2), `/search?q=&l=&k=`: the field is the top
+  bar's; library pills count the series and volumes found in each; twelve
+  series, five volumes ("Show n more") and eight people and tags, each
+  kind in full with `k=series|volumes|tags` (a phone's tabs, shown on a
+  larger screen once a kind is open). Nothing found anywhere is the
+  design's "no match" state, with "Search all libraries" when one library
+  was asked.
+- **Recent searches** (wave 4-2) are kept per account in the accounts
+  database (schema 8, `searches`), the last eight: when the results page
+  is opened (not when a browser only prefetches it), and when a result is
+  opened from the panel (`POST /search/recent`). They are in the results
+  page's sidebar, with Clear, and in the panel with nothing typed.
 - **Designs asked for when needed:** organising many at once and browsing a
   cosplay library get design pages from the owner when wave 6-0 is reached.
