@@ -234,7 +234,9 @@ serving never resizes or transcodes (`koma::variants`):
 
 `koma worker` (once, at start) and `koma scan` index the library, `<data>/library`, into
 `<data>/koma.db`, a SQLite database in WAL mode (`koma::catalog`); `koma serve`
-only reads it.
+only reads it. Its connections plan each statement once (SQLite's query
+planner stability guarantee): otherwise a statement that carries a
+parameter into an ORDER BY or a join is planned again at every call.
 
 - A series is a folder, and each CBZ, ZIP, CB7 or EPUB in it is a book. Books loose in
   the library root group by the series their file name names (see

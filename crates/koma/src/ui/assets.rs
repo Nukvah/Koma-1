@@ -353,12 +353,18 @@ pub fn epub_js_url() -> &'static str {
 }
 
 /// The fonts a page asks for before its stylesheet has said so: the
-/// interface's Latin, which almost every page shows at once.
-pub fn preloads() -> impl Iterator<Item = String> {
+/// interface's Latin, which almost every page shows at once. Named once:
+/// hashing a font on every page was most of a page's time.
+static PRELOADS: LazyLock<Vec<String>> = LazyLock::new(|| {
     FONTS
         .iter()
         .filter(|f| f.file == "inter-tight-latin-wght-normal.woff2")
         .map(font_url)
+        .collect()
+});
+
+pub fn preloads() -> impl Iterator<Item = &'static str> {
+    PRELOADS.iter().map(String::as_str)
 }
 
 static ASSETS: LazyLock<HashMap<String, Asset>> = LazyLock::new(|| {
@@ -441,9 +447,9 @@ mod tests {
         for f in FONTS {
             assert!(CSS.contains(&font_url(f)), "{}", f.file);
         }
-        let preloads: Vec<String> = preloads().collect();
+        let preloads: Vec<&str> = preloads().collect();
         assert_eq!(preloads.len(), 1);
-        assert!(get(&preloads[0]).is_some());
+        assert!(get(preloads[0]).is_some());
     }
 
     #[test]

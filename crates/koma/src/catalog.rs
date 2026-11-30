@@ -670,6 +670,15 @@ impl Catalog {
         conn.pragma_update(None, "foreign_keys", true)?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.create_collation("natsort", crate::natsort::compare_paths)?;
+        // A statement planned once stays planned: without this, SQLite
+        // plans a statement again each time its parameters are bound
+        // whenever it carried one into an ORDER BY or a join (constant
+        // propagation), which was most of a reader page's time. The
+        // catalogue's LIKE patterns start with `%`, so they lose nothing.
+        conn.set_db_config(
+            rusqlite::config::DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG,
+            true,
+        )?;
         Ok(Self { conn })
     }
 

@@ -116,6 +116,28 @@ try {
     await page.keyboard.press('Escape');
     await page.waitForTimeout(100);
   }
+  // The reader's settings sheet (U wave 3-2): the key to the frame after
+  // the sheet is on screen, before the turns (a short book ends in them).
+  {
+    const done = page.evaluate(() => new Promise(resolve => {
+      addEventListener('keydown', e => {
+        const start = e.timeStamp;
+        const wait = () => {
+          const s = document.getElementById('rd-settings');
+          if (s && !s.hidden) requestAnimationFrame(() => resolve(performance.now() - start));
+          else if (performance.now() - start > 3000) resolve(-1);
+          else requestAnimationFrame(wait);
+        };
+        wait();
+      }, { once: true });
+    })).catch(() => -1);
+    await page.waitForTimeout(50);
+    await page.keyboard.press('o');
+    say('reader: settings sheet open', await done, 'key to the sheet on screen');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(100);
+  }
+  const book = new URL(page.url()).pathname.split('/')[2];
   const turns = [];
   for (let i = 0; i < 10; i++) {
     const before = page.url();
@@ -155,28 +177,8 @@ try {
   }
   say('slowest interaction (Event Timing)', await page.evaluate(() => window.__slowest || 0).catch(() => 0), 'input to next paint, on the reader; 0: all under 16 ms');
 
-  // The reader's settings sheet (U wave 3-2): the key to the frame after
-  // the sheet is on screen. Then the end of the volume (U wave 3-3),
-  // opened from the reader.
-  if (new URL(page.url()).pathname.startsWith('/r/')) {
-    const done = page.evaluate(() => new Promise(resolve => {
-      addEventListener('keydown', e => {
-        const start = e.timeStamp;
-        const wait = () => {
-          const s = document.getElementById('rd-settings');
-          if (s && !s.hidden) requestAnimationFrame(() => resolve(performance.now() - start));
-          else if (performance.now() - start > 3000) resolve(-1);
-          else requestAnimationFrame(wait);
-        };
-        wait();
-      }, { once: true });
-    })).catch(() => -1);
-    await page.waitForTimeout(50);
-    await page.keyboard.press('o');
-    say('reader: settings sheet open', await done, 'key to the sheet on screen');
-    await page.keyboard.press('Escape');
-
-    const book = new URL(page.url()).pathname.split('/')[2];
+  // The end of the volume (U wave 3-3), opened from the reader.
+  {
     const at = Date.now();
     await page.goto(base + '/r/' + book + '/end', { waitUntil: 'load' });
     const p = await paints();
