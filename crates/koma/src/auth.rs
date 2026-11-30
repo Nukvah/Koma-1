@@ -536,7 +536,7 @@ pub async fn signin_page(
     if me.is_some() {
         return see_other(&next);
     }
-    Html(pages::signin(None, "", &next)).into_response()
+    Html(crate::ui::gate::signin(None, "", &next)).into_response()
 }
 
 /// `POST /signin`: name, password, keep, next, and what the browser kept
@@ -588,7 +588,7 @@ pub async fn signin(
         Ok((key, token, moved)) => Ok(signed_in(&key, &token, keep, secure, &s.next, moved)),
         Err(e) => Ok((
             StatusCode::UNAUTHORIZED,
-            Html(pages::signin(Some(&e), &s.name, &s.next)),
+            Html(crate::ui::gate::signin(Some(&e), &s.name, &s.next)),
         )
             .into_response()),
     }
@@ -638,7 +638,7 @@ pub async fn setup_page(State(state): State<AppState>) -> Result<Response, Failu
         return Ok(see_other("/signin"));
     }
     setup_code(&state);
-    Ok(Html(pages::setup(None, "")).into_response())
+    Ok(Html(crate::ui::gate::setup(None, "")).into_response())
 }
 
 /// `POST /setup`: code, name, password, again.
@@ -659,7 +659,11 @@ pub async fn setup(
         password::check_new(&pw, field(&f, "again")).err()
     };
     if let Some(e) = error {
-        return Ok((StatusCode::BAD_REQUEST, Html(pages::setup(Some(e), &name))).into_response());
+        return Ok((
+            StatusCode::BAD_REQUEST,
+            Html(crate::ui::gate::setup(Some(e), &name)),
+        )
+            .into_response());
     }
     let agent = device(header(&headers, "user-agent").unwrap_or_default());
     let addr = client_addr(&state, peer, &headers);
@@ -703,13 +707,13 @@ pub async fn join_page(
     };
     let account = state.accounts(move |a| Ok(a.link(&t)?)).await?;
     Ok(match account {
-        Some(a) => Html(pages::join(&a, None)).into_response(),
+        Some(a) => Html(crate::ui::gate::join(&a, None)).into_response(),
         None => dead_link(),
     })
 }
 
 fn dead_link() -> Response {
-    (StatusCode::NOT_FOUND, Html(pages::dead_link())).into_response()
+    (StatusCode::NOT_FOUND, Html(crate::ui::gate::dead_link())).into_response()
 }
 
 /// `POST /join/<token>`: password, again.
@@ -749,7 +753,7 @@ pub async fn join(
         Err(None) => dead_link(),
         Err(Some((account, e))) => (
             StatusCode::BAD_REQUEST,
-            Html(pages::join(&account, Some(e))),
+            Html(crate::ui::gate::join(&account, Some(e))),
         )
             .into_response(),
     })

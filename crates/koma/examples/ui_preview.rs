@@ -3,7 +3,9 @@
 //!
 //!     cargo run -p koma --example ui_preview -- 127.0.0.1:8090
 //!
-//! `/?theme=paper` shows another theme. Nothing here is a real page.
+//! `/?theme=paper` shows another theme; `/signin`, `/signin-wrong`,
+//! `/setup`, `/first`, `/join`, `/dead` and `/refusal` the pages before the
+//! library. Nothing here is a real page.
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -108,6 +110,37 @@ fn gallery(theme: Theme) -> String {
     .into_string()
 }
 
+/// The pages before the library, by path.
+fn gate_page(path: &str) -> Option<String> {
+    use koma::ui::gate;
+    let bram = koma::accounts::Account {
+        id: 2,
+        name: "bram".into(),
+        role: Role::Guest,
+        password: None,
+        created: 0,
+        seen: None,
+        theme: Theme::default(),
+        follow: false,
+    };
+    Some(match path {
+        "/signin" => gate::signin(None, "mirelle", "/"),
+        "/signin-wrong" => gate::signin(
+            Some(
+                "That name and password don’t match. After 5 wrong tries in a row, wait a minute.",
+            ),
+            "mirelle",
+            "/",
+        ),
+        "/setup" => gate::setup(None, ""),
+        "/first" => gate::first_library(Role::Admin, None),
+        "/join" => gate::join(&bram, None),
+        "/dead" => gate::dead_link(),
+        "/refusal" => gate::refusal("Only the admin adds accounts."),
+        _ => return None,
+    })
+}
+
 fn main() {
     let addr = std::env::args()
         .nth(1)
@@ -130,6 +163,14 @@ fn main() {
         let (path, query) = target.split_once('?').unwrap_or((&target, ""));
         let (status, kind, body): (&str, &str, Vec<u8>) = if let Some(a) = assets::get(path) {
             ("200 OK", a.content_type, a.body.to_vec())
+        } else if path == koma::pages::account_js_url() {
+            (
+                "200 OK",
+                "text/javascript; charset=utf-8",
+                koma::pages::ACCOUNT_JS.as_bytes().to_vec(),
+            )
+        } else if let Some(gate) = gate_page(path) {
+            ("200 OK", "text/html; charset=utf-8", gate.into_bytes())
         } else if path == "/" {
             let theme = query
                 .strip_prefix("theme=")

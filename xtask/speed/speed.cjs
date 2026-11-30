@@ -108,6 +108,22 @@ try {
     say('reader: page turn', -1, 'no turn happened');
   }
   say('slowest interaction (Event Timing)', await page.evaluate(() => window.__slowest || 0).catch(() => 0), 'input to next paint, on the reader; 0: all under 16 ms');
+
+  // The sign-in page (U wave 0-3), opened cold by someone not signed in:
+  // its own context, without the sign-in proxy's header.
+  const anon = await browser.newContext({ viewport: { width: 2560, height: 1440 } });
+  const signin = await anon.newPage();
+  await signin.goto(base + '/signin', { waitUntil: 'load' });
+  const g = await signin.evaluate(() => new Promise(done => {
+    const nav = performance.getEntriesByType('navigation')[0];
+    let fcp = 0;
+    new PerformanceObserver(l => { for (const e of l.getEntries()) if (e.name === 'first-contentful-paint') fcp = e.startTime; })
+      .observe({ type: 'paint', buffered: true });
+    setTimeout(() => done({ ttfb: nav.responseStart, fcp }), 300);
+  }));
+  say('sign in: first byte', g.ttfb, '/signin');
+  say('sign in: first paint', g.fcp, '/signin (fonts preloaded)');
+  await anon.close();
 } finally {
   await browser.close();
 }

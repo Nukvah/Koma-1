@@ -210,7 +210,7 @@ impl IntoResponse for Failure {
             )
                 .into_response(),
             Failure::Forbidden(why) => {
-                (StatusCode::FORBIDDEN, Html(crate::pages::refusal(&why))).into_response()
+                (StatusCode::FORBIDDEN, Html(crate::ui::gate::refusal(&why))).into_response()
             }
             Failure::Internal(e) => {
                 log::error("serve: request failed", &[("error", &e)]);

@@ -7,6 +7,7 @@
 //! time.
 
 pub mod assets;
+pub mod gate;
 pub mod icons;
 pub mod page;
 pub mod parts;

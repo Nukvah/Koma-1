@@ -848,9 +848,16 @@ each screen it takes over leaves `koma::html`.
   change with its Undo (`parts::done_note`), the floating action bar
   (`.actions`), sheets (a `<dialog class=sheet>`), and the empty and error
   states (`parts::state`, in four tones).
+- **The pages before the library** (`ui::gate`): sign in (a passkey first
+  where the browser can, then name and password), the first start's two
+  steps (`/setup`, then `/libraries/new`), a sign-in link (`/join/<token>`),
+  a link that no longer works, and a refusal (403). A tilted mosaic of
+  coloured tiles beside the form; on a phone or a narrow window, a strip of
+  them over it. Their fields and the passkey hooks are the prototype's.
 - **Preview**: `cargo run -p koma --example ui_preview -- 127.0.0.1:8090`
   serves the shell and every component with made-up libraries
-  (`/?theme=paper` for another theme), to look at a wave's work at desktop,
+  (`/?theme=paper` for another theme) and the pages before the library
+  (`/signin`, `/setup`, `/first`, `/join`, `/dead`, `/refusal`), to look at a wave's work at desktop,
   tablet and phone sizes.
 - **Icons**: Lucide's, in `assets/ui/icons` (only those used), written into
   the page as inline SVG by `ui::icons::icon`. To add one, copy its file

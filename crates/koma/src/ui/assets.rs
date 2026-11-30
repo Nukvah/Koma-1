@@ -19,6 +19,9 @@ pub const SHELL_CSS: &str = include_str!("../../assets/ui/shell.css");
 /// sheets, the floating action bar, notes and the empty and error states.
 pub const COMPONENTS_CSS: &str = include_str!("../../assets/ui/components.css");
 
+/// The pages before the library: sign in, first start, a sign-in link.
+pub const GATE_CSS: &str = include_str!("../../assets/ui/gate.css");
+
 /// The shell's script: `/` to search, the theme picker, the drawer.
 pub const SHELL_JS: &str = include_str!("../../assets/ui/shell.js");
 
@@ -246,7 +249,7 @@ pub fn font_url(font: &Font) -> String {
 }
 
 /// The stylesheet: the fonts' @font-face rules, the tokens, the base, the
-/// shell and the components.
+/// shell, the components and the pages before the library.
 static CSS: LazyLock<String> = LazyLock::new(|| {
     let mut css = String::with_capacity(TOKENS_CSS.len() + BASE_CSS.len() + 8192);
     for f in FONTS {
@@ -264,6 +267,7 @@ static CSS: LazyLock<String> = LazyLock::new(|| {
     css.push_str(BASE_CSS);
     css.push_str(SHELL_CSS);
     css.push_str(COMPONENTS_CSS);
+    css.push_str(GATE_CSS);
     css
 });
 

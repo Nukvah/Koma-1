@@ -16,7 +16,7 @@ adds them to the browser speed run (`xtask/speed/speed.cjs`).
 |---|---|---|---|
 | 0-1 | Groundwork: templates checked at compile time, one token stylesheet with the six themes, the three fonts bundled (content-addressed, preloaded), one icon set, hover prefetch (Speculation Rules) | — | done |
 | 0-2 | The shell: sidebar, top bar, user menu with the theme picker; the components (buttons, pills, chips, cards, sheets, floating action bar, undo note, empty and error state cards) | the theme kept on the account, written into the page (no flash) | done |
-| 0-3 | Sign in, first start, sign-in link | — | to do |
+| 0-3 | Sign in, first start (both steps), sign-in link; the dead-link and not-allowed pages | — | done |
 | 1-1 | Library: sidebar with libraries and counts, ingest card, filter pills, sort, grid/table switch, covers with progress strip and NEW/READ tags; the table | — | to do |
 | 1-2 | Hero banner with Read on (R), "Also reading", Recent | a colour per cover, taken once by the worker (catalogue schema bump, backfilled) | to do |
 | 1-3 | Collections as stacks; one collection | — | to do |
@@ -61,5 +61,12 @@ adds them to the browser speed run (`xtask/speed/speed.cjs`).
 - **Lucide icons** (owner's choice, over Material Symbols): the design
   pages are drawn in stroked icons like Lucide's. Inline SVG, not an icon
   font: nothing to wait for.
+- **The sign-in mosaic is coloured tiles, not covers:** nothing of a
+  library shows before signing in.
+- **A passkey from a sign-in link** (the design's "Make a passkey" on the
+  link page) is not built yet: a passkey needs a signed-in account today,
+  so the link page sets a password and says a passkey can be added in the
+  account. Open: build it (the link would authorise making the passkey),
+  with the account page in wave 5-1.
 - **Designs asked for when needed:** organising many at once and browsing a
   cosplay library get design pages from the owner when wave 6-0 is reached.
