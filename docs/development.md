@@ -38,7 +38,9 @@ checked at all (size comes last: DIRECTION.md). The UI's speed is measured
 in a real browser at 2560 × 1440 and shown too: `xtask/speed/speed.cjs`
 (Playwright), run by `cargo xtask budgets` when `KOMA_SPEED_SCRIPT` names it,
 against the image serving the made-up library: the library's first byte, first
-and largest paint, a click to the next screen painted, reader page turns (key
+and largest paint, clicks to the next screen painted (the table, a filter, a
+series; without hover prefetch, which a header set by Playwright cannot reach),
+reader page turns (key
 to the new page in place), and the slowest interaction the browser saw (Event
 Timing). Its budgets are set once the new UI exists. To run it locally against
 any server: `NODE_PATH=<where playwright is> node xtask/speed/speed.cjs

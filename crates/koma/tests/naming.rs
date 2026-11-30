@@ -420,13 +420,16 @@ async fn fix_ups_and_the_cosplay_tidy() {
         // A cosplay library speaks of cosplayers, sets and variants.
         let shelf = request(addr, "GET", "/l/cosplay", "").body;
         assert!(
-            shelf.contains(" set ·") || shelf.contains(" sets ·"),
+            shelf.contains(" set</span>") || shelf.contains(" sets</span>"),
             "{shelf}"
         );
-        assert!(shelf.contains("variant"), "{shelf}");
+        assert!(
+            shelf.contains("Cosplayer · ") && shelf.contains("variant"),
+            "{shelf}"
+        );
         let table = request(addr, "GET", "/l/cosplay?view=table", "").body;
         assert!(
-            table.contains(">cosplayer<") && table.contains(">variants"),
+            table.contains(">Cosplayer</a>") && table.contains(">Variants</a>"),
             "{table}"
         );
         let jobs = request(addr, "GET", "/jobs", "").body;

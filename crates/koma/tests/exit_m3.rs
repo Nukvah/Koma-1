@@ -32,8 +32,9 @@ fn get(addr: SocketAddr, path: &str) -> (u16, String) {
 
 /// The `href` of the link with `rel`, `&amp;` turned back into `&`.
 fn rel(html: &str, rel: &str) -> Option<String> {
-    let end = html.find(&format!("\" rel={rel}>"))?;
-    let start = html[..end].rfind("href=\"")? + 6;
+    let key = format!("rel=\"{rel}\" href=\"");
+    let start = html.find(&key)? + key.len();
+    let end = start + html[start..].find('"')?;
     Some(html[start..end].replace("&amp;", "&"))
 }
 
@@ -111,13 +112,13 @@ async fn ten_thousand_series_in_small_chunks() {
             let (status, html) = get(addr, &u);
             assert_eq!(status, 200, "{u}");
             largest = largest.max(html.len());
-            assert!(html.contains("<div class=grid data-scroll>"));
-            cards += html.matches("<a class=card").count();
+            assert!(html.contains("<div class=\"covers\" data-scroll>"));
+            cards += html.matches("<a class=\"tile\"").count();
             chunks += 1;
             url = rel(&html, "next");
         }
         assert_eq!(cards, SERIES);
-        assert_eq!(chunks, SERIES.div_ceil(koma::html::PER_PAGE));
+        assert_eq!(chunks, SERIES.div_ceil(koma::ui::library::GRID_CHUNK));
         println!(
             "{chunks} grid chunks, the largest {largest} bytes, {:?}",
             t.elapsed()
@@ -130,16 +131,16 @@ async fn ten_thousand_series_in_small_chunks() {
         while let Some(u) = url {
             let (status, html) = get(addr, &u);
             assert_eq!(status, 200, "{u}");
-            rows += html.matches("<tr><td>").count();
+            rows += html.matches("class=\"row-title\"").count();
             pages += 1;
             url = rel(&html, "next");
         }
         assert_eq!(rows, SERIES);
-        assert_eq!(pages, SERIES.div_ceil(koma::html::TABLE_PER_PAGE));
+        assert_eq!(pages, SERIES.div_ceil(koma::ui::library::TABLE_PAGE));
         println!("{pages} table pages, {:?}", t.elapsed());
 
         // The script that turns the chunks into one scroll.
-        let (status, js) = get(addr, koma::html::scroll_url());
+        let (status, js) = get(addr, koma::ui::assets::library_js_url());
         assert_eq!(status, 200);
         assert!(js.contains("IntersectionObserver"));
     })

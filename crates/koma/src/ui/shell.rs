@@ -95,7 +95,12 @@ fn sidebar(s: &Shell<'_>) -> Markup {
         nav class="side" aria-label="Main" {
             (brand())
             div class="side-list" {
-                a class="side-link" href="/" aria-current=[(s.here == Here::Library).then_some("page")] {
+                // On a library's page, Library is where the account is too.
+                a class="side-link" href="/" aria-current=[match s.here {
+                    Here::Library => Some("page"),
+                    Here::In(_) => Some("true"),
+                    _ => None,
+                }] {
                     (icon(Icon::Library)) "Library"
                 }
                 @if may_add {

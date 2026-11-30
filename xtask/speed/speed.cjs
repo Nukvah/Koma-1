@@ -33,6 +33,18 @@ const watchInteractions = () => {
   }).observe({ type: 'event', buffered: true, durationThreshold: 16 });
 };
 await context.addInitScript(watchInteractions);
+// Hover prefetches (Speculation Rules) go out without extraHTTPHeaders, so
+// here they would fetch the sign-in page, and a click would show it. A real
+// sign-in proxy adds its header to them too; here the rules are taken out of
+// every page, and clicks are timed without a prefetch: the slower case, as
+// in a browser without Speculation Rules.
+await context.route(u => u.origin === new URL(base).origin && !u.pathname.startsWith('/a/') && !u.pathname.startsWith('/p/'), async route => {
+  const r = await route.fetch();
+  const type = r.headers()['content-type'] || '';
+  if (!type.startsWith('text/html')) return route.fulfill({ response: r });
+  const body = (await r.text()).replace(/<script type="speculationrules">[\s\S]*?<\/script>/, '');
+  return route.fulfill({ response: r, body });
+});
 
 try {
   // The library page, opened cold (a new page, nothing cached in it).
@@ -56,6 +68,20 @@ try {
   say('library: first paint', t.fcp, '/');
   say('library: largest paint', t.lcp, '/ (covers)');
   say('library: ready (DOMContentLoaded)', t.ready, '/');
+
+  // The grid's switch to the table, and a filter pill (U wave 1-1): each a
+  // click to the next screen painted, then back to the grid.
+  for (const [what, link] of [
+    ['the table', '.seg a[href*="view=table"]'],
+    ['a filter (Unread)', '.lib-head .pills a[href*="show=unread"]'],
+  ]) {
+    const at = Date.now();
+    await page.locator(link).first().click();
+    await page.waitForLoadState('load');
+    const p = await paints();
+    say('click to the next screen painted: ' + what, p.origin + p.fcp - at, page.url().replace(base, ''));
+    await page.goto(base + '/', { waitUntil: 'load' });
+  }
 
   // A click to the next screen painted: a series from the library (the
   // click's time, then the new page's first paint, on one clock).

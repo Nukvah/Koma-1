@@ -957,6 +957,41 @@ impl Accounts {
         Ok(out)
     }
 
+    /// Every reading position `account` keeps, as `(book id, EPUB, page or
+    /// chapter, when)`: how far each book is, for the library's tags and
+    /// filters. A position past the start only.
+    pub fn reading(&self, account: i64) -> Result<Vec<(i64, bool, i64, i64)>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT key, value, at FROM kept WHERE account = ?1
+             AND (substr(key, 1, 4) = 'pos:' OR substr(key, 1, 5) = 'epos:')",
+        )?;
+        let rows = stmt.query_map([account], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (key, value, at) = row?;
+            let Some((kind, id)) = key.split_once(':') else {
+                continue;
+            };
+            let page = value
+                .split(':')
+                .next()
+                .and_then(|n| n.parse::<i64>().ok())
+                .unwrap_or(0);
+            if let Ok(id) = id.parse::<i64>()
+                && page > 0
+            {
+                out.push((id, kind == "epos", page, at));
+            }
+        }
+        Ok(out)
+    }
+
     pub fn kept_count(&self, account: i64, prefix: &str) -> Result<i64, Error> {
         self.conn.query_row(
             "SELECT count(*) FROM kept WHERE account = ?1 AND substr(key, 1, length(?2)) = ?2",

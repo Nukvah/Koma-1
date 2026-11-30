@@ -211,13 +211,17 @@ async fn each_library_has_its_page() {
         let (status, home) = get(addr, "/");
         assert_eq!(status, 200);
         assert!(
-            home.contains(
-                "<details open><summary class=on aria-current=true>Library<span class=n>"
-            ),
+            home.contains("<a class=\"side-link\" href=\"/\" aria-current=\"true\">"),
             "{home}"
         );
-        assert!(home.contains("<a href=\"/l/manga\">▸ Manga<span class=n>3</span>"));
-        assert!(home.contains("<a href=\"/l/My%20Comics\">▸ My Comics"));
+        assert!(
+            home.contains("<a class=\"side-lib\" href=\"/\" aria-current=\"page\">"),
+            "{home}"
+        );
+        assert!(home.contains(
+            "href=\"/l/manga\"><span class=\"dot\" style=\"--c:#4FB3A9\"></span><span class=\"grow\">Manga</span><span class=\"count\">3</span>"
+        ));
+        assert!(home.contains("href=\"/l/My%20Comics\">"));
         assert!(home.contains("<b>Starfall</b>") && home.contains("<b>Lone Comet</b>"));
         assert!(!home.contains("<b>Moonforge</b>"));
 
@@ -225,23 +229,35 @@ async fn each_library_has_its_page() {
         let (status, manga) = get(addr, "/l/manga");
         assert_eq!(status, 200);
         let at = |s: &str| manga.find(s).unwrap_or_else(|| panic!("{s} in {manga}"));
-        assert!(
-            at("<a class=card href=\"/l/manga?c=Saga\"><div class=stack>") < at("<b>Moonforge</b>")
-        );
-        assert!(manga.contains("<b>Saga</b><span>2 series · 2 books</span>"));
+        assert!(at("<a class=\"tile\" href=\"/l/manga?c=Saga\">") < at("<b>Moonforge</b>"));
+        assert!(manga.contains("<span class=\"tag quiet stack-count\">2 series</span>"));
+        assert!(manga.contains("<b>Saga</b><span class=\"dim\">Collection · 2 books</span>"));
         assert!(!manga.contains("<b>Starfall Tales</b>"));
-        // The open library lists its collections in the side panel.
-        assert!(manga.contains("<a class=sub href=\"/l/manga?c=Saga\">  └─ Saga</a>"));
+        assert!(manga.contains("<h1>Manga</h1><span class=\"dim\">3 series</span>"));
 
-        // One collection.
+        // One collection, with the way back to its library.
         let (status, saga) = get(addr, "/l/manga?c=Saga");
         assert_eq!(status, 200);
         assert!(saga.contains("<b>Starfall Tales</b>") && saga.contains("<b>Starfall Zero</b>"));
         assert!(!saga.contains("<b>Moonforge</b>"));
-        assert!(saga.contains("~/<a href=\"/l/manga\">manga</a>/<b>Saga</b>"));
+        assert!(saga.contains("<a class=\"crumb\" href=\"/l/manga\">Manga /</a><h1>Saga</h1>"));
         assert_eq!(get(addr, "/l/manga?c=Nothing").0, 404);
 
-        // Pages of cards: there is only one here.
+        // Sorted or filtered, every series shows, wherever it is.
+        let (_, added) = get(addr, "/l/manga?sort=-added");
+        assert!(added.contains("<b>Starfall Tales</b>") && added.contains("<b>Moonforge</b>"));
+        assert!(!added.contains("?c=Saga\"><span class=\"stack\">"));
+        // Nothing is read yet: nothing to read on, everything unread.
+        let (_, reading) = get(addr, "/l/manga?show=reading");
+        assert!(reading.contains("Nothing you’re reading here"), "{reading}");
+        let (_, unread) = get(addr, "/l/manga?show=unread");
+        assert!(unread.contains("<b>Moonforge</b>") && unread.contains("<b>Starfall Zero</b>"));
+        // New: it came in just now.
+        assert!(unread.contains("<span class=\"tag\">NEW</span>"));
+        assert_eq!(get(addr, "/l/manga?show=everything").0, 404);
+        assert_eq!(get(addr, "/l/manga?sort=colour").0, 404);
+
+        // Chunks of covers: there is only one here.
         assert_eq!(get(addr, "/l/manga?page=1").0, 200);
         assert_eq!(get(addr, "/l/manga?page=2").0, 404);
         assert_eq!(get(addr, "/l/manga?page=0").0, 404);
@@ -250,7 +266,7 @@ async fn each_library_has_its_page() {
         // The default library never has collections: no such column.
         let (status, flat) = get(addr, "/?view=table");
         assert_eq!(status, 200);
-        assert!(flat.contains(">Lone Comet</a>") && !flat.contains(">collection"));
+        assert!(flat.contains(">Lone Comet</a>") && !flat.contains(">Collection</a>"));
 
         // Names that need encoding.
         let (status, comics) = get(addr, "/l/My%20Comics");
@@ -263,7 +279,7 @@ async fn each_library_has_its_page() {
 
         // A series in a collection: the breadcrumb leads back to both.
         let zero = saga
-            .split("<a class=card href=\"/s/")
+            .split("<a class=\"tile\" href=\"/s/")
             .nth(2)
             .and_then(|rest| rest.split('"').next())
             .unwrap()
@@ -298,9 +314,11 @@ async fn each_library_has_its_page() {
         assert!(comics.contains("<option selected>comics</option>"));
         assert!(comics.contains("<option value=ltr selected>left to right</option>"));
 
-        // The stylesheet, at the URL every page names, cached for good.
+        // The stylesheets, at the URL every page names, cached for good.
+        let ui_css = koma::ui::assets::css_url();
+        assert!(home.contains(&format!("<link rel=\"stylesheet\" href=\"{ui_css}\">")));
+        assert_eq!(get(addr, ui_css).0, 200);
         let css_url = koma::html::css_url();
-        assert!(home.contains(&format!("<link rel=stylesheet href=\"{css_url}\">")));
         let (status, css) = get(addr, css_url);
         assert_eq!(status, 200);
         assert!(css.contains("content-type: text/css"));
@@ -319,7 +337,7 @@ async fn each_library_has_its_page() {
 async fn a_long_library_comes_a_page_at_a_time() {
     let root = temp_root("pages");
     let lib = root.join("library");
-    for n in 1..=30 {
+    for n in 1..=65 {
         book(&lib.join(format!("manga/Series {n:02}/v01.cbz")), 100 + n);
     }
     let paths = koma::cli::Paths {
@@ -345,18 +363,23 @@ async fn a_long_library_comes_a_page_at_a_time() {
     ));
     tokio::task::spawn_blocking(move || {
         // Every series is in the library "manga": it is the first, at /.
+        let chunk = koma::ui::library::GRID_CHUNK;
         let (_, one) = get(addr, "/");
-        assert_eq!(one.matches("<a class=card").count(), koma::html::PER_PAGE);
-        assert!(one.contains("<b>Series 01</b>") && one.contains("<b>Series 24</b>"));
-        assert!(one.contains("1–24 of 30 · page 1/2 · <a href=\"/l/manga?page=2\" rel=next>"));
-        assert!(!one.contains("rel=prev"));
+        assert_eq!(one.matches("<a class=\"tile\"").count(), chunk);
+        assert!(one.contains("<b>Series 01</b>") && one.contains("<b>Series 60</b>"));
+        assert!(one.contains("1–60 of 65 · page 1 of 2"), "{one}");
+        assert!(
+            one.contains("rel=\"next\" href=\"/l/manga?page=2\""),
+            "{one}"
+        );
+        assert!(!one.contains("rel=\"prev\""));
 
         let (status, two) = get(addr, "/l/manga?page=2");
         assert_eq!(status, 200);
-        assert_eq!(two.matches("<a class=card").count(), 6);
-        assert!(two.contains("<b>Series 25</b>") && two.contains("<b>Series 30</b>"));
-        assert!(two.contains("<a href=\"/l/manga?page=1\" rel=prev>"));
-        assert!(two.contains("25–30 of 30 · page 2/2</span>"));
+        assert_eq!(two.matches("<a class=\"tile\"").count(), 65 - chunk);
+        assert!(two.contains("<b>Series 61</b>") && two.contains("<b>Series 65</b>"));
+        assert!(two.contains("rel=\"prev\" href=\"/l/manga\""), "{two}");
+        assert!(two.contains("61–65 of 65 · page 2 of 2"));
         assert_eq!(get(addr, "/l/manga?page=3").0, 404);
     })
     .await
@@ -384,10 +407,19 @@ fn book_with(path: &Path, seed: u32, pages: u32, info: &str) {
 
 /// The titles of a table page's rows, in order.
 fn row_titles(html: &str) -> Vec<String> {
-    html.split("<tr><td><a href=\"/s/")
+    html.split("<a class=\"row-title\" href=\"/s/")
         .skip(1)
-        .map(|row| row[row.find('>').unwrap() + 1..row.find("</a>").unwrap()].to_owned())
+        .map(|row| {
+            let cell = &row[..row.find("</a>").unwrap()];
+            cell[cell.rfind('>').unwrap() + 1..].to_owned()
+        })
         .collect()
+}
+
+/// A table page's row for `title`.
+fn row<'a>(html: &'a str, title: &str) -> &'a str {
+    let at = html.find(&format!("</span>{title}</a>")).unwrap();
+    &html[at..at + html[at..].find("</tr>").unwrap()]
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -439,25 +471,30 @@ async fn the_table_view_sorts_by_any_column() {
     tokio::task::spawn_blocking(move || {
         // The grid links to the table and back.
         let (_, grid) = get(addr, "/l/manga");
-        assert!(grid.contains("<a href=\"/l/manga\" aria-current=page>grid</a><a href=\"/l/manga?view=table\">table</a>"));
+        assert!(grid.contains("<a href=\"/l/manga\" aria-current=\"true\">"), "{grid}");
+        assert!(grid.contains("<a href=\"/l/manga?view=table\">"), "{grid}");
 
         let (status, table) = get(addr, "/l/manga?view=table");
         assert_eq!(status, 200);
-        assert!(table.contains("<a href=\"/l/manga?view=table\" aria-current=page>table</a>"));
+        assert!(table.contains("<a href=\"/l/manga?view=table\" aria-current=\"true\">"));
         assert_eq!(
             row_titles(&table),
             ["Glass Harbor", "Ironbloom", "Starfall Tales", "Starfall Zero"]
         );
         // Title is the sort: its link turns it round.
-        assert!(table.contains("<a href=\"/l/manga?view=table&amp;sort=-title\" aria-sort=ascending>title ▴</a>"));
+        assert!(table.contains(
+            "aria-sort=\"ascending\"><a href=\"/l/manga?view=table&amp;sort=-title\">Title"
+        ));
         // Every column of a row.
-        assert!(table.contains(">Glass Harbor</a><td class=opt><td class=opt>Sela Marr<td class=r>2<td class=\"r opt\">4<td class=opt>Drama, Sea<td class=opt>20"));
-        assert!(table.contains(">Starfall Zero</a><td class=opt>Saga<td class=opt><td class=r>1"));
+        let glass = row(&table, "Glass Harbor");
+        assert!(glass.contains("<td class=\"opt\"><span class=\"dim\">—</span></td><td class=\"opt\">Sela Marr</td><td class=\"num\">2</td><td class=\"num opt\">4</td><td class=\"opt\">Drama, Sea</td><td class=\"opt nowrap\">"), "{glass}");
+        assert!(row(&table, "Starfall Zero").contains("<a href=\"/l/manga?c=Saga\">Saga</a>"));
 
         let (_, by_books) = get(addr, "/l/manga?view=table&sort=-books");
         assert_eq!(row_titles(&by_books)[0], "Glass Harbor");
-        assert!(by_books.contains("aria-sort=descending>books ▾</a>"));
-        assert!(by_books.contains("href=\"/l/manga?view=table&amp;sort=books\" aria-sort=descending"));
+        assert!(by_books.contains(
+            "aria-sort=\"descending\"><a href=\"/l/manga?view=table&amp;sort=books\">Books"
+        ));
         let (_, by_pages) = get(addr, "/l/manga?view=table&sort=pages");
         assert_eq!(
             row_titles(&by_pages),
@@ -474,10 +511,10 @@ async fn the_table_view_sorts_by_any_column() {
         let (status, saga) = get(addr, "/l/manga?c=Saga&view=table&sort=-title");
         assert_eq!(status, 200);
         assert_eq!(row_titles(&saga), ["Starfall Zero", "Starfall Tales"]);
-        assert!(!saga.contains(">collection"));
+        assert!(!saga.contains(">Collection</a>"));
         // A whole library that has collections shows the column.
         let (_, whole) = get(addr, "/l/manga?view=table");
-        assert!(whole.contains(">collection"));
+        assert!(whole.contains(">Collection</a>"));
 
         assert_eq!(get(addr, "/l/manga?view=list").0, 404);
         assert_eq!(get(addr, "/l/manga?view=table&sort=colour").0, 404);
