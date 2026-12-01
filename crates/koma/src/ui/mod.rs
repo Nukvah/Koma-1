@@ -6,6 +6,7 @@
 //! interactive. Screens replace the prototype's ([`crate::html`]) one at a
 //! time.
 
+pub mod admin;
 pub mod assets;
 pub mod epub;
 pub mod gate;
@@ -16,6 +17,7 @@ pub mod parts;
 pub mod reader;
 pub mod search;
 pub mod series;
+pub mod settings;
 pub mod shell;
 pub mod theme;
 

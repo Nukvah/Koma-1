@@ -211,7 +211,7 @@ fn account_menu(s: &Shell<'_>) -> Markup {
             @if me.role == Role::Admin {
                 a class="menu-item" href="/users" { "Users and libraries" }
             } @else if me.role == Role::User {
-                a class="menu-item" href="/settings" { "Your libraries" }
+                a class="menu-item" href="/libraries" { "Your libraries" }
             }
             form method="post" action="/signout" {
                 button class="menu-item dim" type="submit" { "Sign out" }
@@ -315,7 +315,7 @@ mod tests {
         let me = viewer(Role::Guest);
         let p = render(&me, Here::Library, &[]);
         assert!(!p.contains("href=\"/add\""), "{p}");
-        assert!(!p.contains("href=\"/users\"") && !p.contains("href=\"/settings\""));
+        assert!(!p.contains("href=\"/users\"") && !p.contains("href=\"/libraries\""));
         assert!(p.contains("href=\"/\" aria-current=\"page\""), "{p}");
         assert!(!p.contains("side-head"), "no libraries, no heading");
     }

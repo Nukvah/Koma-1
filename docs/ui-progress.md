@@ -28,9 +28,9 @@ adds them to the browser speed run (`xtask/speed/speed.cjs`).
 | 3-4 | EPUB: chapter bar, text settings sheet, contents | a chapter's length; font, page colour and justification kept on the account | done |
 | 4-1 | Quick search (`/` from anywhere), as you type, with keys | a fast endpoint for the panel | done |
 | 4-2 | All results; recent searches | recent searches per account | done |
-| 5-1 | Settings shell; Account and devices, Appearance, Reading | the series with their own reader settings, with Reset | to do |
-| 5-2 | Admin: Libraries, Users and roles | — | to do |
-| 5-3 | Jobs (live), Trash, Upload log, Takeout | — | to do |
+| 5-1 | Settings shell; Account and devices, Appearance, Reading | the series with their own reader settings, with Reset; reader defaults on the account | done |
+| 5-2 | Admin: Libraries, Users and roles | each library's size | done |
+| 5-3 | Jobs (live), Trash, Upload log, Takeout | — | done |
 | 6-0 | Designs from the owner: organising many at once (whole libraries, collections, cosplayers, sets and variants: trash, move, rename); browsing a cosplay library | — | to do |
 | 6-1 | The organise flow layout; Move | — | to do |
 | 6-2 | Naming standard, Fix-up queue, Details | — | to do |
@@ -67,7 +67,7 @@ adds them to the browser speed run (`xtask/speed/speed.cjs`).
   link page) is not built yet: a passkey needs a signed-in account today,
   so the link page sets a password and says a passkey can be added in the
   account. Open: build it (the link would authorise making the passkey),
-  with the account page in wave 5-1.
+  still open after wave 5-1, which left the link page as it was.
 - **Library tags and filters** (wave 1-1): a series is *Reading* once a
   book of it is begun and not all are finished; its tag is how far the book
   read last is (or "n read" when every book begun is finished), *READ* when
@@ -222,5 +222,42 @@ adds them to the browser speed run (`xtask/speed/speed.cjs`).
   is opened (not when a browser only prefetches it), and when a result is
   opened from the panel (`POST /search/recent`). They are in the results
   page's sidebar, with Clear, and in the panel with nothing typed.
+- **The settings pages** (wave 5): one shell, the menu on the left with
+  counts; `/settings` is the menu as a page of its own (a phone's way in,
+  a list on a larger screen too). Each page has its own address:
+  `/account`, `/appearance`, `/reading`, `/libraries`, `/users`, `/jobs`,
+  `/trash`, `/uploads`, `/takeout`. A user's menu has "Your libraries"
+  (Libraries, Jobs, Trash, Uploads); a guest's only the You pages.
+- **Reading defaults** (wave 5-1): mode, fit and background kept on the
+  account (`mode`, `fit`, `bg`, without a series) for any series without
+  its own; direction stays the library's. With the script a choice is
+  saved as it is made; without it, a Save button. The series with settings
+  of their own are listed with Reset (one, or all), and the EPUB settings
+  have Reset too.
+- **The account page** (wave 5-1) keeps the password's "again" field and
+  leaves out renaming a passkey (the endpoint stays). "Your reading" counts
+  the books started and finished.
+- **Libraries** (wave 5-2) moved from `/settings` to `/libraries` (`?l=` the
+  one open). Scan all, Rescan and Last scan are left out: the library is
+  managed, and the worker scans when it starts; there is nothing for the
+  server to start. "Who sees it" is a fact, not a setting: changing it
+  means moving the folder. A change is queued for the worker (a Queued
+  tag), with no link to Jobs: a settings change is not a job. Remove is
+  offered only for an empty library.
+- **Users and roles** (wave 5-2): Guest and User are a two-button switch on
+  each row; a guest and a user get no private library from the start.
+  Handing over the admin role stays a card on a phone.
+- **Jobs** (wave 5-3) show what is running with Pause, Cancel and Resume,
+  moving live from `/jobs/events` (the page is read again when a job
+  starts, stops or finishes), and the journal of changes with Undo, by
+  operation rather than file by file: whether a file changed since is only
+  known when Undo is tried. Filters: everyone's, mine, the worker's.
+- **Trash** (wave 5-3): fifty items, newest first, then "Show all"; each
+  with Restore and Delete, or picked with Restore selected and Delete
+  selected; a series looks like a stack. Thumbnails are the cover's colour.
+  Empty the trash asks first in a popover, without a script.
+- **Takeout** (wave 5-3) is of one library at a time. Whether a part was
+  downloaded is not tracked, so the design's "Downloaded" and
+  "Downloading n%" are left out.
 - **Designs asked for when needed:** organising many at once and browsing a
   cosplay library get design pages from the owner when wave 6-0 is reached.

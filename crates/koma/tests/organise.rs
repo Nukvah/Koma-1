@@ -294,9 +294,9 @@ async fn series_keep_ids_progress_and_edits_through_moves_and_the_trash() {
         assert_eq!(get(addr, "mirelle", &format!("/s/{starfall}")).status, 404);
         assert_eq!(get(addr, "mirelle", &format!("/r/{v02}/1")).status, 404);
         let trash = get(addr, "mirelle", "/trash").body;
-        assert!(trash.contains("Starfall Prime") && trash.contains("manga/Starfall Saga"), "{trash}");
+        assert!(trash.contains("Starfall Prime") && trash.contains("Was in Manga"), "{trash}");
         let item: i64 = {
-            let at = trash.find("name=t value=").unwrap() + "name=t value=".len();
+            let at = trash.find("name=\"t\" value=\"").unwrap() + "name=\"t\" value=\"".len();
             trash[at..].split(|c: char| !c.is_ascii_digit()).next().unwrap().parse().unwrap()
         };
         // The library folder is removed, and a scan runs: nothing changes,
@@ -322,7 +322,7 @@ async fn series_keep_ids_progress_and_edits_through_moves_and_the_trash() {
         assert_eq!(r.status, 303);
         assert!(!taken(&db, "manga/Moonforge/Starfall v03.cbz"));
         let trash = get(addr, "mirelle", "/trash").body;
-        let at = trash.find("name=t value=").unwrap() + "name=t value=".len();
+        let at = trash.find("name=\"t\" value=\"").unwrap() + "name=\"t\" value=\"".len();
         let item: i64 = trash[at..].split(|c: char| !c.is_ascii_digit()).next().unwrap().parse().unwrap();
         post(addr, "mirelle", "/trash", &format!("action=erase&t={item}"));
         assert!(get(addr, "mirelle", "/trash").body.contains("The trash is empty"));

@@ -475,7 +475,7 @@ fn banner(s: &SeriesPage<'_>, start: Start) -> Markup {
 }
 
 /// The note after a change.
-fn note(n: &Note) -> Markup {
+pub(crate) fn note(n: &Note) -> Markup {
     match n {
         Note::Done { text, undo } => {
             super::parts::done_note(text, undo.as_ref().map(|(a, v)| (a.as_str(), v.as_str())))

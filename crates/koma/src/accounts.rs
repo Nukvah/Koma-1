@@ -282,6 +282,19 @@ pub struct Demotion {
     pub op: i64,
 }
 
+/// The reader's settings kept per series, by key prefix.
+pub const SERIES_SETTINGS: [&str; 5] = ["dir", "mode", "fit", "shift", "bg"];
+
+/// The reader settings an account keeps for one series.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeriesSettings {
+    pub series: i64,
+    /// When one was last changed.
+    pub at: i64,
+    /// `(setting, value)`, in the order of [`SERIES_SETTINGS`].
+    pub settings: Vec<(String, String)>,
+}
+
 /// A takeout kept (its plan, as JSON: `crate::takeout::Plan`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Takeout {
@@ -1055,10 +1068,80 @@ impl Accounts {
     pub fn kept_series(&self, account: i64) -> Result<i64, Error> {
         self.conn.query_row(
             "SELECT count(DISTINCT substr(key, instr(key, ':') + 1)) FROM kept WHERE account = ?1 \
-             AND substr(key, 1, instr(key, ':')) IN ('dir:', 'mode:', 'shift:', 'fit:')",
+             AND substr(key, 1, instr(key, ':')) IN ('dir:', 'mode:', 'shift:', 'fit:', 'bg:')",
             [account],
             |r| r.get(0),
         )
+    }
+
+    /// The reader settings `account` keeps per series: `(series id,
+    /// [(setting, value)])`, the series last changed first, each series'
+    /// settings in the order `dir`, `mode`, `fit`, `shift`, `bg`.
+    pub fn series_settings(&self, account: i64) -> Result<Vec<SeriesSettings>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT key, value, at FROM kept WHERE account = ?1 \
+             AND substr(key, 1, instr(key, ':')) IN ('dir:', 'mode:', 'shift:', 'fit:', 'bg:')",
+        )?;
+        let rows = stmt.query_map([account], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
+        })?;
+        let mut by: std::collections::HashMap<i64, SeriesSettings> =
+            std::collections::HashMap::new();
+        for row in rows {
+            let (key, value, at) = row?;
+            let Some((kind, id)) = key.split_once(':') else {
+                continue;
+            };
+            let Ok(id) = id.parse::<i64>() else { continue };
+            let e = by.entry(id).or_insert_with(|| SeriesSettings {
+                series: id,
+                at,
+                settings: Vec::new(),
+            });
+            e.at = e.at.max(at);
+            e.settings.push((kind.to_owned(), value));
+        }
+        let order = |k: &str| SERIES_SETTINGS.iter().position(|x| *x == k);
+        let mut out: Vec<SeriesSettings> = by.into_values().collect();
+        for s in &mut out {
+            s.settings.sort_by_key(|(k, _)| order(k));
+        }
+        out.sort_by_key(|s| (std::cmp::Reverse(s.at), s.series));
+        Ok(out)
+    }
+
+    /// Forgets the reader settings `account` keeps for `series`, or for
+    /// every series. Returns how many were forgotten.
+    pub fn forget_series_settings(
+        &self,
+        account: i64,
+        series: Option<i64>,
+    ) -> Result<usize, Error> {
+        match series {
+            Some(id) => {
+                let keys: Vec<String> = SERIES_SETTINGS
+                    .iter()
+                    .map(|k| format!("{k}:{id}"))
+                    .collect();
+                let mut n = 0;
+                for k in keys {
+                    n += self.conn.execute(
+                        "DELETE FROM kept WHERE account = ?1 AND key = ?2",
+                        params![account, k],
+                    )?;
+                }
+                Ok(n)
+            }
+            None => self.conn.execute(
+                "DELETE FROM kept WHERE account = ?1 \
+                 AND substr(key, 1, instr(key, ':')) IN ('dir:', 'mode:', 'shift:', 'fit:', 'bg:')",
+                [account],
+            ),
+        }
     }
 
     /// What `account` keeps for `keys`, with when each was kept: `(key,
@@ -1653,6 +1736,23 @@ mod tests {
         )
         .unwrap();
         assert_eq!(a.kept_series(m.id).unwrap(), 2);
+        // The series with their own settings, each with its settings in
+        // order; reset one, then all.
+        let got = a.series_settings(m.id).unwrap();
+        assert_eq!(got.len(), 2);
+        let five = got.iter().find(|s| s.series == 5).unwrap();
+        assert_eq!(five.settings, vec![kv("dir", "rtl"), kv("fit", "width")]);
+        assert_eq!(a.forget_series_settings(m.id, Some(5)).unwrap(), 2);
+        assert_eq!(a.series_settings(m.id).unwrap().len(), 1);
+        a.keep(m.id, &[kv("bg:7", "dim"), kv("mode", "double")], false)
+            .unwrap();
+        assert_eq!(a.forget_series_settings(m.id, None).unwrap(), 2);
+        assert!(a.series_settings(m.id).unwrap().is_empty());
+        assert_eq!(
+            a.kept(m.id, &["mode".into()]).unwrap().len(),
+            1,
+            "the defaults stay"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

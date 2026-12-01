@@ -149,7 +149,7 @@ async fn a_library_is_taken_out_in_chunks_made_while_downloaded() {
         let post = |who: &str, path: &str, body: &str| request(addr, who, "POST", path, "", body);
         let page = get("mirelle", "/takeout").text();
         assert!(
-            page.contains("Take out libraries") && page.contains("value=\"manga\""),
+            page.contains("<h1>Takeout</h1>") && page.contains("value=\"manga\""),
             "{page}"
         );
         // bram, a user, has no library of their own: nothing to take out,
@@ -165,7 +165,7 @@ async fn a_library_is_taken_out_in_chunks_made_while_downloaded() {
         assert_eq!(r.status, 303, "{}", r.text());
         let page = get("mirelle", "/takeout").text();
         assert!(
-            page.contains("3 books") && page.contains("part 1 of 1"),
+            page.contains("Manga in 1 part") && page.contains("Part 1 of 1"),
             "{page}"
         );
         let link = "/takeout/1/1";

@@ -751,10 +751,6 @@ pub async fn log_page(
     Extension(me): Extension<Viewer>,
     RawQuery(q): RawQuery,
 ) -> Result<Response, Failure> {
-    let viewer = me.clone();
-    let libraries = state
-        .query(move |c| crate::curate::libraries(c, &viewer))
-        .await?;
     let now = crate::uplog::month(crate::accounts::now());
     let month = crate::curate::query_all(q.as_deref(), "m")
         .into_iter()
@@ -768,53 +764,34 @@ pub async fn log_page(
     if !months.contains(&now) {
         months.insert(0, now);
     }
-    let mut m = format!(
-        "<div class=toolbar><h1>upload log · <b>{}</b></h1><nav class=seg aria-label=Month>",
-        escape(&month)
-    );
-    for x in months.iter().take(6).rev() {
-        let _ = write!(
-            m,
-            "<a href=\"/uploads?m={x}\"{}>{x}</a>",
-            if *x == month {
-                " aria-current=page"
-            } else {
-                ""
-            }
-        );
-    }
-    let _ = write!(
-        m,
-        "</nav></div><p class=hint>One entry per drop. Files that went in fine are only counted; every one \
-         that did not is written out with its reason. Kept as <code>logs/uploads-{}.log</code> in the data folder.</p>",
-        escape(&month)
-    );
-    let mut shown = 0;
-    for (head, summary, failed) in &entries {
-        let Some((by, lib)) = crate::uplog::parties(head) else {
-            continue;
-        };
-        if by != me.name && !may_organise(&me, lib) {
-            continue;
-        }
-        shown += 1;
-        let _ = write!(
-            m,
-            "<section class=\"job done\"><div><b>{}</b><br><small>{}</small></div>",
-            escape(head),
-            escape(summary)
-        );
-        if !failed.is_empty() {
-            m.push_str("<small>");
-            for (i, f) in failed.iter().enumerate() {
-                let _ = write!(m, "{}✗ {}", if i > 0 { "<br>" } else { "" }, escape(f));
-            }
-            m.push_str("</small>");
-        }
-        m.push_str("</section>");
-    }
-    if shown == 0 {
-        m.push_str("<p>No drops this month.</p>");
-    }
-    Ok(Html(page(&me, &libraries, "Upload log", &m)).into_response())
+    let entries: Vec<&(String, String, Vec<String>)> = entries
+        .iter()
+        .filter(|(head, ..)| {
+            crate::uplog::parties(head)
+                .is_some_and(|(by, lib)| by == me.name || may_organise(&me, lib))
+        })
+        .collect();
+    let drops: Vec<crate::ui::admin::Drop> = entries
+        .iter()
+        .map(|(head, summary, failed)| crate::ui::admin::Drop {
+            head,
+            summary,
+            failed,
+        })
+        .collect();
+    let shown: Vec<String> = months.iter().take(6).rev().cloned().collect();
+    let main = crate::ui::admin::uploads(&crate::ui::admin::UploadsPage {
+        month: &month,
+        months: &shown,
+        drops: &drops,
+    });
+    let html = crate::admin::settings_page(
+        &state,
+        &me,
+        crate::ui::settings::Here::Uploads,
+        maud::html! {},
+        main,
+    )
+    .await?;
+    Ok(Html(html).into_response())
 }

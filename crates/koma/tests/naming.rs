@@ -434,7 +434,7 @@ async fn fix_ups_and_the_cosplay_tidy() {
         );
         let jobs = request(addr, "GET", "/jobs", "").body;
         assert!(jobs.contains("Tidy cosplay"), "{jobs}");
-        let at = jobs.find("formaction=/jobs/-").unwrap() + "formaction=/jobs/".len();
+        let at = jobs.find("action=\"/jobs/-").unwrap() + "action=\"/jobs/".len();
         let tidy: String = jobs[at..].split('/').next().unwrap().to_owned();
         let r = request(addr, "POST", &format!("/jobs/{tidy}/undo"), "");
         assert_eq!(r.status, 303);
