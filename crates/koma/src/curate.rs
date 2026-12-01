@@ -5,7 +5,6 @@
 //! once; a long one carries on in the background, on `/jobs`.
 
 use std::collections::HashMap;
-use std::fmt::Write;
 use std::time::Duration;
 
 use axum::Extension;
@@ -18,7 +17,6 @@ use serde_json::{Value, json};
 use crate::accounts::{Op, Role};
 use crate::auth::{Viewer, field, form, see_other};
 use crate::catalog::Catalog;
-use crate::html::{Here, escape, shell};
 use crate::journal::OpState;
 use crate::libraries::{Library, library_of, owner_of};
 use crate::organise;
@@ -286,18 +284,6 @@ pub(crate) fn libraries(c: &Catalog, me: &Viewer) -> Result<Vec<Library>, Failur
         .collect())
 }
 
-pub(crate) fn here<'a>(me: &'a crate::pages::Me<'a>, go: &'static str) -> Here<'a> {
-    Here {
-        library: None,
-        collections: &[],
-        collection: None,
-        go,
-        query: "",
-        scroll: false,
-        me,
-    }
-}
-
 // Select mode's actions.
 
 /// `POST /organise`: `action` (read, unread, move, details, trash,
@@ -441,15 +427,19 @@ pub(crate) fn list_names(names: &[&str]) -> String {
 
 /// What a move asks, from the query (`GET /move`) or the form (`POST`):
 /// books `b`, or a series `s`; to a series `to`, or a library `l`,
-/// collection `c` and name `name`; or (a series) merged `into` another.
+/// collection `c` and name `name` (`to=new`); or (a series) merged `into`
+/// another. `q` finds a series by name; `skip` leaves a clashing file out.
 struct MoveAsk {
     books: Vec<i64>,
     series: Option<i64>,
     to: Option<i64>,
+    /// `to=new`: a new series.
+    new: bool,
     into: Option<i64>,
     library: Option<String>,
-    collection: String,
+    collection: Option<String>,
     name: String,
+    query: String,
     skip: Vec<i64>,
 }
 
@@ -469,16 +459,19 @@ impl MoveAsk {
             books: ids("b"),
             series: id("s"),
             to: id("to"),
+            new: one("to") == "new",
             into: id("into"),
             library: get("l").into_iter().next(),
-            collection: one("c"),
+            collection: get("c").into_iter().next().map(|c| c.trim().to_owned()),
             name: one("name"),
+            query: one("q"),
             skip: ids("skip"),
         }
     }
 
     /// The change's kind and payload, if a destination was given.
     fn change(&self) -> Option<(&'static str, Value)> {
+        let collection = self.collection.clone().unwrap_or_default();
         if let Some(s) = self.series {
             if let Some(into) = self.into {
                 return Some(("merge", json!({ "from": s, "into": into })));
@@ -486,13 +479,13 @@ impl MoveAsk {
             let library = self.library.as_ref()?;
             return Some((
                 "series",
-                json!({ "series": s, "library": library, "collection": self.collection, "name": self.name }),
+                json!({ "series": s, "library": library, "collection": collection, "name": self.name }),
             ));
         }
         let to = match (self.to, &self.library) {
-            (Some(id), _) => json!({ "series": id }),
-            (None, Some(l)) if !self.name.is_empty() => {
-                json!({ "library": l, "collection": self.collection, "name": self.name })
+            (Some(id), _) if !self.new => json!({ "series": id }),
+            (_, Some(l)) if !self.name.is_empty() && (self.new || self.to.is_none()) => {
+                json!({ "library": l, "collection": collection, "name": self.name })
             }
             _ => return None,
         };
@@ -501,39 +494,56 @@ impl MoveAsk {
             json!({ "books": self.books, "to": to, "skip": self.skip }),
         ))
     }
-
-    fn query(&self) -> String {
-        let mut q: Vec<String> = self.books.iter().map(|b| format!("b={b}")).collect();
-        if let Some(s) = self.series {
-            q.push(format!("s={s}"));
-        }
-        q.join("&")
-    }
 }
+
+/// A series' library, collection and name, from its path.
+fn split_series_path(path: &str) -> (&str, &str, &str) {
+    let lib = library_of(path);
+    let rest = path
+        .strip_prefix(lib)
+        .map(|r| r.trim_start_matches('/'))
+        .unwrap_or(path);
+    let (collection, name) = rest.rsplit_once('/').unwrap_or(("", rest));
+    (lib, collection, name)
+}
+
+/// How many series the move page lists at once.
+const TARGETS_SHOWN: usize = 40;
 
 /// What the move page needs from the catalogue.
 struct MoveData {
-    libraries: Vec<Library>,
-    /// Books moved: (id, name, series id, series path).
-    books: Vec<(i64, String, i64, String)>,
+    /// The books moved: (id, name, label, series id, series path, size).
+    books: Vec<(i64, String, String, i64, String, u64)>,
     series: Option<crate::catalog::Series>,
-    /// Series the viewer may move to: (id, name, library name).
-    targets: Vec<(i64, String, String)>,
+    /// The series' bytes, when a whole series moves.
+    series_size: u64,
+    places: Vec<crate::ui::organise::Place>,
+    library: String,
+    kind: crate::libraries::Kind,
+    collections: Vec<String>,
+    collection: String,
+    name: String,
+    targets: Vec<crate::ui::organise::Target>,
+    more: usize,
+    /// The name of the series chosen, for the change's title.
+    target_name: Option<String>,
     plan: Option<Result<organise::Plan, String>>,
 }
 
 async fn move_data(state: &AppState, me: &Viewer, ask: &MoveAsk) -> Result<MoveData, Failure> {
+    use crate::ui::organise::{Place, Target};
     let viewer = me.clone();
-    let (books, series, to, into, change) = (
-        ask.books.clone(),
-        ask.series,
-        ask.to,
-        ask.into,
-        ask.change(),
+    let (books, series, to, into) = (ask.books.clone(), ask.series, ask.to, ask.into);
+    let (library, collection, name, query) = (
+        ask.library.clone(),
+        ask.collection.clone(),
+        ask.name.clone(),
+        ask.query.to_lowercase(),
     );
+    let mut ask_change = ask.change();
     state
         .query(move |c| {
-            let libraries = libraries(c, &viewer)?;
+            let all = libraries(c, &viewer)?;
             let mut found = Vec::new();
             for id in books {
                 let book = c.book(id)?.ok_or(Failure::NotFound)?;
@@ -544,7 +554,13 @@ async fn move_data(state: &AppState, me: &Viewer, ask: &MoveAsk) -> Result<MoveD
                 if !may_organise(&viewer, library_of(&s.path)) {
                     return Err(refuse(&viewer));
                 }
-                found.push((book.id, book.name, s.id, s.path));
+                let label = match c.book_label(book.id)? {
+                    Some((name, number, kind, _)) => {
+                        crate::ui::library::book_label(&name, number, kind.as_deref())
+                    }
+                    None => book.name.clone(),
+                };
+                found.push((book.id, book.name, label, s.id, s.path, book.size));
             }
             let series = match series {
                 Some(id) => {
@@ -562,33 +578,113 @@ async fn move_data(state: &AppState, me: &Viewer, ask: &MoveAsk) -> Result<MoveD
             if found.is_empty() && series.is_none() {
                 return Err(Failure::NotFound);
             }
-            let names: HashMap<String, String> = libraries
+            let series_size = match &series {
+                Some(s) => c.books(s.id)?.iter().map(|b| b.size).sum(),
+                None => 0,
+            };
+            // Where it is now: the series moved, or the first book's.
+            let here_path = series
+                .as_ref()
+                .map(|s| s.path.clone())
+                .or_else(|| found.first().map(|b| b.4.clone()))
+                .unwrap_or_default();
+            let here_ids: Vec<i64> = match &series {
+                Some(s) => vec![s.id],
+                None => found.iter().map(|b| b.3).collect(),
+            };
+            let (here_lib, here_collection, here_name) = split_series_path(&here_path);
+            let places: Vec<Place> = all
                 .iter()
-                .map(|l| (l.folder.clone(), l.name.clone()))
-                .collect();
-            let mut targets: Vec<(i64, String, String)> = c
-                .series()?
-                .into_iter()
-                .filter(|s| !s.path.starts_with('\0'))
-                .filter(|s| {
-                    names.contains_key(library_of(&s.path))
-                        && may_organise(&viewer, library_of(&s.path))
-                })
-                .filter(|s| c.first_book(s.id).ok().flatten().is_some())
-                .map(|s| {
-                    let l = names.get(library_of(&s.path)).cloned().unwrap_or_default();
-                    (s.id, s.name, l)
+                .filter(|l| may_organise(&viewer, &l.folder))
+                .map(|l| Place {
+                    folder: l.folder.clone(),
+                    name: l.name.clone(),
+                    colour: l.colour.1,
                 })
                 .collect();
-            targets.sort_by(|a, b| crate::natsort::compare_paths(&a.1, &b.1));
+            let library = library
+                .filter(|l| {
+                    places.iter().any(|p| &p.folder == l)
+                        || (owner_of(l) == Some(viewer.name.as_str())
+                            && !viewer.owners.contains_key(l.as_str())
+                            && viewer.role >= Role::User)
+                })
+                .unwrap_or_else(|| here_lib.to_owned());
+            let lib = all.iter().find(|l| l.folder == library);
+            let kind = lib.map_or(crate::libraries::Kind::Manga, |l| l.kind);
+            let colour = lib.map_or("var(--accent)", |l| l.colour.1);
+            let collections: Vec<String> =
+                c.collections(&library)?.into_iter().map(|x| x.0).collect();
+            let collection = collection.unwrap_or_else(|| {
+                if library == here_lib {
+                    here_collection.to_owned()
+                } else {
+                    String::new()
+                }
+            });
+            let name = if name.is_empty() && series.is_some() {
+                here_name.to_owned()
+            } else {
+                name
+            };
+            // The series listed: those matching what was typed, anywhere in
+            // the library, else the collection's.
+            let chosen = to.or(into);
+            let mut targets = Vec::new();
+            let mut more = 0;
+            let mut target_name = None;
+            for (s, n) in c.series_in_library(&library)? {
+                if s.path.starts_with('\0') {
+                    continue;
+                }
+                if Some(s.id) == chosen {
+                    target_name = Some(s.name.clone());
+                }
+                let (_, coll, _) = split_series_path(&s.path);
+                let fits = if query.is_empty() {
+                    coll == collection
+                } else {
+                    s.name.to_lowercase().contains(&query)
+                };
+                if !fits && Some(s.id) != chosen {
+                    continue;
+                }
+                if targets.len() >= TARGETS_SHOWN && Some(s.id) != chosen {
+                    more += 1;
+                    continue;
+                }
+                targets.push(Target {
+                    id: s.id,
+                    here: here_ids.contains(&s.id),
+                    collection: if query.is_empty() {
+                        String::new()
+                    } else {
+                        coll.to_owned()
+                    },
+                    name: s.name,
+                    books: n,
+                    colour,
+                });
+            }
             // The destination must be somewhere the viewer may organise.
             for id in to.into_iter().chain(into) {
                 let t = c.series_by_id(id)?.ok_or(Failure::NotFound)?;
                 if !viewer.sees(&t.path) || !may_organise(&viewer, library_of(&t.path)) {
                     return Err(refuse(&viewer));
                 }
+                if target_name.is_none() {
+                    target_name = Some(t.name);
+                }
             }
-            if let Some((_, p)) = &change
+            // A series with nothing asked yet: where it is, as the plan's
+            // starting point.
+            if series.is_some() && ask_change.is_none() {
+                ask_change = Some((
+                    "series",
+                    json!({ "series": series.as_ref().map(|s| s.id), "library": library, "collection": collection, "name": name }),
+                ));
+            }
+            if let Some((_, p)) = &ask_change
                 && let Some(l) = p
                     .get("library")
                     .or_else(|| p.get("to").and_then(|t| t.get("library")))
@@ -600,23 +696,172 @@ async fn move_data(state: &AppState, me: &Viewer, ask: &MoveAsk) -> Result<MoveD
                 let new_own = !viewer.owners.contains_key(l)
                     && owner_of(l) == Some(viewer.name.as_str())
                     && viewer.role >= Role::User;
-                if !names.contains_key(l) && !new_own {
+                if !all.iter().any(|x| x.folder == l) && !new_own {
                     return Err(Failure::NotFound);
                 }
                 if !new_own && !may_organise(&viewer, l) {
                     return Err(refuse(&viewer));
                 }
             }
-            let plan = change.map(|(kind, p)| organise::plan(c, kind, &p));
+            let plan = ask_change.map(|(kind, p)| organise::plan(c, kind, &p));
             Ok(MoveData {
-                libraries,
                 books: found,
                 series,
+                series_size,
+                places,
+                library,
+                kind,
+                collections,
+                collection,
+                name,
                 targets,
+                more,
+                target_name,
                 plan,
             })
         })
         .await
+}
+
+/// `A, B and C`.
+fn and_list(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// "volume", "chapter", or the library's word for a book, when every book
+/// moved is one.
+fn book_word(d: &MoveData) -> (&'static str, &'static str) {
+    let all = |p: &str| !d.books.is_empty() && d.books.iter().all(|b| b.2.starts_with(p));
+    if all("Volume ") {
+        ("volume", "volumes")
+    } else if all("Chapter ") {
+        ("chapter", "chapters")
+    } else {
+        d.kind.words().book
+    }
+}
+
+fn move_html(me: &Viewer, ask: &MoveAsk, d: &MoveData, error: Option<&str>) -> String {
+    use crate::ui::organise::{MovePage, PlanRow, move_page};
+    let word = book_word(d);
+    let (heading, sub, back) = match &d.series {
+        Some(s) => {
+            let (lib, coll, _) = split_series_path(&s.path);
+            let lib = d
+                .places
+                .iter()
+                .find(|p| p.folder == lib)
+                .map_or(lib.to_owned(), |p| p.name.clone());
+            (
+                format!("Move or rename {}", s.name),
+                if coll.is_empty() {
+                    lib
+                } else {
+                    format!("{lib} / {coll}")
+                },
+                (format!("/s/{}", s.id), s.name.clone()),
+            )
+        }
+        None => {
+            let series_name = d.books[0]
+                .4
+                .rsplit('/')
+                .next()
+                .unwrap_or_default()
+                .to_owned();
+            let labels: Vec<String> = d.books.iter().map(|b| b.2.clone()).collect();
+            let sub = if labels
+                .iter()
+                .all(|l| l.starts_with("Volume ") || l.starts_with("Chapter "))
+                && labels.len() > 1
+            {
+                let w = if labels[0].starts_with("Volume ") {
+                    "Volumes"
+                } else {
+                    "Chapters"
+                };
+                let nums: Vec<String> = labels
+                    .iter()
+                    .map(|l| l.split_once(' ').map_or(l.clone(), |x| x.1.to_owned()))
+                    .collect();
+                format!("{w} {} of {series_name}", and_list(&nums))
+            } else {
+                format!(
+                    "{} of {series_name}",
+                    list_names(&labels.iter().map(String::as_str).collect::<Vec<_>>())
+                )
+            };
+            (
+                format!(
+                    "Move {}",
+                    crate::ui::library::plural(d.books.len() as i64, word)
+                ),
+                sub,
+                (format!("/s/{}?select", d.books[0].3), series_name),
+            )
+        }
+    };
+    let rows: Vec<PlanRow> = match &d.plan {
+        Some(Ok(p)) => p
+            .steps
+            .iter()
+            .map(|s| PlanRow {
+                book: s.book,
+                from: s.from.clone(),
+                to: s.to.clone(),
+                clash: s.clash,
+                skip: s.skip,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    let plan = match &d.plan {
+        Some(Ok(_)) => Some(Ok(&rows[..])),
+        Some(Err(e)) => Some(Err(e.as_str())),
+        None => None,
+    };
+    let size = match &d.series {
+        Some(_) => d.series_size,
+        None => d
+            .books
+            .iter()
+            .filter(|b| !ask.skip.contains(&b.0))
+            .map(|b| b.5)
+            .sum(),
+    };
+    let ids: Vec<i64> = d.books.iter().map(|b| b.0).collect();
+    move_page(&MovePage {
+        theme: me.theme,
+        follow: me.follow,
+        back: (&back.0, &back.1),
+        heading: &heading,
+        sub: &sub,
+        series: d.series.as_ref().map(|s| s.id),
+        books: &ids,
+        word,
+        places: &d.places,
+        library: &d.library,
+        collections: &d.collections,
+        collection: &d.collection,
+        name: &d.name,
+        query: &ask.query,
+        targets: &d.targets,
+        more: d.more,
+        to: if d.series.is_some() {
+            ask.into
+        } else {
+            ask.to.filter(|_| !ask.new)
+        },
+        new: ask.new,
+        plan,
+        size,
+        error,
+    })
+    .into_string()
 }
 
 /// `GET /move`: where to, then the plan as a dry run.
@@ -628,7 +873,7 @@ pub async fn move_page(
     let get = |k: &str| query_all(q.as_deref(), k);
     let ask = MoveAsk::from(&get);
     let d = move_data(&state, &me, &ask).await?;
-    Ok(Html(move_html(&me, &ask, &d)).into_response())
+    Ok(Html(move_html(&me, &ask, &d, None)).into_response())
 }
 
 /// `POST /move`: carries out the plan.
@@ -642,16 +887,16 @@ pub async fn move_apply(
     let ask = MoveAsk::from(&get);
     let d = move_data(&state, &me, &ask).await?;
     let Some((kind, payload)) = ask.change() else {
-        return Ok(see_other(&format!("/move?{}", ask.query())));
+        let mut q: Vec<String> = ask.books.iter().map(|b| format!("b={b}")).collect();
+        if let Some(s) = ask.series {
+            q.push(format!("s={s}"));
+        }
+        return Ok(see_other(&format!("/move?{}", q.join("&"))));
     };
     if let Some(Err(e)) = &d.plan {
         return Ok((
             StatusCode::BAD_REQUEST,
-            Html(move_html(&me, &ask, &d).replacen(
-                "<main>",
-                &format!("<main><p class=\"note err\">{}</p>", escape(e)),
-                1,
-            )),
+            Html(move_html(&me, &ask, &d, Some(e))),
         )
             .into_response());
     }
@@ -660,17 +905,12 @@ pub async fn move_apply(
         (None, 1) => d.books[0].1.clone(),
         (None, n) => format!(
             "{n} books of {}",
-            d.books[0].3.rsplit('/').next().unwrap_or_default()
+            d.books[0].4.rsplit('/').next().unwrap_or_default()
         ),
     };
-    let target_name = |id: i64| {
-        d.targets
-            .iter()
-            .find(|t| t.0 == id)
-            .map_or(String::new(), |t| t.1.clone())
-    };
+    let target = d.target_name.clone().unwrap_or_default();
     let title = match kind {
-        "merge" => format!("Merge {what} into {}", target_name(ask.into.unwrap_or(0))),
+        "merge" => format!("Merge {what} into {target}"),
         "series" => {
             let from = d
                 .series
@@ -681,7 +921,7 @@ pub async fn move_apply(
                 "Move {from} → {}",
                 [
                     ask.library.as_deref().unwrap_or(""),
-                    &ask.collection,
+                    ask.collection.as_deref().unwrap_or(""),
                     &ask.name
                 ]
                 .iter()
@@ -691,8 +931,8 @@ pub async fn move_apply(
                 .join("/")
             )
         }
-        _ => match ask.to {
-            Some(id) => format!("Move {what} to {}", target_name(id)),
+        _ => match ask.to.filter(|_| !ask.new) {
+            Some(_) => format!("Move {what} to {target}"),
             None => format!("Move {what} to a new series, {}", ask.name),
         },
     };
@@ -715,180 +955,15 @@ pub async fn move_apply(
     Ok(back_to(&back, op))
 }
 
-fn move_html(me: &Viewer, ask: &MoveAsk, d: &MoveData) -> String {
-    let mut m = String::new();
-    let what = match (&d.series, d.books.len()) {
-        (Some(s), _) => format!("the series {}", s.name),
-        (None, 1) => d.books[0].1.clone(),
-        (None, n) => format!("{n} books"),
-    };
-    let _ = write!(
-        m,
-        "<div class=toolbar><h1>move · <b>{}</b></h1></div><div class=pair>",
-        escape(&what)
-    );
-    let hidden = |m: &mut String| {
-        for b in &ask.books {
-            let _ = write!(m, "<input type=hidden name=b value={b}>");
-        }
-        if let Some(s) = ask.series {
-            let _ = write!(m, "<input type=hidden name=s value={s}>");
-        }
-    };
-    let library_select = |m: &mut String, chosen: Option<&str>| {
-        m.push_str("<label>library<select name=l>");
-        for l in &d.libraries {
-            let _ = write!(
-                m,
-                "<option value=\"{}\"{}>{}</option>",
-                escape(&l.folder),
-                if chosen == Some(l.folder.as_str()) {
-                    " selected"
-                } else {
-                    ""
-                },
-                escape(&l.name)
-            );
-        }
-        m.push_str("</select></label>");
-    };
-    let series_select = |m: &mut String, name: &str, label: &str, chosen: Option<i64>| {
-        let _ = write!(m, "<label>{label}<select name={name}>");
-        for (id, n, l) in &d.targets {
-            if d.series.as_ref().is_some_and(|s| s.id == *id) {
-                continue;
-            }
-            let _ = write!(
-                m,
-                "<option value={id}{}>{} · {}</option>",
-                if chosen == Some(*id) { " selected" } else { "" },
-                escape(n),
-                escape(l)
-            );
-        }
-        m.push_str("</select></label>");
-    };
-    if let Some(s) = &d.series {
-        let lib = library_of(&s.path);
-        let rest = s
-            .path
-            .strip_prefix(lib)
-            .map(|r| r.trim_start_matches('/'))
-            .unwrap_or(&s.path);
-        let (collection, name) = rest.rsplit_once('/').unwrap_or(("", rest));
-        m.push_str("<form class=\"box form\" method=get><h2>move or rename the folder</h2>");
-        hidden(&mut m);
-        library_select(&mut m, Some(ask.library.as_deref().unwrap_or(lib)));
-        let _ = write!(
-            m,
-            "<label>collection<input name=c value=\"{}\" placeholder=\"none\"><small>A folder of series inside the library, or nothing.</small></label>\
-             <label>name<input name=name value=\"{}\" required></label>\
-             <button class=btn type=submit>show the plan</button></form>",
-            escape(if ask.library.is_some() {
-                &ask.collection
-            } else {
-                collection
-            }),
-            escape(if ask.name.is_empty() { name } else { &ask.name })
-        );
-        m.push_str("<form class=\"box form\" method=get><h2>or merge it into</h2>");
-        hidden(&mut m);
-        series_select(&mut m, "into", "series", ask.into);
-        m.push_str("<button class=btn type=submit>show the plan</button><small>Its books join that series' folder; its own folder goes if nothing else is left in it.</small></form>");
-    } else {
-        m.push_str("<form class=\"box form\" method=get><h2>to a series</h2>");
-        hidden(&mut m);
-        series_select(&mut m, "to", "series", ask.to);
-        m.push_str("<button class=btn type=submit>show the plan</button></form>");
-        m.push_str("<form class=\"box form\" method=get><h2>or a new series</h2>");
-        hidden(&mut m);
-        library_select(&mut m, ask.library.as_deref());
-        let _ = write!(
-            m,
-            "<label>collection<input name=c value=\"{}\" placeholder=\"none\"></label>\
-             <label>name<input name=name value=\"{}\" required></label>\
-             <button class=btn type=submit>show the plan</button></form>",
-            escape(&ask.collection),
-            escape(&ask.name)
-        );
-    }
-    m.push_str("</div>");
-    match &d.plan {
-        None => m.push_str(
-            "<p class=hint>Pick where they go: the plan, a dry run, shows every file's old and new place \
-             before anything changes.</p>",
-        ),
-        Some(Err(e)) => {
-            let _ = write!(m, "<p class=\"note err\">{}</p>", escape(e));
-        }
-        Some(Ok(plan)) => {
-            let clashes = plan.steps.iter().filter(|s| s.clash).count();
-            let _ = write!(
-                m,
-                "<h2 class=section-h>plan · dry run · {} to move{}</h2><form method=post action=/move>",
-                plan.steps.len(),
-                if clashes > 0 { format!(" · {clashes} name taken") } else { String::new() }
-            );
-            hidden(&mut m);
-            if let Some(l) = &ask.library {
-                let _ = write!(
-                    m,
-                    "<input type=hidden name=l value=\"{}\"><input type=hidden name=c value=\"{}\"><input type=hidden name=name value=\"{}\">",
-                    escape(l),
-                    escape(&ask.collection),
-                    escape(&ask.name)
-                );
-            }
-            for (k, v) in [("to", ask.to), ("into", ask.into)] {
-                if let Some(v) = v {
-                    let _ = write!(m, "<input type=hidden name={k} value={v}>");
-                }
-            }
-            m.push_str("<table class=plan><tbody>");
-            if plan.steps.is_empty() {
-                m.push_str("<tr><td>Nothing to move: they are there already.</td></tr>");
-            }
-            for (i, s) in plan.steps.iter().enumerate() {
-                let _ = write!(
-                    m,
-                    "<tr{}><td>{}</td><td><div class=from>{}</div><div class=to>{}</div>{}</td><td>",
-                    if s.clash { " class=warn" } else { "" },
-                    i + 1,
-                    escape(&s.from),
-                    escape(&s.to),
-                    if s.clash {
-                        "<div class=hint>That name is taken there: “(2)” is added.</div>"
-                    } else {
-                        ""
-                    }
-                );
-                match (s.clash, s.book) {
-                    (true, Some(b)) => {
-                        let _ = write!(m, "<label class=hint><input type=checkbox name=skip value={b}> skip</label>");
-                    }
-                    _ => m.push_str(if s.folder { "folder" } else { "move" }),
-                }
-            }
-            m.push_str(
-                "</tbody></table><div class=actbar><button class=\"btn primary\" type=submit>apply</button>\
-                 <a class=btn href=/>cancel</a><span class=hint>Each book keeps its id, reading positions, \
-                 edits and date added. A short plan applies at once; a long one runs as a job you can pause. \
-                 Undo puts everything back.</span></div></form>",
-            );
-        }
-    }
-    let me2 = me.me();
-    shell("Move", &d.libraries, &here(&me2, "library"), &m)
-}
-
 // Details.
 
 /// The edited fields, as the form names them.
-const TEXT_FIELDS: [(&str, &str); 4] = [
+const TEXT_FIELDS: [(&str, &str); 5] = [
     ("title", "title"),
     ("summary", "summary"),
     ("number", "number"),
     ("year", "year"),
+    ("language", "language"),
 ];
 const LIST_FIELDS: [(&str, &str); 4] = [
     ("authors", "authors"),
@@ -907,6 +982,7 @@ fn form_values(d: &crate::catalog::StoredDetails) -> HashMap<&'static str, Strin
         d.number.map(|n| n.to_string()).unwrap_or_default(),
     );
     v.insert("year", d.year.map(|n| n.to_string()).unwrap_or_default());
+    v.insert("language", d.language.clone());
     v.insert("kind", d.kind.clone().unwrap_or_default());
     v.insert("direction", d.direction.clone().unwrap_or_default());
     v.insert(
@@ -923,11 +999,12 @@ fn form_values(d: &crate::catalog::StoredDetails) -> HashMap<&'static str, Strin
 }
 
 struct DetailsData {
-    libraries: Vec<Library>,
-    /// (id, name, page count, series id)
-    books: Vec<(i64, String, i64, i64)>,
-    /// Per field: the value all books share, or `None` (mixed).
-    values: HashMap<&'static str, Option<String>>,
+    books: Vec<crate::ui::organise::DetailBook>,
+    /// The first book's series: (id, name).
+    series: (i64, String),
+    /// Per field: the value all books share, or `None` (mixed), and the
+    /// values each has.
+    values: HashMap<&'static str, (Option<String>, Vec<String>)>,
     /// The first book's first pages, for the cover picker: (number, url).
     pages: Vec<(i64, String)>,
 }
@@ -940,9 +1017,9 @@ async fn details_data(
     let viewer = me.clone();
     state
         .query(move |c| {
-            let libraries = libraries(c, &viewer)?;
             let mut found = Vec::new();
-            let mut values: HashMap<&'static str, Option<String>> = HashMap::new();
+            let mut values: HashMap<&'static str, (Option<String>, Vec<String>)> = HashMap::new();
+            let mut series = None;
             for (i, id) in books.iter().enumerate() {
                 let book = c.book(*id)?.ok_or(Failure::NotFound)?;
                 let s = c.series_by_id(book.series_id)?.ok_or(Failure::NotFound)?;
@@ -954,20 +1031,59 @@ async fn details_data(
                 }
                 let d = c.details(&book.path)?.unwrap_or_default();
                 for (k, v) in form_values(&d) {
+                    let e = values.entry(k).or_insert((None, Vec::new()));
                     if i == 0 {
-                        values.insert(k, Some(v));
-                    } else if values.get(k).and_then(|x| x.as_ref()) != Some(&v) {
-                        values.insert(k, None);
+                        e.0 = Some(v.clone());
+                    } else if e.0.as_ref() != Some(&v) {
+                        e.0 = None;
                     }
+                    e.1.push(v);
                 }
-                found.push((book.id, book.name, book.page_count, book.series_id));
+                let label = crate::ui::library::book_label(&book.name, d.number, d.kind.as_deref());
+                let cover =
+                    c.book_cover(book.id, crate::html::COVER_WIDTH, crate::variants::VERSION)?;
+                let url = cover.as_ref().map(|cv| {
+                    let has = |f: &str| cv.variant_formats.iter().any(|x| x == f);
+                    if has("webp") {
+                        crate::variants::url(
+                            &cv.hash,
+                            crate::html::COVER_WIDTH,
+                            crate::variants::Format::Webp,
+                        )
+                    } else if has("jpg") || has("jpeg") {
+                        crate::variants::url(
+                            &cv.hash,
+                            crate::html::COVER_WIDTH,
+                            crate::variants::Format::Jpeg,
+                        )
+                    } else {
+                        format!("/p/{}.{}", cv.hash.to_hex(), cv.format)
+                    }
+                });
+                let format = if book.photos {
+                    "photo folder".to_owned()
+                } else {
+                    book.path
+                        .rsplit_once('.')
+                        .map_or(String::new(), |(_, e)| format!(".{}", e.to_lowercase()))
+                };
+                series.get_or_insert((s.id, s.name.clone()));
+                found.push(crate::ui::organise::DetailBook {
+                    id: book.id,
+                    label,
+                    cover: url,
+                    colour: cover.and_then(|cv| cv.colour),
+                    pages: book.page_count,
+                    size: book.size,
+                    format,
+                });
             }
-            if found.is_empty() {
+            let Some(series) = series else {
                 return Err(Failure::NotFound);
-            }
+            };
             let mut pages = Vec::new();
             if found.len() == 1 {
-                for p in c.pages(found[0].0)?.into_iter().take(12) {
+                for p in c.pages(found[0].id)?.into_iter().take(24) {
                     let url = match c
                         .variants_of(&p.hash)?
                         .iter()
@@ -979,12 +1095,12 @@ async fn details_data(
                         },
                         None => crate::html::page_url(&p),
                     };
-                    pages.push((p.number, url));
+                    pages.push((p.number + 1, url));
                 }
             }
             Ok(DetailsData {
-                libraries,
                 books: found,
+                series,
                 values,
                 pages,
             })
@@ -1003,131 +1119,71 @@ pub async fn details_page(
 }
 
 fn details_html(me: &Viewer, d: &DetailsData) -> String {
+    use crate::ui::organise::{DetailField, DetailsPage, details_page};
     let many = d.books.len() > 1;
-    let mut m = String::new();
-    let _ = write!(
-        m,
-        "<div class=toolbar><h1>details · <b>{}</b></h1>{}</div><form method=post action=/details>",
-        escape(&if many {
-            format!("{} books", d.books.len())
-        } else {
-            d.books[0].1.clone()
-        }),
-        if many {
-            "<span class=hint>several books: a field shown as “mixed” keeps each book's own unless you type in it</span>"
-        } else {
-            ""
-        }
-    );
-    for b in &d.books {
-        let _ = write!(m, "<input type=hidden name=b value={}>", b.0);
-    }
-    let value = |k: &str| d.values.get(k).cloned().flatten();
-    let input = |m: &mut String, k: &str, label: &str, extra: &str| {
-        let v = value(k);
-        let _ = write!(
-            m,
-            "<label>{label}<input name={k} value=\"{}\"{}{extra}><input type=hidden name=was_{k} value=\"{}\"></label>",
-            escape(v.as_deref().unwrap_or_default()),
-            if v.is_none() {
-                " placeholder=mixed"
-            } else {
-                ""
-            },
-            escape(v.as_deref().unwrap_or("\u{1}mixed"))
-        );
+    // What each book has, when they differ: "EN, empty, EN".
+    let mixed: HashMap<&str, String> = d
+        .values
+        .iter()
+        .map(|(k, (_, all))| {
+            let shown: Vec<&str> = all
+                .iter()
+                .take(6)
+                .map(|v| if v.is_empty() { "empty" } else { v.as_str() })
+                .collect();
+            let sep = if *k == "number" { " · " } else { "; " };
+            (*k, shown.join(sep))
+        })
+        .collect();
+    let field = |name: &'static str, label: &'static str| DetailField {
+        name,
+        label,
+        value: d.values.get(name).and_then(|v| v.0.clone()),
+        mixed: mixed.get(name).map_or("", String::as_str),
     };
-    m.push_str("<div class=pair><section class=\"box form\"><h2>book</h2>");
-    input(&mut m, "title", "title", "");
-    m.push_str("<div class=row>");
-    input(&mut m, "number", "number", " size=6");
-    input(&mut m, "year", "year", " size=6 inputmode=numeric");
-    for (k, label, options) in [
-        (
-            "kind",
-            "kind",
-            &[("", "—"), ("volume", "volume"), ("chapter", "chapter")][..],
-        ),
-        (
-            "direction",
-            "direction",
-            &[
-                ("", "from the library"),
-                ("rtl", "right to left"),
-                ("ltr", "left to right"),
-            ][..],
-        ),
-    ] {
-        let v = value(k);
-        let _ = write!(m, "<label>{label}<select name={k}>");
-        if v.is_none() {
-            m.push_str("<option value=\"\u{1}mixed\" selected>mixed</option>");
-        }
-        for (val, text) in options {
-            let _ = write!(
-                m,
-                "<option value=\"{val}\"{}>{text}</option>",
-                if v.as_deref() == Some(*val) {
-                    " selected"
-                } else {
-                    ""
-                }
-            );
-        }
-        let _ = write!(
-            m,
-            "</select><input type=hidden name=was_{k} value=\"{}\"></label>",
-            escape(v.as_deref().unwrap_or("\u{1}mixed"))
-        );
-    }
-    let summary = value("summary");
-    let _ = write!(
-        m,
-        "</div><label>summary<textarea name=summary{}>{}</textarea><input type=hidden name=was_summary value=\"{}\"></label></section>",
-        if summary.is_none() {
-            " placeholder=mixed"
-        } else {
-            ""
-        },
-        escape(summary.as_deref().unwrap_or_default()),
-        escape(summary.as_deref().unwrap_or("\u{1}mixed"))
-    );
-    m.push_str("<section class=\"box form\"><h2>people and tags</h2>");
-    for (k, label) in LIST_FIELDS {
-        input(&mut m, k, label, "");
-    }
-    m.push_str("<small>Separate names with commas.</small></section></div>");
-    if !d.pages.is_empty() {
-        let cover = value("cover")
-            .and_then(|c| c.parse::<i64>().ok())
-            .unwrap_or(1);
-        m.push_str("<section class=box><h2>cover</h2><div class=covers>");
-        for (n, url) in &d.pages {
-            let _ = write!(
-                m,
-                "<label><input type=radio name=cover value={}{}><div class=cover><img src=\"{url}\" alt=\"page {}\" loading=lazy></div></label>",
-                n + 1,
-                if n + 1 == cover { " checked" } else { "" },
-                n + 1
-            );
-        }
-        let _ = write!(
-            m,
-            "</div><input type=hidden name=was_cover value={cover}></section>"
-        );
-    }
-    let back = format!("/s/{}", d.books[0].3);
-    let _ = write!(
-        m,
-        "<div class=actbar><button class=\"btn primary\" type=submit>save</button>\
-         <a class=btn href=\"{back}\">cancel</a></div></form>\
-         <div class=status><p>Saved in the catalogue at once: every page shows it. {} own bytes are \
-         never rewritten; a takeout writes {} details into its <code>metadata.json</code>.</p></div>",
-        if many { "The books'" } else { "The book's" },
-        if many { "their" } else { "its" }
-    );
-    let me2 = me.me();
-    shell("Details", &d.libraries, &here(&me2, "library"), &m)
+    let fields = [
+        field("title", "Title"),
+        field("number", "Number"),
+        field("kind", "Kind"),
+        field("authors", "Authors"),
+        field("publishers", "Circle or publisher"),
+        field("language", "Language"),
+        field("genres", "Genres"),
+        field("tags", "Tags"),
+        field("summary", "Summary"),
+        field("year", "Released"),
+        field("direction", "Reading direction"),
+    ];
+    let heading = if many {
+        format!(
+            "Details · {}",
+            crate::html::plural(d.books.len() as i64, "book", "books")
+        )
+    } else {
+        format!("Details · {}", d.books[0].label)
+    };
+    let labels: Vec<&str> = d.books.iter().map(|b| b.label.as_str()).collect();
+    let sub = format!("{}, {}", d.series.1, list_names(&labels));
+    let cover = d
+        .values
+        .get("cover")
+        .and_then(|v| v.0.as_ref())
+        .and_then(|c| c.parse::<i64>().ok())
+        .unwrap_or(1);
+    let back = format!("/s/{}", d.series.0);
+    details_page(&DetailsPage {
+        theme: me.theme,
+        follow: me.follow,
+        back: (&back, &d.series.1),
+        heading: &heading,
+        sub: &sub,
+        books: &d.books,
+        series: &d.series.1,
+        fields: &fields,
+        pages: &d.pages,
+        cover,
+    })
+    .into_string()
 }
 
 /// `POST /details`: the fields changed (compared with `was_<field>`).
@@ -1199,18 +1255,19 @@ pub async fn details_save(
             set.insert(k.to_owned(), json!(names));
         }
     }
+    let back = format!("/s/{}", d.series.0);
     if set.is_empty() {
-        return Ok(see_other(&format!("/s/{}", d.books[0].3)));
+        return Ok(see_other(&back));
     }
     let what = if d.books.len() == 1 {
-        d.books[0].1.clone()
+        d.books[0].label.clone()
     } else {
         format!("{} books", d.books.len())
     };
     let title = format!("Details of {what}");
     let payload = json!({ "books": books, "set": set });
     let (op, _) = queue(&state, &me, "details", payload, title).await?;
-    Ok(back_to(&format!("/s/{}", d.books[0].3), op))
+    Ok(back_to(&back, op))
 }
 
 // The trash.
@@ -1649,18 +1706,6 @@ impl http_body::Body for Stream {
             .poll_recv(cx)
             .map(|b| b.map(|b| Ok(http_body::Frame::data(b))))
     }
-}
-
-/// The curator pages' script: the jobs page live, selection by runs.
-pub const CURATOR_JS: &str = include_str!("../assets/curator/curator.js");
-
-static CURATOR_JS_URL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    let hex = blake3::hash(CURATOR_JS.as_bytes()).to_hex();
-    format!("/a/curator.{}.js", &hex[..16])
-});
-
-pub fn curator_js_url() -> &'static str {
-    &CURATOR_JS_URL
 }
 
 #[cfg(test)]

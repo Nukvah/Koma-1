@@ -17,7 +17,6 @@
 //! consistent; until that task ends, the upload answers 409 "busy".
 
 use std::collections::HashSet;
-use std::fmt::Write as _;
 use std::io::{self, Read};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -36,7 +35,6 @@ use crate::auth::Viewer;
 use crate::catalog::{Catalog, Series};
 use crate::curate::may_organise;
 use crate::drops::{self, Known, Place, Target};
-use crate::html::escape;
 use crate::libraries::{Kind as LibraryKind, Library, library_of};
 use crate::serve::{AppState, Failure};
 use crate::staging::{Error, Kind, Staging, Upload};
@@ -617,36 +615,15 @@ pub async fn commit(
 
 // ---- the pages
 
-/// The add-files page's script: reading a drop, the review sheet, sending.
-pub const UPLOAD_JS: &str = include_str!("../assets/curator/upload.js");
-
-static UPLOAD_JS_URL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    let hex = blake3::hash(UPLOAD_JS.as_bytes()).to_hex();
-    format!("/a/upload.{}.js", &hex[..16])
-});
-
-pub fn upload_js_url() -> &'static str {
-    &UPLOAD_JS_URL
-}
-
-fn page(me: &Viewer, libraries: &[Library], title: &str, main: &str) -> String {
-    let me2 = me.me();
-    crate::html::shell(
-        title,
-        libraries,
-        &crate::curate::here(&me2, "add files"),
-        main,
-    )
-}
-
 /// `GET /add?l=<library>[&c=<collection>]` or `/add?s=<series>`: the drop
-/// zone, and the review sheet the script fills. Without a target, the
-/// libraries the viewer may add to.
+/// zone, and the review the script fills. Without a target, the libraries
+/// the viewer may add to.
 pub async fn add_page(
     State(state): State<AppState>,
     Extension(me): Extension<Viewer>,
     RawQuery(q): RawQuery,
 ) -> Result<Response, Failure> {
+    use crate::ui::organise::{AddPage, Place, add_page};
     let q = q.as_deref();
     let first = |k: &str| crate::curate::query_all(q, k).into_iter().next();
     let series_id = first("s").and_then(|s| s.parse::<i64>().ok());
@@ -684,23 +661,31 @@ pub async fn add_page(
         None => None,
     };
     let Some(lib) = lib else {
-        let mut m = String::from(
-            "<div class=toolbar><h1>add files</h1></div><p class=hint>Pick where they go: a library here, \
-             or a series from its page.</p><div class=row>",
-        );
-        for l in &mine {
-            let _ = write!(
-                m,
-                "<a class=btn href=\"/add?l={}\">~/{}</a>",
-                crate::libraries::encode_path_part(&l.folder),
-                escape(&l.name)
-            );
-        }
         if mine.is_empty() {
-            m.push_str("<p>There is no library you may add to.</p>");
+            return Err(crate::curate::refuse(&me));
         }
-        m.push_str("</div>");
-        return Ok(Html(page(&me, &libraries, "Add files", &m)).into_response());
+        let choices: Vec<Place> = mine
+            .iter()
+            .map(|l| Place {
+                folder: l.folder.clone(),
+                name: l.name.clone(),
+                colour: l.colour.1,
+            })
+            .collect();
+        let page = add_page(&AddPage {
+            theme: me.theme,
+            follow: me.follow,
+            back: ("/", "Library"),
+            to: "",
+            sub: "",
+            library: "",
+            library_name: "",
+            series: None,
+            collection: None,
+            cosplay: false,
+            choices: &choices,
+        });
+        return Ok(Html(page.into_string()).into_response());
     };
     if !may_organise(&me, &lib.folder) {
         return Err(crate::curate::refuse(&me));
@@ -710,38 +695,38 @@ pub async fn add_page(
         .then(|| first("c"))
         .flatten()
         .filter(|c| !c.is_empty());
-    let (to, extra) = match (&series, &collection) {
-        (Some(s), _) => (s.name.clone(), format!(" data-series={}", s.id)),
-        (None, Some(c)) => (
-            format!("{}/{c}", lib.name),
-            format!(" data-collection=\"{}\"", escape(c)),
+    let lib_url = lib.url();
+    let (to, sub, back) = match (&series, &collection) {
+        (Some(s), _) => (
+            s.name.clone(),
+            format!("Dropped on {}, in {}", s.name, lib.name),
+            format!("/s/{}", s.id),
         ),
-        (None, None) => (lib.name.clone(), String::new()),
+        (None, Some(c)) => (
+            c.clone(),
+            format!("Dropped on the collection {c}, in {}", lib.name),
+            format!("{lib_url}?c={}", crate::libraries::encode_path_part(c)),
+        ),
+        (None, None) => (
+            lib.name.clone(),
+            format!("Dropped on the {} library", lib.name),
+            lib_url.clone(),
+        ),
     };
-    let what = if lib.kind == LibraryKind::Cosplay {
-        "ZIP files and folders of photos, with their videos"
-    } else {
-        "CBZ, ZIP, CB7 and EPUB files, folders of images, or folders of all of these"
-    };
-    let m = format!(
-        "<div class=toolbar><h1>add to · <b>~/{}</b></h1></div>\
-         <div class=empty data-add data-library=\"{}\"{extra}>\
-         <strong>drop files or folders here</strong>\
-         <p>{what}. Nothing is sent until you have seen where each one goes.</p>\
-         <p><label class=btn for=files>choose files…</label> <label class=btn for=folder>choose a folder…</label>\
-         <input id=files type=file multiple hidden> <input id=folder type=file webkitdirectory hidden></p>\
-         <noscript><p class=pending>Adding files needs JavaScript: it reads the drop and sends it in pieces.</p></noscript>\
-         </div><div data-review></div>\
-         <p class=hint>What happened to each drop is kept in the <a href=/uploads>upload log</a>.</p>",
-        escape(&to),
-        escape(&lib.folder),
-    );
-    let s = page(&me, &libraries, &format!("Add to {to}"), &m).replacen(
-        "</head>",
-        &format!("<script defer src=\"{}\"></script></head>", upload_js_url()),
-        1,
-    );
-    Ok(Html(s).into_response())
+    let page = add_page(&AddPage {
+        theme: me.theme,
+        follow: me.follow,
+        back: (&back, &to),
+        to: &to,
+        sub: &sub,
+        library: &lib.folder,
+        library_name: &lib.name,
+        series: series.as_ref().map(|s| s.id),
+        collection: collection.as_deref(),
+        cosplay: lib.kind == LibraryKind::Cosplay,
+        choices: &[],
+    });
+    Ok(Html(page.into_string()).into_response())
 }
 
 /// `GET /uploads[?m=YYYY-MM]`: the upload log of a month. Each account sees

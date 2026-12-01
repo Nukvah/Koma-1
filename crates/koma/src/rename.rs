@@ -3,7 +3,6 @@
 //! fix-up queue of what cannot be named safely. See [`crate::naming`].
 
 use std::collections::HashSet;
-use std::fmt::Write;
 
 use axum::Extension;
 use axum::extract::{RawQuery, State};
@@ -12,10 +11,8 @@ use serde_json::json;
 
 use crate::auth::{Viewer, field, form, see_other};
 use crate::curate::{
-    all_ids, back_to, here, libraries, list_names, may_organise, query_all, query_ids, queue,
-    refuse,
+    all_ids, back_to, libraries, list_names, may_organise, query_all, query_ids, queue, refuse,
 };
-use crate::html::{escape, shell};
 use crate::libraries::{Kind as LibraryKind, Library, library_of};
 use crate::naming::{self, Row, Status};
 use crate::serve::{AppState, Failure};
@@ -55,13 +52,16 @@ async fn kept(state: &AppState) -> Result<HashSet<String>, Failure> {
 }
 
 /// A plan: its title, whether it is a cosplay library's tidy, the rows,
-/// and the libraries for the side panel.
+/// and where it goes back to.
 struct Plan {
     title: String,
     back: String,
+    /// What `back` is called.
+    back_name: String,
+    /// The library's name.
+    library_name: String,
     cosplay: bool,
     rows: Vec<Row>,
-    libraries: Vec<Library>,
 }
 
 async fn plan(state: &AppState, me: &Viewer, scope: Scope) -> Result<Plan, Failure> {
@@ -70,7 +70,7 @@ async fn plan(state: &AppState, me: &Viewer, scope: Scope) -> Result<Plan, Failu
     state
         .query(move |c| {
             let libraries = libraries(c, &viewer)?;
-            let (folder, title, back) = match &scope {
+            let (folder, title, back, back_name) = match &scope {
                 Scope::Series(id) => {
                     let s = c
                         .series_by_id(*id)?
@@ -80,6 +80,7 @@ async fn plan(state: &AppState, me: &Viewer, scope: Scope) -> Result<Plan, Failu
                         library_of(&s.path).to_owned(),
                         s.name.clone(),
                         format!("/s/{id}"),
+                        s.name.clone(),
                     )
                 }
                 Scope::Library(l) => {
@@ -87,7 +88,12 @@ async fn plan(state: &AppState, me: &Viewer, scope: Scope) -> Result<Plan, Failu
                         .iter()
                         .find(|x| &x.folder == l)
                         .ok_or(Failure::NotFound)?;
-                    (l.clone(), format!("all of {}", lib.name), lib.url())
+                    (
+                        l.clone(),
+                        format!("all of {}", lib.name),
+                        lib.url(),
+                        lib.name.clone(),
+                    )
                 }
             };
             if !may_organise(&viewer, &folder) {
@@ -120,12 +126,14 @@ async fn plan(state: &AppState, me: &Viewer, scope: Scope) -> Result<Plan, Failu
                     Scope::Library(l) => naming::library_rows(c, l, &kept)?,
                 }
             };
+            let library_name = lib.map_or(folder.clone(), |l| l.name.clone());
             Ok(Plan {
                 title,
                 back,
+                back_name,
+                library_name,
                 cosplay,
                 rows,
-                libraries,
             })
         })
         .await
@@ -137,114 +145,80 @@ pub async fn naming_page(
     Extension(me): Extension<Viewer>,
     RawQuery(q): RawQuery,
 ) -> Result<Response, Failure> {
+    use crate::ui::organise::{NameRow, NamingPage, naming_page};
     let get = |k: &str| query_all(q.as_deref(), k);
     let scope = Scope::from(&get).ok_or(Failure::NotFound)?;
     let p = plan(&state, &me, scope.clone()).await?;
-    let renames = p.rows.iter().filter(|r| r.status == Status::Rename).count();
-    let same = p.rows.iter().filter(|r| r.status == Status::Same).count();
-    let fixups = p.rows.len() - renames - same;
-    let mut m = String::new();
-    let _ = write!(
-        m,
-        "<div class=toolbar><h1>naming · <b>{}</b></h1><a href=\"{}\">back</a></div><div class=pair><section class=box>",
-        escape(&p.title),
-        escape(&p.back)
-    );
-    if p.cosplay {
-        m.push_str(
-            "<h2>a cosplay library · kept tidy by itself</h2><div class=status><p>After each scan the worker \
-             keeps every set in <code>Cosplayer / Set /</code> folders, keeping its own name, as a journaled \
-             change on <a href=/jobs>jobs</a> you can undo. Sets with no cosplayer in their name stay where \
-             they are, in the fix-up queue.</p></div>",
-        );
-    } else {
-        m.push_str(
-            "<h2>the name a book gets · manga and comics</h2><p><code>(Event) [Circle (Author)] Series - Ch. 003 [EN].cbz</code></p>\
-             <div class=status><p>Each part only when known: from the book's details (its metadata, your edits), else \
-             the series' other books. A volume is <code>Vol. 2</code>.</p><p>Numbers are padded to the series' largest: \
-             <code>Ch. 3</code> in a series that stops at 9, <code>Ch. 003</code> in one that reaches 120.</p>\
-             <p>Only the file name changes; the folder is the series. Everything Koma-1 reads from a name is in the new one.</p></div>",
-        );
-    }
-    let _ = write!(
-        m,
-        "</section><section class=box><h2>this plan</h2><div class=status><p><b>{renames}</b> to {} · {same} already right · \
-         <span class=pending>{fixups} for the fix-up queue</span></p><p>A dry run: nothing changes until it is applied. \
-         Applying it is one journaled change, with undo; books keep their ids, progress and edits.</p></div></section></div>",
-        if p.cosplay {
-            "tidy (by the worker, at its next scan)"
-        } else {
-            "rename"
+    fn row(r: &Row) -> NameRow<'_> {
+        NameRow {
+            book: r.book,
+            from: &r.from,
+            to: &r.to,
+            fixup: match &r.status {
+                Status::Fixup(why) => Some(why.as_str()),
+                _ => None,
+            },
         }
+    }
+    let renames: Vec<NameRow> = p
+        .rows
+        .iter()
+        .filter(|r| r.status == Status::Rename)
+        .map(row)
+        .collect();
+    let same: Vec<NameRow> = p
+        .rows
+        .iter()
+        .filter(|r| r.status == Status::Same)
+        .map(row)
+        .collect();
+    let fixups: Vec<NameRow> = p
+        .rows
+        .iter()
+        .filter(|r| matches!(r.status, Status::Fixup(_)))
+        .map(row)
+        .collect();
+    let widest = p
+        .rows
+        .iter()
+        .filter_map(|r| r.parts.number)
+        .fold(None, |m: Option<f64>, n| Some(m.map_or(n, |m| m.max(n))))
+        .map(|n| {
+            let n = n.trunc() as i64;
+            let digits = n.to_string().len();
+            format!(
+                "{n}, so {}",
+                match digits {
+                    1 => "one digit".to_owned(),
+                    2 => "two digits".to_owned(),
+                    3 => "three digits".to_owned(),
+                    d => format!("{d} digits"),
+                }
+            )
+        });
+    let sub = format!(
+        "{} · {}",
+        p.library_name,
+        crate::html::plural(p.rows.len() as i64, "book", "books")
     );
     let (key, value) = match &scope {
         Scope::Series(s) => ("s", s.to_string()),
         Scope::Library(l) => ("l", l.clone()),
     };
-    let _ = write!(
-        m,
-        "<h2 class=section-h>plan · dry run</h2><form method=post action=/naming>\
-         <input type=hidden name={key} value=\"{}\">",
-        escape(&value)
-    );
-    m.push_str("<div class=scroll><table class=plan><tbody>");
-    for r in &p.rows {
-        match &r.status {
-            Status::Same => {}
-            Status::Rename => {
-                let _ = write!(
-                    m,
-                    "<tr><td>{}</td><td><div class=from>{}</div><div class=to>{}</div></td><td></td></tr>",
-                    if p.cosplay {
-                        "<span class=hint>tidy</span>".to_owned()
-                    } else {
-                        format!(
-                            "<label class=hint><input type=checkbox name=b value={} checked> rename</label>",
-                            r.book
-                        )
-                    },
-                    escape(&r.from),
-                    escape(&r.to)
-                );
-            }
-            Status::Fixup(why) => {
-                let _ = write!(
-                    m,
-                    "<tr class=warn><td><span class=pending>fix-up</span></td><td><div class=to>{}</div><div class=hint>{}</div></td>\
-                     <td><a href=\"/fixup?b={}\">fix…</a></td></tr>",
-                    escape(&r.from),
-                    escape(why),
-                    r.book
-                );
-            }
-        }
-    }
-    if renames + fixups == 0 {
-        m.push_str("<tr><td>Every name is right already.</td></tr>");
-    }
-    m.push_str("</tbody></table></div>");
-    if !p.cosplay && renames > 0 {
-        let _ = write!(
-            m,
-            "<div class=actbar><button class=\"btn primary\" type=submit>rename {renames}</button>"
-        );
-    } else {
-        m.push_str("<div class=actbar>");
-    }
-    if fixups > 0 {
-        let _ = write!(
-            m,
-            "<a class=btn href=\"/fixup?{}\">fix-up queue · {fixups}</a>",
-            scope.query()
-        );
-    }
-    let _ = write!(
-        m,
-        "<a class=btn href=\"{}\">cancel</a></div></form>",
-        escape(&p.back)
-    );
-    let me2 = me.me();
-    Ok(Html(shell("Naming", &p.libraries, &here(&me2, "library"), &m)).into_response())
+    let page = naming_page(&NamingPage {
+        theme: me.theme,
+        follow: me.follow,
+        back: (&p.back, &p.back_name),
+        name: p.title.trim_start_matches("all of "),
+        sub: &sub,
+        scope: (key, &value),
+        cosplay: p.cosplay,
+        renames: &renames,
+        same: &same,
+        fixups: &fixups,
+        widest,
+    });
+    Ok(Html(page.into_string()).into_response())
 }
 
 /// `POST /naming`: renames the books ticked (`b`) of the plan of `s` or `l`.
@@ -282,20 +256,144 @@ pub async fn naming_apply(
     Ok(back_to(&p.back, op))
 }
 
-/// `GET /fixup` (`?b=`, `?s=` or `?l=` to narrow it): what cannot be named
-/// safely, in every library the viewer organises.
+/// A file of the fix-up queue as its card shows it.
+fn fix_card(
+    r: &Row,
+    names: &std::collections::HashMap<String, String>,
+) -> crate::ui::organise::FixCard {
+    use crate::ui::organise::{FixCard, Why};
+    let Status::Fixup(reason) = &r.status else {
+        unreachable!("only fix-ups are carded")
+    };
+    let why = Why::of(reason);
+    let file = r.from.rsplit('/').next().unwrap_or(&r.from);
+    let folder = r.from.rsplit_once('/').map_or("", |(d, _)| d);
+    let place = {
+        let lib = library_of(&r.from);
+        let lib_name = names.get(lib).cloned().unwrap_or_else(|| lib.to_owned());
+        let rest = folder
+            .strip_prefix(lib)
+            .unwrap_or(folder)
+            .trim_start_matches('/');
+        if rest.is_empty() {
+            lib_name
+        } else {
+            format!("{lib_name} / {}", rest.replace('/', " / "))
+        }
+    };
+    let (fields, will_be) = if r.cosplay {
+        let stem = if r.photos {
+            file
+        } else {
+            file.rsplit_once('.').map_or(file, |(s, _)| s)
+        };
+        let n = crate::names::cosplay_name(stem);
+        let who = if n.cosplayer.is_empty() {
+            "__".to_owned()
+        } else {
+            n.cosplayer.clone()
+        };
+        let set = if n.set.is_empty() {
+            "__".to_owned()
+        } else {
+            n.set.clone()
+        };
+        (
+            vec![
+                ("cosplayer", "Cosplayer", n.cosplayer),
+                ("set", "Set", n.set),
+                ("variant", "Variant", n.variant),
+                ("circle", "Circle", n.circle),
+            ],
+            format!("{who} / {set} / {file}"),
+        )
+    } else {
+        let p = &r.parts;
+        let kind = match p.kind {
+            Some(crate::names::Kind::Chapter) => "chapter",
+            Some(crate::names::Kind::Volume) => "volume",
+            None => "",
+        };
+        // The name it would get, the number shown missing as `__`.
+        const MISSING: f64 = 987_654_321.0;
+        let ext = if r.photos {
+            String::new()
+        } else {
+            file.rsplit_once('.')
+                .map_or(String::new(), |(_, e)| format!(".{}", e.to_lowercase()))
+        };
+        let will_be = match why {
+            Why::SameName => format!(
+                "{}  (2){ext}",
+                r.to.rsplit('/')
+                    .next()
+                    .unwrap_or(&r.to)
+                    .trim_end_matches(&ext)
+            ),
+            _ => {
+                let mut parts = p.clone();
+                if parts.number.is_none() {
+                    parts.number = Some(MISSING);
+                }
+                if parts.series.is_empty() {
+                    parts.series = "__".into();
+                }
+                let name = naming::build(&parts, naming::Widths::default());
+                format!("{}{ext}", name.replace("987654321", "__"))
+            }
+        };
+        (
+            vec![
+                ("series", "Series", p.series.clone()),
+                (
+                    "number",
+                    "Number",
+                    p.number.map(|n| n.to_string()).unwrap_or_default(),
+                ),
+                ("kind", "Kind", kind.to_owned()),
+                ("author", "Author", p.author.clone().unwrap_or_default()),
+                ("circle", "Circle", p.circle.clone().unwrap_or_default()),
+            ],
+            will_be.replace("  (2)", " (2)"),
+        )
+    };
+    FixCard {
+        book: r.book,
+        path: r.from.clone(),
+        place,
+        reason: reason.clone(),
+        why,
+        cosplay: r.cosplay,
+        fields,
+        will_be,
+    }
+}
+
+/// `GET /fixup` (`?b=`, `?s=` or `?l=` to narrow it, `why=` to filter):
+/// what cannot be named safely, in every library the viewer organises.
 pub async fn fixup_page(
     State(state): State<AppState>,
     Extension(me): Extension<Viewer>,
     RawQuery(q): RawQuery,
 ) -> Result<Response, Failure> {
+    use crate::ui::organise::{FixupPage, Why, fixup_page};
     let only: HashSet<i64> = query_ids(q.as_deref(), "b").into_iter().collect();
     let get = |k: &str| query_all(q.as_deref(), k);
     let scope = Scope::from(&get);
+    let want = get("why")
+        .into_iter()
+        .next()
+        .and_then(|w| Why::ALL.into_iter().find(|x| x.key() == w));
+    let done = get("done")
+        .into_iter()
+        .next()
+        .and_then(|d| d.parse::<i64>().ok());
     let kept = kept(&state).await?;
     let viewer = me.clone();
-    let (libraries, rows) = state
+    let scope2 = scope.clone();
+    let (libraries, rows, series_name) = state
         .query(move |c| {
+            let scope = scope2;
             let libraries = libraries(c, &viewer)?;
             let cosplay = naming::cosplay_libraries(c)?;
             let mut rows = Vec::new();
@@ -332,109 +430,63 @@ pub async fn fixup_page(
                 }
             }
             rows.retain(|r| matches!(r.status, Status::Fixup(_)));
+            let mut series_name = None;
             if let Some(Scope::Series(s)) = scope {
                 rows.retain(|r| r.series == s);
+                series_name = c.series_by_id(s)?.map(|s| s.name);
             }
             if !only.is_empty() {
                 rows.retain(|r| only.contains(&r.book));
             }
-            Ok((libraries, rows))
+            Ok((libraries, rows, series_name))
         })
         .await?;
-    let mut m = String::new();
-    let _ = write!(
-        m,
-        "<div class=toolbar><h1>naming · <b>fix-up queue · {}</b></h1></div>\
-         <p class=note>Files Koma-1 cannot name by itself. Fill what it could not read; the new name is shown \
-         when you rename. “Keep the name it has” takes a file out of the queue.</p>",
-        rows.len()
-    );
-    if rows.is_empty() {
-        m.push_str("<div class=empty><strong>Nothing to fix</strong><p>Every file can be named by itself.</p></div>");
-    }
-    for r in &rows {
-        let Status::Fixup(why) = &r.status else {
-            continue;
-        };
-        let _ = write!(
-            m,
-            "<form class=\"box form\" method=post action=/fixup><div><b>{}</b><br><span class=pending>{}</span></div>\
-             <input type=hidden name=b value={}><div class=row>",
-            escape(&r.from),
-            escape(why),
-            r.book
-        );
-        let input = |m: &mut String, name: &str, label: &str, value: &str, size: u32| {
-            let _ = write!(
-                m,
-                "<label>{label}<input name={name} value=\"{}\" size={size}></label>",
-                escape(value)
-            );
-        };
-        let cosplay = r.cosplay;
-        if cosplay {
-            let file = r.from.rsplit('/').next().unwrap_or(&r.from);
-            let stem = if r.photos {
-                file
-            } else {
-                file.rsplit_once('.').map_or(file, |(s, _)| s)
-            };
-            let n = crate::names::cosplay_name(stem);
-            input(&mut m, "cosplayer", "cosplayer", &n.cosplayer, 18);
-            input(&mut m, "set", "set", &n.set, 18);
-            input(&mut m, "variant", "variant", &n.variant, 12);
-            input(&mut m, "circle", "circle", &n.circle, 14);
-        } else {
-            let _ = write!(
-                m,
-                "<label>series<input value=\"{}\" disabled size=18></label>",
-                escape(&r.parts.series)
-            );
-            let _ = write!(m, "<label>kind<select name=kind>");
-            for (v, label) in [("", "—"), ("chapter", "chapter"), ("volume", "volume")] {
-                let on = match r.parts.kind {
-                    Some(crate::names::Kind::Chapter) => v == "chapter",
-                    Some(crate::names::Kind::Volume) => v == "volume",
-                    None => v.is_empty(),
-                };
-                let _ = write!(
-                    m,
-                    "<option value=\"{v}\"{}>{label}</option>",
-                    if on { " selected" } else { "" }
-                );
-            }
-            m.push_str("</select></label>");
-            input(
-                &mut m,
-                "number",
-                "number",
-                &r.parts.number.map(|n| n.to_string()).unwrap_or_default(),
-                6,
-            );
-            input(
-                &mut m,
-                "author",
-                "author",
-                r.parts.author.as_deref().unwrap_or_default(),
-                16,
-            );
-            input(
-                &mut m,
-                "circle",
-                "circle",
-                r.parts.circle.as_deref().unwrap_or_default(),
-                16,
-            );
+    let names: std::collections::HashMap<String, String> = libraries
+        .iter()
+        .map(|l| (l.folder.clone(), l.name.clone()))
+        .collect();
+    let cards: Vec<_> = rows.iter().map(|r| fix_card(r, &names)).collect();
+    let counts: Vec<(Why, usize)> = Why::ALL
+        .into_iter()
+        .map(|w| (w, cards.iter().filter(|c| c.why == w).count()))
+        .collect();
+    let shown: Vec<_> = cards
+        .into_iter()
+        .filter(|c| want.is_none_or(|w| c.why == w))
+        .collect();
+    let (back, back_name, naming) = match &scope {
+        Some(Scope::Series(s)) => (
+            format!("/s/{s}"),
+            series_name.unwrap_or_else(|| "Series".into()),
+            Some(format!("/naming?s={s}")),
+        ),
+        Some(Scope::Library(l)) => {
+            let lib = libraries.iter().find(|x| &x.folder == l);
+            (
+                lib.map_or("/".into(), Library::url),
+                lib.map_or("Library".into(), |x| x.name.clone()),
+                Some(format!("/naming?{}", Scope::Library(l.clone()).query())),
+            )
         }
-        let _ = write!(
-            m,
-            "<input type=hidden name=kind_of value={}></div><div class=row><button class=\"btn primary\" type=submit name=action value=rename>rename</button>\
-             <button class=btn type=submit name=action value=keep>keep the name it has</button></div></form>",
-            if cosplay { "cosplay" } else { "manga" }
-        );
-    }
-    let me2 = me.me();
-    Ok(Html(shell("Fix-up", &libraries, &here(&me2, "library"), &m)).into_response())
+        None => ("/".into(), "Library".into(), None),
+    };
+    let note = match done {
+        Some(op) => crate::curate::outcome(&state, &me, op).await,
+        None => None,
+    };
+    let scope_q = scope.as_ref().map(Scope::query).unwrap_or_default();
+    let page = fixup_page(&FixupPage {
+        theme: me.theme,
+        follow: me.follow,
+        back: (&back, &back_name),
+        cards: &shown,
+        counts: &counts,
+        why: want,
+        scope: &scope_q,
+        naming: naming.as_deref(),
+        note,
+    });
+    Ok(Html(page.into_string()).into_response())
 }
 
 /// `POST /fixup`: one file: `keep` its name, or `rename` it from the

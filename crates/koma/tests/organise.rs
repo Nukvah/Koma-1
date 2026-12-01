@@ -190,7 +190,10 @@ async fn series_keep_ids_progress_and_edits_through_moves_and_the_trash() {
         let v03 = book_id(&db, starfall, "Starfall v03");
 
         // Progress and an edit on v02.
-        assert_eq!(post(addr, "mirelle", "/kept", &format!("pos%3A{v02}=2")).status, 204);
+        assert_eq!(
+            post(addr, "mirelle", "/kept", &format!("pos%3A{v02}=2")).status,
+            204
+        );
         let r = post(
             addr,
             "mirelle",
@@ -198,26 +201,53 @@ async fn series_keep_ids_progress_and_edits_through_moves_and_the_trash() {
             &format!("b={v02}&title=The+Quiet+Satellite&was_title=&authors=Sela+Marr&was_authors="),
         );
         assert_eq!(r.status, 303, "{}", r.body);
-        let details = |path: &str| Catalog::open_read_only(&db).unwrap().details(path).unwrap().unwrap();
-        assert_eq!(details("manga/Starfall/Starfall v02.cbz").title, "The Quiet Satellite");
-        assert_eq!(details("manga/Starfall/Starfall v02.cbz").authors, ["Sela Marr"]);
+        let details = |path: &str| {
+            Catalog::open_read_only(&db)
+                .unwrap()
+                .details(path)
+                .unwrap()
+                .unwrap()
+        };
+        assert_eq!(
+            details("manga/Starfall/Starfall v02.cbz").title,
+            "The Quiet Satellite"
+        );
+        assert_eq!(
+            details("manga/Starfall/Starfall v02.cbz").authors,
+            ["Sela Marr"]
+        );
         let page = get(addr, "mirelle", &format!("/s/{starfall}")).body;
-        assert!(page.contains("<span class=\"tag quiet\">66%</span>"), "progress on the cover");
+        assert!(
+            page.contains("<span class=\"tag quiet\">66%</span>"),
+            "progress on the cover"
+        );
         assert!(page.contains("Read on · Vol 2, p 2"), "{page}");
 
         // Marked read from select mode, then put back as it was by Undo.
-        let r = post(addr, "mirelle", "/organise", &format!("action=read&s={starfall}&b={v02}"));
+        let r = post(
+            addr,
+            "mirelle",
+            "/organise",
+            &format!("action=read&s={starfall}&b={v02}"),
+        );
         assert_eq!(r.location(), format!("/s/{starfall}?select&marked"));
         let page = get(addr, "mirelle", &r.location()).body;
         assert!(page.contains("Marked volume 2 as read."), "{page}");
         assert!(page.contains("action=\"/marked/undo\""), "{page}");
         assert!(!page.contains("66%") && page.contains(">READ<"), "{page}");
         // The note is for that series only.
-        assert!(!get(addr, "mirelle", &format!("/s/{moonforge}?marked")).body.contains("Marked volume"));
+        assert!(
+            !get(addr, "mirelle", &format!("/s/{moonforge}?marked"))
+                .body
+                .contains("Marked volume")
+        );
         let r = post(addr, "mirelle", "/marked/undo", &format!("undo={starfall}"));
         assert_eq!(r.location(), format!("/s/{starfall}?select"));
         let page = get(addr, "mirelle", &format!("/s/{starfall}")).body;
-        assert!(page.contains("<span class=\"tag quiet\">66%</span>"), "back as it was: {page}");
+        assert!(
+            page.contains("<span class=\"tag quiet\">66%</span>"),
+            "back as it was: {page}"
+        );
         assert!(!page.contains("Marked volume"), "{page}");
 
         // Readers are refused.
@@ -232,37 +262,82 @@ async fn series_keep_ids_progress_and_edits_through_moves_and_the_trash() {
         assert_eq!(get(addr, "bram", &format!("/move?b={v02}")).status, 403);
         // But they may mark their own reading, and undo it: nothing read
         // is nothing read again.
-        let r = post(addr, "bram", "/organise", &format!("action=read&s={starfall}&b={v02}&b={v03}"));
+        let r = post(
+            addr,
+            "bram",
+            "/organise",
+            &format!("action=read&s={starfall}&b={v02}&b={v03}"),
+        );
         assert_eq!(r.status, 303);
         let page = get(addr, "bram", &r.location()).body;
         assert!(page.contains("Marked volumes 2 and 3 as read."), "{page}");
-        assert!(!page.contains("value=\"move\""), "a reader moves nothing: {page}");
-        assert_eq!(get(addr, "bram", &format!("/s/{starfall}")).body.matches(">READ<").count(), 2);
+        assert!(
+            !page.contains("value=\"move\""),
+            "a reader moves nothing: {page}"
+        );
+        assert_eq!(
+            get(addr, "bram", &format!("/s/{starfall}"))
+                .body
+                .matches(">READ<")
+                .count(),
+            2
+        );
         post(addr, "bram", "/marked/undo", "");
-        assert!(!get(addr, "bram", &format!("/s/{starfall}")).body.contains(">READ<"));
-        assert!(get(addr, "mirelle", &format!("/s/{starfall}")).body.contains("66%"), "each their own");
+        assert!(
+            !get(addr, "bram", &format!("/s/{starfall}"))
+                .body
+                .contains(">READ<")
+        );
+        assert!(
+            get(addr, "mirelle", &format!("/s/{starfall}"))
+                .body
+                .contains("66%"),
+            "each their own"
+        );
         // Some of a series in one ZIP.
         let zip = get(addr, "bram", &format!("/d/s/{starfall}?b={v03}"));
         assert_eq!(zip.status, 200);
         assert!(zip.headers.contains("Starfall.zip"), "{}", zip.headers);
-        assert!(zip.body.contains("Starfall/Starfall v03.cbz") && !zip.body.contains("Starfall v02.cbz"));
+        assert!(
+            zip.body.contains("Starfall/Starfall v03.cbz")
+                && !zip.body.contains("Starfall v02.cbz")
+        );
 
         // Moving and renaming the series: a plan first, then applied.
-        let ask = format!("s={starfall}&l=manga&c={}&name={}", enc("Starfall Saga"), enc("Starfall Prime"));
+        let ask = format!(
+            "s={starfall}&l=manga&c={}&name={}",
+            enc("Starfall Saga"),
+            enc("Starfall Prime")
+        );
         let plan = get(addr, "mirelle", &format!("/move?{ask}")).body;
-        assert!(plan.contains("<div class=from>manga/Starfall</div><div class=to>manga/Starfall Saga/Starfall Prime</div>"), "{plan}");
+        assert!(
+            plan.contains(
+                "data-from=\"manga/Starfall\" data-to=\"manga/Starfall Saga/Starfall Prime\""
+            ),
+            "{plan}"
+        );
         assert!(taken(&db, "manga/Starfall"), "a plan changes nothing");
         let r = post(addr, "mirelle", "/move", &ask);
         assert_eq!(r.status, 303);
-        assert!(r.location().starts_with(&format!("/s/{starfall}?done=")), "{}", r.location());
-        assert!(taken(&db, "manga/Starfall Saga/Starfall Prime/Starfall v02.cbz"));
+        assert!(
+            r.location().starts_with(&format!("/s/{starfall}?done=")),
+            "{}",
+            r.location()
+        );
+        assert!(taken(
+            &db,
+            "manga/Starfall Saga/Starfall Prime/Starfall v02.cbz"
+        ));
         assert!(!taken(&db, "manga/Starfall"));
         // Same id, same progress, same edits, the new name.
         let page = get(addr, "mirelle", &r.location()).body;
         assert!(page.contains("<h1>Starfall Prime</h1>"));
         assert!(page.contains("<span class=\"tag quiet\">66%</span>"));
         assert!(page.contains("Done: Move manga/Starfall"));
-        assert_eq!(details("manga/Starfall Saga/Starfall Prime/Starfall v02.cbz").title, "The Quiet Satellite");
+        assert_eq!(
+            details("manga/Starfall Saga/Starfall Prime/Starfall v02.cbz").title,
+            "The Quiet Satellite"
+        );
         // A scan afterwards changes nothing of that.
         {
             let mut c = Catalog::open(&db).unwrap();
@@ -270,34 +345,59 @@ async fn series_keep_ids_progress_and_edits_through_moves_and_the_trash() {
         }
         assert_eq!(series_id(&db, "Starfall Prime"), starfall);
         assert_eq!(book_id(&db, starfall, "Starfall v02"), v02);
-        assert_eq!(details("manga/Starfall Saga/Starfall Prime/Starfall v02.cbz").authors, ["Sela Marr"]);
+        assert_eq!(
+            details("manga/Starfall Saga/Starfall Prime/Starfall v02.cbz").authors,
+            ["Sela Marr"]
+        );
 
         // Moving a book where its name is taken: “(2)”, then undo.
         let plan = get(addr, "mirelle", &format!("/move?b={v03}&to={moonforge}")).body;
-        assert!(plan.contains("Starfall v03 (2).cbz") && plan.contains("class=warn"), "{plan}");
+        assert!(
+            plan.contains("Starfall v03 (2).cbz") && plan.contains("fl-row clash"),
+            "{plan}"
+        );
         let r = post(addr, "mirelle", "/move", &format!("b={v03}&to={moonforge}"));
         let moved = r.op();
         assert!(taken(&db, "manga/Moonforge/Starfall v03 (2).cbz"));
         assert_eq!(book_id(&db, moonforge, "Starfall v03 (2)"), v03, "same id");
         let r = post(addr, "mirelle", &format!("/jobs/{moved}/undo"), "");
         assert_eq!(r.status, 303);
-        assert!(taken(&db, "manga/Starfall Saga/Starfall Prime/Starfall v03.cbz"));
+        assert!(taken(
+            &db,
+            "manga/Starfall Saga/Starfall Prime/Starfall v03.cbz"
+        ));
         assert!(!taken(&db, "manga/Moonforge/Starfall v03 (2).cbz"));
         assert_eq!(book_id(&db, starfall, "Starfall v03"), v03);
         let jobs = get(addr, "mirelle", "/jobs").body;
-        assert!(jobs.contains("Undo: Move Starfall v03 to Moonforge"), "{jobs}");
+        assert!(
+            jobs.contains("Undo: Move Starfall v03 to Moonforge"),
+            "{jobs}"
+        );
 
         // Deleting the series: gone from the library at once, in the trash.
-        let r = post(addr, "mirelle", "/organise", &format!("action=trash-series&s={starfall}"));
+        let r = post(
+            addr,
+            "mirelle",
+            "/organise",
+            &format!("action=trash-series&s={starfall}"),
+        );
         assert_eq!(r.status, 303);
         assert!(r.location().starts_with("/trash?done="));
         assert_eq!(get(addr, "mirelle", &format!("/s/{starfall}")).status, 404);
         assert_eq!(get(addr, "mirelle", &format!("/r/{v02}/1")).status, 404);
         let trash = get(addr, "mirelle", "/trash").body;
-        assert!(trash.contains("Starfall Prime") && trash.contains("Was in Manga"), "{trash}");
+        assert!(
+            trash.contains("Starfall Prime") && trash.contains("Was in Manga"),
+            "{trash}"
+        );
         let item: i64 = {
             let at = trash.find("name=\"t\" value=\"").unwrap() + "name=\"t\" value=\"".len();
-            trash[at..].split(|c: char| !c.is_ascii_digit()).next().unwrap().parse().unwrap()
+            trash[at..]
+                .split(|c: char| !c.is_ascii_digit())
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap()
         };
         // The library folder is removed, and a scan runs: nothing changes,
         // the folder was taken in once and the books are in the blob store.
@@ -307,25 +407,53 @@ async fn series_keep_ids_progress_and_edits_through_moves_and_the_trash() {
             koma::scan::scan(lib, &paths.data, &mut c).unwrap();
         }
         // Bram can't restore it.
-        assert_eq!(post(addr, "bram", "/trash", &format!("action=restore&t={item}")).status, 403);
+        assert_eq!(
+            post(addr, "bram", "/trash", &format!("action=restore&t={item}")).status,
+            403
+        );
         // Restored: the folder made again, the same id, the progress back.
-        let r = post(addr, "mirelle", "/trash", &format!("action=restore&t={item}"));
+        let r = post(
+            addr,
+            "mirelle",
+            "/trash",
+            &format!("action=restore&t={item}"),
+        );
         assert_eq!(r.status, 303);
-        assert!(taken(&db, "manga/Starfall Saga/Starfall Prime/Starfall v02.cbz"));
+        assert!(taken(
+            &db,
+            "manga/Starfall Saga/Starfall Prime/Starfall v02.cbz"
+        ));
         let page = get(addr, "mirelle", &format!("/s/{starfall}")).body;
         assert!(page.contains("<h1>Starfall Prime</h1>"), "{page}");
         assert!(page.contains("<span class=\"tag quiet\">66%</span>"));
         assert_eq!(book_id(&db, starfall, "Starfall v02"), v02);
 
         // A book deleted, then erased for good.
-        let r = post(addr, "mirelle", "/organise", &format!("action=trash&s={moonforge}&b={}", book_id(&db, moonforge, "Starfall v03")));
+        let r = post(
+            addr,
+            "mirelle",
+            "/organise",
+            &format!(
+                "action=trash&s={moonforge}&b={}",
+                book_id(&db, moonforge, "Starfall v03")
+            ),
+        );
         assert_eq!(r.status, 303);
         assert!(!taken(&db, "manga/Moonforge/Starfall v03.cbz"));
         let trash = get(addr, "mirelle", "/trash").body;
         let at = trash.find("name=\"t\" value=\"").unwrap() + "name=\"t\" value=\"".len();
-        let item: i64 = trash[at..].split(|c: char| !c.is_ascii_digit()).next().unwrap().parse().unwrap();
+        let item: i64 = trash[at..]
+            .split(|c: char| !c.is_ascii_digit())
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
         post(addr, "mirelle", "/trash", &format!("action=erase&t={item}"));
-        assert!(get(addr, "mirelle", "/trash").body.contains("The trash is empty"));
+        assert!(
+            get(addr, "mirelle", "/trash")
+                .body
+                .contains("The trash is empty")
+        );
     })
     .await
     .unwrap();

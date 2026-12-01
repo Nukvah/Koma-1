@@ -12,6 +12,7 @@ pub mod epub;
 pub mod gate;
 pub mod icons;
 pub mod library;
+pub mod organise;
 pub mod page;
 pub mod parts;
 pub mod reader;

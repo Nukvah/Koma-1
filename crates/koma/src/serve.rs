@@ -1200,16 +1200,6 @@ async fn stylesheet(UrlPath(file): UrlPath<String>) -> Result<Response, Failure>
         ("text/css; charset=utf-8", html::CSS.as_bytes())
     } else if url == html::scroll_url() {
         ("text/javascript; charset=utf-8", html::SCROLL_JS.as_bytes())
-    } else if url == curate::curator_js_url() {
-        (
-            "text/javascript; charset=utf-8",
-            curate::CURATOR_JS.as_bytes(),
-        )
-    } else if url == crate::upload::upload_js_url() {
-        (
-            "text/javascript; charset=utf-8",
-            crate::upload::UPLOAD_JS.as_bytes(),
-        )
     } else if url == crate::pages::account_js_url() {
         (
             "text/javascript; charset=utf-8",

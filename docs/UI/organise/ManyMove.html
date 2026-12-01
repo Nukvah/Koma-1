@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Move many at once · Koma-1 UI</title>
+<!-- Draft for the owner's review (wave 6-0). Canvas: 1440×1000. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0B0C10;color:#EDEEF2;font:14px/1.45 'Inter Tight',system-ui,sans-serif}
+a{color:#EDEEF2;text-decoration:none}a:hover{color:#B4C0FF}
+button{font:inherit;color:inherit;cursor:pointer}
+.shell{display:flex;min-height:100vh}
+.side{flex:none;width:232px;padding:24px 16px;display:flex;flex-direction:column;gap:22px;border-right:1px solid #1C1F27;box-sizing:border-box}
+.brand{font-size:20px;font-weight:700;letter-spacing:-.02em;padding:0 12px}.brand i{font-style:normal;color:#8EA2FF}
+.nav{display:flex;flex-direction:column;gap:2px}.nav a{height:38px;padding:0 12px;display:flex;align-items:center;gap:12px;border-radius:10px;color:#C9CDD6}
+.nav a[aria-current]{background:#1A1D25;color:#EDEEF2;font-weight:600}
+.nav p{margin:0 0 6px;padding:0 12px;font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#9097A3}
+.dot{width:7px;height:7px;border-radius:50%;flex:none}.n{margin-left:auto;color:#9097A3;font-size:12px}
+.main{flex:1;min-width:0;padding:20px 40px 140px;box-sizing:border-box}
+.top{display:flex;align-items:center;gap:16px;margin-bottom:24px}
+.search{flex:1 1 280px;max-width:520px;height:44px;padding:0 16px;border-radius:12px;background:#15171D;color:#9097A3;display:flex;align-items:center}
+.avatar{width:40px;height:40px;border-radius:50%;background:#8EA2FF;color:#0B0C10;display:grid;place-items:center;font-weight:700}
+h1{margin:0;font-size:32px;font-weight:700;letter-spacing:-.03em}
+h2{margin:0;font-size:18px;font-weight:700;letter-spacing:-.01em}
+.dim{color:#9097A3}.small{font-size:13px}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.pill{height:36px;padding:0 14px;border-radius:999px;background:#15171D;border:0;display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.pill[aria-pressed=true],.pill[aria-current]{background:#EDEEF2;color:#0B0C10;font-weight:600}
+.btn{height:42px;padding:0 16px;border-radius:999px;border:0;background:#232631;display:inline-flex;align-items:center;gap:8px;font-weight:500;white-space:nowrap}
+.btn.primary{background:#8EA2FF;color:#0B0C10;font-weight:600}.btn.light{background:#EDEEF2;color:#0B0C10;font-weight:600}.btn.danger{color:#FF8F80}
+.card{border-radius:24px;background:#15171D;padding:22px;display:flex;flex-direction:column;gap:14px}
+.bar{position:fixed;left:calc(50% + 116px);bottom:24px;transform:translateX(-50%);width:min(1000px,calc(100% - 300px));box-sizing:border-box;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 10px 10px 22px;border-radius:24px;background:rgba(21,23,29,.95);backdrop-filter:blur(20px);border:1px solid #2A2E39;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.bar .grow{flex:1 1 240px}
+.cover{position:relative;aspect-ratio:2/3;border-radius:12px;overflow:hidden}
+.tick{position:absolute;top:10px;left:10px;width:24px;height:24px;border-radius:8px;background:rgba(11,12,16,.7);border:2px solid #EDEEF2;display:grid;place-items:center;font-size:13px;font-weight:700;box-sizing:border-box}
+.on .tick{background:#8EA2FF;border-color:#8EA2FF;color:#0B0C10}
+.on .cover,.on .stack{box-shadow:0 0 0 3px #8EA2FF}
+code,.mono{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12.5px}
+mark{background:rgba(142,162,255,.22);color:#D4DBFF;border-radius:3px;padding:0 2px}
+.note{padding:12px 16px;border-radius:16px;background:#1E2A22;color:#C6E9D6;display:flex;gap:12px;align-items:center}
+.note.info{background:#1C2033;color:#EDEEF2}.note.warn{background:#2A2416;color:#F2DFA6}
+.draft{position:fixed;bottom:12px;left:12px;padding:6px 12px;border-radius:999px;background:#2A2416;color:#E8C468;font-size:12px;font-weight:600;z-index:9}
+.fhead{display:flex;flex-wrap:wrap;align-items:center;gap:16px 24px;padding:20px 40px;border-bottom:1px solid #1C1F27}
+.fhead .t{flex:1 1 300px}.fhead b{display:block;font-size:22px;letter-spacing:-.02em}
+.step{display:flex;align-items:center;gap:8px;color:#9097A3;font-weight:500;font-size:13px}.step i{font-style:normal;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700;background:#1E2A22;color:#5DD39E}
+.step.now{color:#EDEEF2;font-weight:600}.step.now i{background:#8EA2FF;color:#0B0C10}
+.wrap{max-width:1240px;margin:0 auto;padding:28px 40px 140px;display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start}
+.field{display:flex;flex-direction:column;gap:6px;font-size:13px;color:#C9CDD6}
+.field input,.field select{height:44px;padding:0 14px;border-radius:12px;border:1px solid #2A2E39;background:#0F1116;color:#EDEEF2;font:15px 'Inter Tight',sans-serif}
+.opt{display:flex;gap:12px;align-items:flex-start;padding:12px;border-radius:14px;background:#15171D;border:1px solid #23262F}
+.opt.on{background:#1A1D25;box-shadow:inset 0 0 0 2px #8EA2FF;border-color:transparent}
+.opt input{accent-color:#8EA2FF;width:18px;height:18px;margin:2px 0 0}
+.prow{padding:14px 4px;border-top:1px solid #22252E}
+.mv{display:grid;grid-template-columns:minmax(0,1fr) 28px minmax(0,1fr) 120px;gap:12px;align-items:center}
+.clash{margin-top:10px;padding:12px 14px;border-radius:14px;background:#2A2416;display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center}
+.clash label{display:flex;gap:8px;align-items:center}.clash input{accent-color:#E8C468;width:18px;height:18px}
+.bar{left:50%;width:min(1160px,calc(100% - 48px))}
+</style>
+</head>
+<body>
+<span class="draft">Draft for review · 6-0</span>
+<header class="fhead"><a href="#" class="dim">‹ Organise Manga</a><span class="t"><b>Move 2 collections and 3 series</b><span class="dim small">Moonforge, Old scans, Brass Orchard, Cinder Lane and Lantern Row · 214 volumes</span></span>
+<nav class="row" aria-label="Steps"><span class="step"><i>✓</i>Choose</span><span class="dim">—</span><span class="step"><i>✓</i>Where to</span><span class="dim">—</span><span class="step now"><i>3</i>Check the plan</span></nav></header>
+<main class="wrap">
+<section class="card" style="flex:1 1 360px" aria-label="Where to">
+<h2>Where to</h2>
+<div class="row"><button class="pill">Manga</button><button class="pill" aria-pressed="true"><span class="dot" style="background:#8EA2FF"></span>Comics</button><button class="pill">Webtoon</button><button class="pill">~mira</button></div>
+<label class="field">Collection for the series picked<select><option>None (straight in Comics)</option><option>Moonforge</option><option>New collection…</option></select></label>
+<p class="small dim" style="margin:0">Collections picked</p>
+<label class="opt on"><input type="radio" name="c" checked><span><b>Stay collections</b><br><span class="dim small">Moonforge and Old scans move as folders, their series inside.</span></span></label>
+<label class="opt"><input type="radio" name="c"><span><b>Spread their series</b><br><span class="dim small">Every series of them goes where the series picked go; the empty collection folders go.</span></span></label>
+<p class="small dim" style="margin:0">A series picked inside a collection that is picked too moves with its collection, once.</p>
+</section>
+<section class="card" style="flex:999 1 600px;padding-bottom:12px" aria-label="The plan">
+<div class="row"><h2 style="flex:1">The plan <span class="dim small" style="font-weight:400">· a dry run, folder by folder</span></h2><span class="dim small">5 folders · 214 files · 31.8 GB · same drive, moved not copied</span></div>
+<div class="mv dim" style="font-size:11px;letter-spacing:.1em;text-transform:uppercase;font-weight:600;padding:6px 4px"><span>Now</span><span></span><span>After</span><span></span></div>
+<div class="prow"><div class="mv"><code>manga/Moonforge/</code><span style="color:#8EA2FF">→</span><code><span class="dim">comics/</span><mark>Moonforge/</mark></code><span class="dim small">6 series · 61 files</span></div></div>
+<div class="prow"><div class="mv"><code>manga/Old scans/</code><span style="color:#E8C468">→</span><code><span class="dim">comics/</span><mark>Old scans/</mark></code><span class="dim small">14 series · 98 files</span></div>
+<div class="clash"><span style="flex:1 1 100%;color:#F2DFA6;font-size:13px"><b>Comics has an Old scans collection already</b> (5 series). Choose for this one:</span>
+<label><input type="radio" name="k" checked>Put them together: its 14 series join it</label><label><input type="radio" name="k">Keep both, as <code style="color:#F2DFA6">Old scans (2)</code></label></div>
+<p class="dim small" style="margin:8px 0 0">Put together, two series of the same name would clash in turn: <b>Salt Window</b> is in both. It is shown below as a file-by-file merge, with the same choice per file.</p></div>
+<div class="prow"><div class="mv"><code>manga/Brass Orchard/</code><span style="color:#8EA2FF">→</span><code><span class="dim">comics/</span><mark>Brass Orchard/</mark></code><span class="dim small">4 files</span></div></div>
+<div class="prow"><div class="mv"><code>manga/Cinder Lane/</code><span style="color:#8EA2FF">→</span><code><span class="dim">comics/</span><mark>Cinder Lane/</mark></code><span class="dim small">12 files</span></div></div>
+<div class="prow"><div class="mv"><code>manga/Lantern Row/</code><span style="color:#8EA2FF">→</span><code><span class="dim">comics/</span><mark>Lantern Row/</mark></code><span class="dim small">3 files</span></div></div>
+<p class="dim small" style="margin:10px 4px 0">The books keep their reading direction from Manga only if they have one of their own; otherwise they read as Comics does. Progress, details and edits go with them. One journaled change with Undo; a long one runs in Jobs and can be paused.</p>
+</section>
+<section class="card" style="flex:1 1 100%" aria-label="The other actions">
+<h2>The other actions from the same bar</h2>
+<div class="row" style="align-items:flex-start;gap:20px">
+<div style="flex:1 1 300px"><b>Rename…</b><p class="dim small" style="margin:4px 0 0">One picked: its name in place, as a field, with the plan of its folder under it. Several: a pattern is not offered; each is renamed on its own, or with the naming standard.</p></div>
+<div style="flex:1 1 300px"><b>Naming standard</b><p class="dim small" style="margin:4px 0 0">The plan of today's naming page, over every series picked: grouped by series, each group with its own tick, the fix-ups at the end.</p></div>
+<div style="flex:1 1 300px"><b>Trash</b><p class="dim small" style="margin:4px 0 0">Asks first in a popover: “Trash 23 series, 214 volumes, 31.8 GB? They stay in the trash for 30 days.” Undo on the note after.</p></div>
+</div></section>
+</main>
+<div class="bar" role="toolbar" aria-label="Actions"><span class="grow"><b>5 folders</b> <span class="dim small">· 23 series, 214 volumes to Comics · 1 clash decided</span></span><button class="btn">Back to the selection</button><button class="btn primary">Move 23 series</button></div>
+</body>
+</html>

@@ -231,21 +231,21 @@ async fn five_hundred_messy_files_renamed_and_undone() {
         assert!(plan.contains("<b>500</b> to rename"), "{}", &plan[plan.find("this plan").unwrap_or(0)..][..300]);
         // Author, circle and language come from the series' other books.
         assert!(plan.contains(
-            "<div class=to>manga/Starfall Academy/[Moonforge (Mirelle)] Starfall Academy - Ch. 007 [EN].cbz</div>"
+            "data-to=\"manga/Starfall Academy/[Moonforge (Mirelle)] Starfall Academy - Ch. 007 [EN].cbz\""
         ));
         assert!(
             plan.contains("[Moonforge (Mirelle)] Harbor Lights - 003 [EN].cbz"),
             "kind unknown: the number alone"
         );
         assert!(plan.contains(
-            "quiet_orbit_c5_[eng].cbz</div><div class=to>manga/Quiet Orbit/[Moonforge (Mirelle)] Quiet Orbit - Ch. 005 [EN].cbz"
+            "quiet_orbit_c5_[eng].cbz\" data-to=\"manga/Quiet Orbit/[Moonforge (Mirelle)] Quiet Orbit - Ch. 005 [EN].cbz\""
         ));
         assert_eq!(snapshot(&data).len(), 500, "a plan changes nothing");
         // Apply every row.
         let ticked: Vec<String> = plan
-            .match_indices("name=b value=")
+            .match_indices("name=\"b\" value=\"")
             .map(|(i, _)| {
-                let rest = &plan[i + "name=b value=".len()..];
+                let rest = &plan[i + "name=\"b\" value=\"".len()..];
                 format!("b={}", rest.split(|c: char| !c.is_ascii_digit()).next().unwrap())
             })
             .collect();
@@ -328,12 +328,12 @@ async fn fix_ups_and_the_cosplay_tidy() {
         let data = &p2.data;
         let plan = request(addr, "GET", "/naming?l=manga", "").body;
         assert!(
-            plan.contains("another file would also be Starfall - Ch. 1.cbz"),
+            plan.contains("nother file would also be Starfall - Ch. 1.cbz"),
             "{plan}"
         );
-        assert!(plan.contains("no number, and not the series&#39; only book"));
+        assert!(plan.contains("o number, and not the series"));
         assert!(
-            plan.contains("<div class=to>manga/Starfall/Starfall - Ch. 2.cbz</div>"),
+            plan.contains("data-to=\"manga/Starfall/Starfall - Ch. 2.cbz\""),
             "padded to the largest: 1 digit"
         );
 
@@ -345,13 +345,13 @@ async fn fix_ups_and_the_cosplay_tidy() {
             "{queue}"
         );
         assert!(
-            queue.contains("name=set value=\"Summer Beach\""),
+            queue.contains("name=\"set\" value=\"Summer Beach\""),
             "the set without its extension"
         );
         let id = |name: &str| -> String {
             let at = queue.find(name).unwrap();
             let rest = &queue[at..];
-            let v = rest.find("name=b value=").unwrap() + "name=b value=".len();
+            let v = rest.find("name=\"b\" value=\"").unwrap() + "name=\"b\" value=\"".len();
             rest[v..]
                 .split(|c: char| !c.is_ascii_digit())
                 .next()

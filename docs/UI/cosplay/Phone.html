@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cosplay on a phone · Koma-1 UI</title>
+<!-- Draft for the owner's review (wave 6-0). Canvas: 390×844, three screens side by side. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0B0C10;color:#EDEEF2;font:14px/1.45 'Inter Tight',system-ui,sans-serif}
+a{color:#EDEEF2;text-decoration:none}a:hover{color:#B4C0FF}
+button{font:inherit;color:inherit;cursor:pointer}
+.shell{display:flex;min-height:100vh}
+.side{flex:none;width:232px;padding:24px 16px;display:flex;flex-direction:column;gap:22px;border-right:1px solid #1C1F27;box-sizing:border-box}
+.brand{font-size:20px;font-weight:700;letter-spacing:-.02em;padding:0 12px}.brand i{font-style:normal;color:#8EA2FF}
+.nav{display:flex;flex-direction:column;gap:2px}.nav a{height:38px;padding:0 12px;display:flex;align-items:center;gap:12px;border-radius:10px;color:#C9CDD6}
+.nav a[aria-current]{background:#1A1D25;color:#EDEEF2;font-weight:600}
+.nav p{margin:0 0 6px;padding:0 12px;font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#9097A3}
+.dot{width:7px;height:7px;border-radius:50%;flex:none}.n{margin-left:auto;color:#9097A3;font-size:12px}
+.main{flex:1;min-width:0;padding:20px 40px 140px;box-sizing:border-box}
+.top{display:flex;align-items:center;gap:16px;margin-bottom:24px}
+.search{flex:1 1 280px;max-width:520px;height:44px;padding:0 16px;border-radius:12px;background:#15171D;color:#9097A3;display:flex;align-items:center}
+.avatar{width:40px;height:40px;border-radius:50%;background:#8EA2FF;color:#0B0C10;display:grid;place-items:center;font-weight:700}
+h1{margin:0;font-size:32px;font-weight:700;letter-spacing:-.03em}
+h2{margin:0;font-size:18px;font-weight:700;letter-spacing:-.01em}
+.dim{color:#9097A3}.small{font-size:13px}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.pill{height:36px;padding:0 14px;border-radius:999px;background:#15171D;border:0;display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.pill[aria-pressed=true],.pill[aria-current]{background:#EDEEF2;color:#0B0C10;font-weight:600}
+.btn{height:42px;padding:0 16px;border-radius:999px;border:0;background:#232631;display:inline-flex;align-items:center;gap:8px;font-weight:500;white-space:nowrap}
+.btn.primary{background:#8EA2FF;color:#0B0C10;font-weight:600}.btn.light{background:#EDEEF2;color:#0B0C10;font-weight:600}.btn.danger{color:#FF8F80}
+.card{border-radius:24px;background:#15171D;padding:22px;display:flex;flex-direction:column;gap:14px}
+.bar{position:fixed;left:calc(50% + 116px);bottom:24px;transform:translateX(-50%);width:min(1000px,calc(100% - 300px));box-sizing:border-box;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 10px 10px 22px;border-radius:24px;background:rgba(21,23,29,.95);backdrop-filter:blur(20px);border:1px solid #2A2E39;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.bar .grow{flex:1 1 240px}
+.cover{position:relative;aspect-ratio:2/3;border-radius:12px;overflow:hidden}
+.tick{position:absolute;top:10px;left:10px;width:24px;height:24px;border-radius:8px;background:rgba(11,12,16,.7);border:2px solid #EDEEF2;display:grid;place-items:center;font-size:13px;font-weight:700;box-sizing:border-box}
+.on .tick{background:#8EA2FF;border-color:#8EA2FF;color:#0B0C10}
+.on .cover,.on .stack{box-shadow:0 0 0 3px #8EA2FF}
+code,.mono{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12.5px}
+mark{background:rgba(142,162,255,.22);color:#D4DBFF;border-radius:3px;padding:0 2px}
+.note{padding:12px 16px;border-radius:16px;background:#1E2A22;color:#C6E9D6;display:flex;gap:12px;align-items:center}
+.note.info{background:#1C2033;color:#EDEEF2}.note.warn{background:#2A2416;color:#F2DFA6}
+.draft{position:fixed;bottom:12px;left:12px;padding:6px 12px;border-radius:999px;background:#2A2416;color:#E8C468;font-size:12px;font-weight:600;z-index:9}
+.phones{display:flex;gap:40px;flex-wrap:wrap;padding:40px;justify-content:center}
+.phone{width:390px;height:844px;border-radius:44px;background:#0B0C10;border:1px solid #2A2E39;overflow:hidden;display:flex;flex-direction:column;box-sizing:border-box;padding:54px 16px 0;gap:14px;position:relative}
+.phone h1{font-size:26px}
+.ph-people{display:flex;gap:12px;overflow:hidden}
+.ph-who{flex:none;width:120px;display:flex;flex-direction:column;gap:6px}
+.ph-who span{aspect-ratio:1;border-radius:50%}
+.ph-sets{display:grid;grid-template-columns:1fr 1fr;gap:14px 10px}
+.ph-sets .cover{aspect-ratio:3/4}
+.ph-photos{display:grid;grid-template-columns:repeat(3,1fr);gap:3px;margin:0 -16px}
+.ph-photos span{aspect-ratio:2/3}
+.tabbar{position:absolute;left:0;right:0;bottom:0;height:76px;background:rgba(21,23,29,.95);border-top:1px solid #1C1F27;display:flex;justify-content:space-around;align-items:flex-start;padding-top:12px;font-size:11px;color:#9097A3}
+.tabbar b{color:#EDEEF2}
+.scroll{display:flex;gap:8px;overflow:hidden;flex:none}.phone>*{flex-shrink:0}
+.cap{width:390px;margin:10px auto 0;color:#9097A3;font-size:13px;text-align:center}
+</style>
+</head>
+<body>
+<span class="draft">Draft for review · 6-0</span>
+<div class="phones">
+<div><div class="phone"><div class="row"><h1>Cosplay</h1><span style="flex:1"></span><span class="avatar">M</span></div>
+<div class="scroll"><button class="pill" aria-pressed="true">Cosplayers</button><button class="pill">All sets</button><button class="pill">Not seen</button></div>
+<div class="ph-people">
+<div class="ph-who"><span style="background:linear-gradient(160deg,#8C5A86,#3E2440)"></span><b class="small">Mirelle</b><span class="dim small" style="aspect-ratio:auto;border-radius:0">4 sets</span></div>
+<div class="ph-who"><span style="background:linear-gradient(160deg,#4A6E8C,#1F2E40)"></span><b class="small">Low Tide Club</b><span class="dim small" style="aspect-ratio:auto;border-radius:0">3 sets</span></div>
+<div class="ph-who"><span style="background:linear-gradient(160deg,#9A7A3A,#3E3018)"></span><b class="small">Ondine Vale</b><span class="dim small" style="aspect-ratio:auto;border-radius:0">2 sets</span></div>
+</div>
+<h2>Newest sets</h2>
+<div class="ph-sets">
+<div><span class="cover" style="display:block;background:linear-gradient(160deg,#C08A9E,#4A2A3E)"></span><b class="small">Summer Beach</b><br><span class="dim small">Mirelle</span></div>
+<div><span class="cover" style="display:block;background:linear-gradient(160deg,#4A6E8C,#1F2E40)"></span><b class="small">Harbor of Lanterns</b><br><span class="dim small">Low Tide Club</span></div>
+</div>
+<nav class="tabbar"><b>Library</b><span>Recent</span><span>Search</span><span>More</span></nav></div>
+<p class="cap">Cosplayers as a row of round portraits, sets in two columns.</p></div>
+<div><div class="phone"><span class="dim small">‹ Mirelle</span><h1>Summer Beach</h1><span class="dim small">3 variants · 214 photos · 2 videos</span>
+<div class="row"><button class="btn light">▶ Slideshow</button><button class="btn">⋯</button></div>
+<div class="scroll"><button class="pill" aria-pressed="true">All</button><button class="pill">Swimsuit</button><button class="pill">Sailor</button><button class="pill">Sunset</button></div>
+<div class="ph-photos"><span style="background:#B07A6A"></span><span style="background:#8C5A86"></span><span style="background:#6E8CA8"></span><span style="background:#C08A9E"></span><span style="background:#7A5A6E"></span><span style="background:#4A6E8C"></span><span style="background:#A86A7A"></span><span style="background:#5A4A7A"></span><span style="background:#9E7A8A"></span><span style="background:#6B4A5A"></span><span style="background:#C09A7A"></span><span style="background:#3A4A6B"></span></div>
+<nav class="tabbar"><b>Library</b><span>Recent</span><span>Search</span><span>More</span></nav></div>
+<p class="cap">A set: variant tabs scroll sideways, photos edge to edge in three columns.</p></div>
+<div><div class="phone" style="padding:0;background:#000"><span style="flex:1;background:linear-gradient(160deg,#C08A9E,#4A2A3E)"></span>
+<div style="position:absolute;left:16px;right:16px;top:54px;display:flex;justify-content:space-between" class="small"><span>‹ Summer Beach</span><span>Swimsuit · 12 / 92</span></div>
+<div style="position:absolute;left:16px;right:16px;bottom:30px;display:flex;gap:8px;justify-content:center"><button class="btn">▶ Slideshow</button><button class="btn">Next variant ›</button></div></div>
+<p class="cap">A photo fills the screen; swipe, tap for the controls.</p></div>
+</div>
+</body>
+</html>

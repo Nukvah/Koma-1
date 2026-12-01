@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cosplay library · Koma-1 UI</title>
+<!-- Draft for the owner's review (wave 6-0). Canvas: 1440×1000. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0B0C10;color:#EDEEF2;font:14px/1.45 'Inter Tight',system-ui,sans-serif}
+a{color:#EDEEF2;text-decoration:none}a:hover{color:#B4C0FF}
+button{font:inherit;color:inherit;cursor:pointer}
+.shell{display:flex;min-height:100vh}
+.side{flex:none;width:232px;padding:24px 16px;display:flex;flex-direction:column;gap:22px;border-right:1px solid #1C1F27;box-sizing:border-box}
+.brand{font-size:20px;font-weight:700;letter-spacing:-.02em;padding:0 12px}.brand i{font-style:normal;color:#8EA2FF}
+.nav{display:flex;flex-direction:column;gap:2px}.nav a{height:38px;padding:0 12px;display:flex;align-items:center;gap:12px;border-radius:10px;color:#C9CDD6}
+.nav a[aria-current]{background:#1A1D25;color:#EDEEF2;font-weight:600}
+.nav p{margin:0 0 6px;padding:0 12px;font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#9097A3}
+.dot{width:7px;height:7px;border-radius:50%;flex:none}.n{margin-left:auto;color:#9097A3;font-size:12px}
+.main{flex:1;min-width:0;padding:20px 40px 140px;box-sizing:border-box}
+.top{display:flex;align-items:center;gap:16px;margin-bottom:24px}
+.search{flex:1 1 280px;max-width:520px;height:44px;padding:0 16px;border-radius:12px;background:#15171D;color:#9097A3;display:flex;align-items:center}
+.avatar{width:40px;height:40px;border-radius:50%;background:#8EA2FF;color:#0B0C10;display:grid;place-items:center;font-weight:700}
+h1{margin:0;font-size:32px;font-weight:700;letter-spacing:-.03em}
+h2{margin:0;font-size:18px;font-weight:700;letter-spacing:-.01em}
+.dim{color:#9097A3}.small{font-size:13px}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.pill{height:36px;padding:0 14px;border-radius:999px;background:#15171D;border:0;display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.pill[aria-pressed=true],.pill[aria-current]{background:#EDEEF2;color:#0B0C10;font-weight:600}
+.btn{height:42px;padding:0 16px;border-radius:999px;border:0;background:#232631;display:inline-flex;align-items:center;gap:8px;font-weight:500;white-space:nowrap}
+.btn.primary{background:#8EA2FF;color:#0B0C10;font-weight:600}.btn.light{background:#EDEEF2;color:#0B0C10;font-weight:600}.btn.danger{color:#FF8F80}
+.card{border-radius:24px;background:#15171D;padding:22px;display:flex;flex-direction:column;gap:14px}
+.bar{position:fixed;left:calc(50% + 116px);bottom:24px;transform:translateX(-50%);width:min(1000px,calc(100% - 300px));box-sizing:border-box;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 10px 10px 22px;border-radius:24px;background:rgba(21,23,29,.95);backdrop-filter:blur(20px);border:1px solid #2A2E39;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.bar .grow{flex:1 1 240px}
+.cover{position:relative;aspect-ratio:2/3;border-radius:12px;overflow:hidden}
+.tick{position:absolute;top:10px;left:10px;width:24px;height:24px;border-radius:8px;background:rgba(11,12,16,.7);border:2px solid #EDEEF2;display:grid;place-items:center;font-size:13px;font-weight:700;box-sizing:border-box}
+.on .tick{background:#8EA2FF;border-color:#8EA2FF;color:#0B0C10}
+.on .cover,.on .stack{box-shadow:0 0 0 3px #8EA2FF}
+code,.mono{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12.5px}
+mark{background:rgba(142,162,255,.22);color:#D4DBFF;border-radius:3px;padding:0 2px}
+.note{padding:12px 16px;border-radius:16px;background:#1E2A22;color:#C6E9D6;display:flex;gap:12px;align-items:center}
+.note.info{background:#1C2033;color:#EDEEF2}.note.warn{background:#2A2416;color:#F2DFA6}
+.draft{position:fixed;bottom:12px;left:12px;padding:6px 12px;border-radius:999px;background:#2A2416;color:#E8C468;font-size:12px;font-weight:600;z-index:9}
+.people{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:22px}
+.who{border-radius:24px;background:#15171D;padding:12px 12px 16px;display:flex;flex-direction:column;gap:12px}
+.mosaic{display:grid;grid-template-columns:2fr 1fr;grid-template-rows:1fr 1fr;gap:4px;aspect-ratio:4/3;border-radius:16px;overflow:hidden}
+.mosaic span:first-child{grid-row:span 2}
+.who h3{margin:0 6px;font-size:16px;font-weight:700}.who p{margin:0 6px}
+.sets{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:22px 18px}
+.set{display:flex;flex-direction:column;gap:8px}.set .cover{aspect-ratio:3/4}
+.badge{position:absolute;bottom:10px;left:10px;padding:3px 9px;border-radius:999px;background:rgba(11,12,16,.75);font-size:12px}
+.new{position:absolute;top:10px;right:10px;width:9px;height:9px;border-radius:50%;background:#E58FE0}
+</style>
+</head>
+<body>
+<span class="draft">Draft for review · 6-0</span>
+<div class="shell">
+<nav class="side" aria-label="Main"><a class="brand" href="#">koma<i>/</i>1</a>
+<div class="nav"><a href="#" aria-current="page">Library</a><a href="#">Recent</a><a href="#">Collections</a><a href="#">Ingest</a></div>
+<div class="nav"><p>Libraries</p><a href="#"><span class="dot" style="background:#FF8A65"></span>Manga<span class="n">214</span></a><a href="#"><span class="dot" style="background:#8EA2FF"></span>Comics<span class="n">58</span></a><a href="#"><span class="dot" style="background:#5DD39E"></span>Webtoon<span class="n">31</span></a><a href="#" aria-current="page"><span class="dot" style="background:#E58FE0"></span>Cosplay<span class="n">12</span></a></div>
+</nav>
+<div class="main">
+<header class="top"><span class="search">Search cosplayers, sets, characters</span><span style="flex:1"></span><span class="avatar">M</span></header>
+<div class="row" style="margin-bottom:6px"><h1>Cosplay</h1><span class="dim">5 cosplayers · 12 sets · 1,840 photos · 14 videos</span><span style="flex:1"></span><button class="btn">Organise</button><button class="btn primary">Add files</button></div>
+<p class="dim small" style="margin:0 0 20px;max-width:820px">A cosplay library is photos, not pages, so it opens on people. Cosplayers come first as cards with their latest sets; under them every set as a portrait cover. Sort and filter pills are the same as the other libraries, with the cosplay words.</p>
+<div class="row" style="margin-bottom:22px"><button class="pill" aria-pressed="true">Cosplayers</button><button class="pill">All sets</button><button class="pill">Not seen</button><button class="pill">With videos</button><span style="flex:1"></span><button class="pill">Newest first</button></div>
+<div class="people">
+<a class="who" href="Set.html"><span class="mosaic"><span style="background:linear-gradient(160deg,#8C5A86,#3E2440)"></span><span style="background:#5A4A7A"></span><span style="background:#B07A6A"></span></span><h3>Mirelle</h3><p class="dim small">4 sets · 712 photos · 6 videos</p><p class="small">Latest: <b>Summer Beach</b> · 3 variants</p></a>
+<a class="who" href="#"><span class="mosaic"><span style="background:linear-gradient(160deg,#4A6E8C,#1F2E40)"></span><span style="background:#2E5A5A"></span><span style="background:#6B7F8E"></span></span><h3>Low Tide Club</h3><p class="dim small">3 sets · 455 photos</p><p class="small">Latest: <b>Harbor of Lanterns</b></p></a>
+<a class="who" href="#"><span class="mosaic"><span style="background:linear-gradient(160deg,#9A7A3A,#3E3018)"></span><span style="background:#7A5A2E"></span><span style="background:#5A2E4A"></span></span><h3>Ondine Vale</h3><p class="dim small">2 sets · 318 photos · 8 videos</p><p class="small">Latest: <b>Glass Garden</b> · 2 variants</p></a>
+<a class="who" href="#"><span class="mosaic"><span style="background:linear-gradient(160deg,#5E6B3A,#283018)"></span><span style="background:#3F5A3A"></span><span style="background:#59703A"></span></span><h3>Kestrel</h3><p class="dim small">2 sets · 240 photos</p><p class="small">Latest: <b>Forest Shrine</b></p></a>
+<a class="who" href="#"><span class="mosaic"><span style="background:linear-gradient(160deg,#6B3A44,#2E161C)"></span><span style="background:#4A3B62"></span><span style="background:#355876"></span></span><h3>Saffron Moss</h3><p class="dim small">1 set · 115 photos</p><p class="small">Latest: <b>Night Market</b></p></a>
+</div>
+<div class="row" style="margin:40px 0 16px"><h2>All sets</h2><span class="dim small">12 · newest first</span></div>
+<div class="sets">
+<a class="set" href="Set.html"><span class="cover" style="background:linear-gradient(160deg,#C08A9E,#4A2A3E)"><span class="new"></span><span class="badge">3 variants · 214</span></span><span><b>Summer Beach</b><br><span class="dim small">Mirelle · 2026</span></span></a>
+<a class="set" href="#"><span class="cover" style="background:linear-gradient(160deg,#4A6E8C,#1F2E40)"><span class="new"></span><span class="badge">186</span></span><span><b>Harbor of Lanterns</b><br><span class="dim small">Low Tide Club · 2026</span></span></a>
+<a class="set" href="#"><span class="cover" style="background:linear-gradient(160deg,#9A7A3A,#3E3018)"><span class="badge">2 variants · 160 · ▶ 5</span></span><span><b>Glass Garden</b><br><span class="dim small">Ondine Vale · 2026</span></span></a>
+<a class="set" href="#"><span class="cover" style="background:linear-gradient(160deg,#5A4A7A,#251E38)"><span class="badge">190 · ▶ 2</span></span><span><b>Starlit Uniform</b><br><span class="dim small">Mirelle · 2025</span></span></a>
+<a class="set" href="#"><span class="cover" style="background:linear-gradient(160deg,#5E6B3A,#283018)"><span class="badge">120</span></span><span><b>Forest Shrine</b><br><span class="dim small">Kestrel · 2025</span></span></a>
+<a class="set" href="#"><span class="cover" style="background:linear-gradient(160deg,#6B3A44,#2E161C)"><span class="badge">115</span></span><span><b>Night Market</b><br><span class="dim small">Saffron Moss · 2025</span></span></a>
+<a class="set" href="#"><span class="cover" style="background:linear-gradient(160deg,#2E5A5A,#142828)"><span class="badge">2 variants · 148</span></span><span><b>Tidepool Idol</b><br><span class="dim small">Low Tide Club · 2025</span></span></a>
+</div>
+</div>
+</div>
+</body>
+</html>

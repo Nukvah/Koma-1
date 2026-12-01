@@ -722,7 +722,7 @@ docs/prototype/design (select, move, jobs, trash, details).
   (takeout, wave 2e, will).
 - **Jobs**: `/jobs` lists changes (the admin sees everyone's, others their
   own), and `GET /jobs/events` streams their state as server-sent events
-  every half second; `assets/curator/curator.js`
+  every half second; `assets/ui/settings.js`
   updates the page from it.
 - **Progress** on series pages comes from what the account keeps
   (`pos:`, `epos:`): the edge strip and corner tag of each book, Read on
@@ -816,10 +816,10 @@ from the disk, so the plan the browser shows is the one the worker carries out.
   went in fine only counted, every failure (the worker's and the browser's) on a line with its reason.
   The change's message on `/jobs` is the same summary.
 - The pages: `GET /add?l=<library>[&c=<collection>]` or `?s=<series>` is the drop zone (also file and
-  folder pickers); `assets/curator/upload.js` reads the drop by name, asks `/up/plan`, shows the review
+  folder pickers); `assets/ui/add.js` reads the drop by name, asks `/up/plan`, shows the review
   sheet (each file's place and name, a switch for the standard names, a box per file), then sends files in
-  8 MiB pieces and packs image by image, retrying with backoff and resuming at the server's offset, and
-  commits. `GET /uploads[?m=YYYY-MM]` shows the log: each account its own drops and those to libraries it
+  8 MiB pieces and packs image by image, retrying with backoff and resuming at the server's offset (Pause
+  waits between pieces), and commits; the note it ends with has the change's Undo. `GET /uploads[?m=YYYY-MM]` shows the log: each account its own drops and those to libraries it
   may organise. Not built yet: dropping straight onto a library or series page (the series page links to
   `/add?s=`), and a log entry for an upload the browser never finished (it is swept after a day).
 - `tests/upload.rs` is the other half of M8's exit check: a 2 GB upload cut twice (at 700 MB and 1.5 GB)
