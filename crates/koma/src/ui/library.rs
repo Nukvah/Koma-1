@@ -1223,8 +1223,24 @@ fn nothing(s: &Shelf<'_>) -> Markup {
         },
         title,
         text: html! { (text) },
-        next: html! { a class="btn" href=(s.ask.with(|x| x.filter = Filter::All).url(l)) { "Show all" } },
+        next: html! {
+            @if s.ask.filter != Filter::All {
+                a class="btn" href=(s.ask.with(|x| x.filter = Filter::All).url(l)) { "Show all" }
+            } @else if s.organise {
+                a class="btn primary" href=(add_url(s)) { (icon(Icon::Upload)) "Add files" }
+            }
+        },
     })
+}
+
+/// The page that adds files here: to the library, or to the collection open.
+fn add_url(s: &Shelf<'_>) -> String {
+    let mut url = format!("/add?l={}", encode_path_part(&s.library.folder));
+    if let Some(c) = &s.ask.collection {
+        url.push_str("&c=");
+        url.push_str(&encode_path_part(c));
+    }
+    url
 }
 
 /// Previous and next: `1–50 of 214 · page 1 of 5`.
@@ -1770,6 +1786,37 @@ mod tests {
         let p = render(&ask, &[]);
         assert!(p.contains("Nothing you’re reading here"), "{p}");
         assert!(p.contains("href=\"/l/manga\">Show all</a>"), "{p}");
+    }
+
+    #[test]
+    fn an_empty_library_offers_add_files() {
+        let me = viewer();
+        let libraries = [Library::from_folder("manga", 0, 0)];
+        let at = |organise: bool| {
+            shelf(&Shelf {
+                me: &me,
+                libraries: &libraries,
+                library: &libraries[0],
+                ask: &Ask::default(),
+                tiles: &[],
+                total: 0,
+                series: 0,
+                ingest: &[],
+                notice: None,
+                reading: &[],
+                collections: &[],
+                head: None,
+                organise,
+                note: None,
+                people: &[],
+            })
+        };
+        let p = at(true);
+        assert!(p.contains("Nothing here yet"), "{p}");
+        assert!(p.contains("href=\"/add?l=manga\""), "{p}");
+        assert!(!p.contains(">Show all</a>"), "{p}");
+        // Whoever may not add sees no button.
+        assert!(!at(false).contains("href=\"/add?l=manga\""));
     }
 
     fn read_on(id: i64, series: &str, at: i64, epub: bool) -> ReadOn {
