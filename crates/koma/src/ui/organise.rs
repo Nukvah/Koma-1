@@ -461,6 +461,178 @@ fn move_plan(p: &MovePage<'_>) -> Markup {
     }
 }
 
+// Moving many at once (picked on a library page).
+
+/// What `/many/move` shows.
+pub struct ManyMovePage<'a> {
+    pub theme: Theme,
+    pub follow: bool,
+    pub back: (&'a str, &'a str),
+    pub heading: &'a str,
+    pub sub: &'a str,
+    /// What was picked, as a query (`l=…&c=…&s=…`), kept by both forms.
+    pub picked: &'a str,
+    /// The library's words: (collection, series).
+    pub words: ((&'a str, &'a str), (&'a str, &'a str)),
+    /// Renaming one collection: its name now.
+    pub rename: Option<&'a str>,
+    pub places: &'a [Place],
+    /// The library chosen.
+    pub library: &'a str,
+    /// Into one collection (`into`), else each keeps its own.
+    pub together: bool,
+    pub into: &'a str,
+    pub collections: &'a [String],
+    /// What the plan says beside its rows: collections that meet.
+    pub notes: &'a [String],
+    pub plan: Option<Result<&'a [PlanRow], &'a str>>,
+    /// Series moved, and their bytes.
+    pub series: usize,
+    pub size: u64,
+    pub error: Option<&'a str>,
+}
+
+pub fn many_move_page(p: &ManyMovePage<'_>) -> Markup {
+    let rows = match p.plan {
+        Some(Ok(rows)) => Some(rows),
+        _ => None,
+    };
+    let moving = rows.map_or(0, <[PlanRow]>::len);
+    let steps = [
+        Step::Done("Pick"),
+        if rows.is_some() {
+            Step::Done("Where to")
+        } else {
+            Step::Now("Where to")
+        },
+        if rows.is_some() {
+            Step::Now("Check the plan")
+        } else {
+            Step::Todo("Check the plan")
+        },
+    ];
+    let (cw, sw) = p.words;
+    let bar = html! {
+        span class="grow" {
+            b { (plural(p.series as i64, sw)) }
+            span class="dim" { " · " (p.sub) @if p.size > 0 { " · " (human_size(p.size)) } }
+        }
+        a class="btn" href=(p.back.0) { "Cancel" }
+        button class="btn primary" type="submit" form="apply" disabled[rows.is_none() || moving == 0] {
+            @if p.rename.is_some() { "Rename the " (cw.0) } @else { "Move " (plural(moving as i64, sw)) }
+        }
+    };
+    let where_to = html! {
+        form class="fl-card fl-where" id="where" method="get" action="/many/move" data-live aria-label="Where to" {
+            (hidden_query(p.picked))
+            @if let Some(old) = p.rename {
+                h2 { "New name" }
+                input type="hidden" name="rename" value="1";
+                input type="hidden" name="to" value=(p.library);
+                input type="hidden" name="how" value="into";
+                label class="field" {
+                    "The " (cw.0) " " b { (old) } " becomes"
+                    input name="into" value=(p.into) required autocomplete="off" data-live-text;
+                }
+                p class="small dim" { "Its folder gets the new name; every " (sw.0) " in it goes along. A name another " (cw.0) " has puts them together." }
+            } @else {
+                h2 { "Where to" }
+                div class="pills" role="group" aria-label="Library" {
+                    @for l in p.places {
+                        label class="pill" {
+                            input type="radio" name="to" value=(l.folder) checked[l.folder == p.library] data-go;
+                            span class="dot" style={ "--c:" (l.colour) } {}
+                            (l.name)
+                        }
+                    }
+                }
+                fieldset class="fl-how" {
+                    legend { (capital(cw.1)) }
+                    label class="fl-target" {
+                        input type="radio" name="how" value="keep" checked[!p.together] data-go;
+                        span class="grow" { b { "Stay " (cw.1) } span class="dim" { "Each " (sw.0) " keeps the " (cw.0) " it is in, or none" } }
+                    }
+                    label class="fl-target" {
+                        input type="radio" name="how" value="into" checked[p.together] data-go;
+                        span class="grow" {
+                            b { "All into one " (cw.0) }
+                            input name="into" value=(p.into) list="collections" placeholder={ "Empty: no " (cw.0) } aria-label={ "Which " (cw.0) } autocomplete="off" data-pick="into";
+                        }
+                    }
+                    datalist id="collections" { @for c in p.collections { option value=(c) {} } }
+                }
+            }
+            noscript { button class="btn" type="submit" { "Show the plan" } }
+        }
+    };
+    let plan = html! {
+        section class="fl-card fl-plan" id="plan" data-live-part aria-label="The plan" {
+            div class="fl-plan-head" {
+                h2 { "The plan " span class="dim" { "· a dry run, nothing has moved yet" } }
+                @if let Some(rows) = rows {
+                    span class="dim small" { (plural(rows.len() as i64, ("folder", "folders"))) " · moved whole, with every file in them" }
+                }
+            }
+            @match p.plan {
+                None => {
+                    p class="dim" { "Pick where they go: the plan shows each folder's place now and after, before anything changes." }
+                }
+                Some(Err(e)) => {
+                    div class="note warn" { (icon(Icon::TriangleAlert)) span class="grow" { (e) } }
+                }
+                Some(Ok(rows)) => {
+                    form id="apply" method="post" action="/many/move" {
+                        (hidden_query(p.picked))
+                        input type="hidden" name="to" value=(p.library);
+                        input type="hidden" name="how" value=(if p.together { "into" } else { "keep" });
+                        input type="hidden" name="into" value=(p.into);
+                        @if p.rename.is_some() { input type="hidden" name="rename" value="1"; }
+                        @for n in p.notes {
+                            div class="note info" { (icon(Icon::Info)) span class="grow" { (n) } }
+                        }
+                        @if rows.is_empty() {
+                            p class="dim" { "Nothing to move: they are there already." }
+                        } @else {
+                            div class="fl-cols" aria-hidden="true" { span { "Now" } span {} span { "After" } }
+                        }
+                        @for r in rows {
+                            div class={ "fl-row" @if r.clash { " clash" } } data-from=(r.from) data-to=(r.to) {
+                                div class="fl-move" {
+                                    code class="fl-path" { (r.from) "/" }
+                                    span class="fl-arrow" { "→" }
+                                    (path_change(&r.from, &r.to))
+                                }
+                                @if r.clash {
+                                    div class="fl-clash" {
+                                        span { b { "A folder of that name is already there." } " This one is named with “(2)”: merge them after, from its page, if they are the same." }
+                                    }
+                                }
+                            }
+                        }
+                        p class="small dim fl-foot" { "Reading progress, details and edits go with the books. One journaled change: Undo stays in Jobs while the folders are as it leaves them." }
+                    }
+                }
+            }
+        }
+    };
+    flow(Flow {
+        title: p.heading,
+        theme: p.theme,
+        follow: p.follow,
+        back: p.back,
+        heading: p.heading,
+        sub: html! { (p.sub) },
+        steps: &steps,
+        aside: None,
+        head: html! {},
+        main: html! {
+            @if let Some(e) = p.error { div class="note danger" role="alert" { (icon(Icon::CircleAlert)) span class="grow" { (e) } } }
+            div class="fl-two" { (where_to) (plan) }
+        },
+        bar: Some(bar),
+    })
+}
+
 // The naming standard.
 
 /// A row of a naming plan, as shown.
@@ -479,8 +651,9 @@ pub struct NamingPage<'a> {
     pub name: &'a str,
     /// "Webtoon · 61 books".
     pub sub: &'a str,
-    /// `s=4` or `l=manga`, for the form and the fix-up link.
-    pub scope: (&'a str, &'a str),
+    /// `s=4`, `s=4&s=9` or `l=manga` (a query), for the form and the
+    /// fix-up link.
+    pub scope: &'a str,
     pub cosplay: bool,
     pub renames: &'a [NameRow<'a>],
     pub same: &'a [NameRow<'a>],
@@ -492,7 +665,7 @@ pub struct NamingPage<'a> {
 pub fn naming_page(p: &NamingPage<'_>) -> Markup {
     let n = p.renames.len();
     let heading = format!("Naming · {}", p.name);
-    let fixup_url = format!("/fixup?{}={}", p.scope.0, p.scope.1);
+    let fixup_url = format!("/fixup?{}", p.scope);
     let steps = [Step::Now("Check the plan"), Step::Todo("Rename")];
     let bar = html! {
         span class="grow" {
@@ -545,7 +718,7 @@ pub fn naming_page(p: &NamingPage<'_>) -> Markup {
                 }
             }
             form class="fl-card fl-names" id="rename" method="post" action="/naming" aria-label="Rename plan" data-ticks {
-                input type="hidden" name=(p.scope.0) value=(p.scope.1);
+                (hidden_query(p.scope))
                 div class="fl-plan-head" {
                     h2 { "The plan " span class="dim" { "· a dry run" @if !p.cosplay && n > 0 { ", every row ticked" } } }
                     @if !p.cosplay && n > 1 {
@@ -598,6 +771,16 @@ pub fn naming_page(p: &NamingPage<'_>) -> Markup {
         },
         bar: Some(bar),
     })
+}
+
+/// A query's pairs as hidden fields.
+fn hidden_query(q: &str) -> Markup {
+    html! {
+        @for pair in q.split('&').filter(|p| !p.is_empty()) {
+            @let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+            input type="hidden" name=(k) value=(crate::serve::percent_decode(v).unwrap_or_default());
+        }
+    }
 }
 
 fn capital(s: &str) -> String {

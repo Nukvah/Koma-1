@@ -40,6 +40,13 @@ pub struct State<'a> {
     pub next: Markup,
 }
 
+/// A name that may be too long for its place: kept to one line and cut
+/// with "…", and the script (assets/ui/shell.js) slides the rest into view
+/// (always in a button or the breadcrumb, on hover elsewhere).
+pub fn fit(text: &str) -> Markup {
+    html! { span class="fit" title=(text) { span { (text) } } }
+}
+
 pub fn state(s: State<'_>) -> Markup {
     html! {
         section class=(s.tone.class()) {

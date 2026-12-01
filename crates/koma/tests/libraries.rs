@@ -305,7 +305,7 @@ async fn each_library_has_its_page() {
         assert_eq!(status, 200);
         assert!(
             series.contains(
-                "<a href=\"/l/manga\">Manga</a><span>/</span><a href=\"/l/manga?c=Saga\">Saga</a>"
+                "<a href=\"/l/manga\"><span class=\"fit\" title=\"Manga\"><span>Manga</span></span></a><span>/</span><a href=\"/l/manga?c=Saga\"><span class=\"fit\" title=\"Saga\"><span>Saga</span></span></a>"
             ),
             "{series}"
         );

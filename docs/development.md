@@ -954,9 +954,11 @@ round (`-<column>`, `aria-sort` says which).
 | `GET /s/{id}?select` (`=all`, `=unread`), `POST /organise` | select mode: mark read or unread, move, details, delete |
 | `POST /marked/undo` | put back the positions the last marking changed |
 | `GET /move`, `POST /move` | where to move books or a series, the plan, and applying it |
+| `GET /l/{folder}?select` (`=all`), `POST /many` | a library's organise mode: collections and series picked, then mark read or unread, naming, rename, move, trash |
+| `GET /many/move`, `POST /many/move` | moving (or renaming a collection of) the series picked, folder by folder: one `series` change with `many` |
 | `GET /details`, `POST /details` | editing one or several books' details |
 | `GET /trash`, `POST /trash` | the trash: restore, delete for good, keep time |
-| `GET /naming?s=…` or `?l=…`, `POST /naming` | the rename plan of a series or a library, and applying it |
+| `GET /naming?s=…` (several `s` for those picked) or `?l=…`, `POST /naming` | the rename plan of a series, several, or a library, and applying it |
 | `GET /fixup`, `POST /fixup` | the fix-up queue: rename from answers, or keep the name |
 | `GET /jobs`, `GET /jobs/events`, `POST /jobs/{id}/{pause,resume,cancel,undo}` | changes, live |
 | `GET /search?q={query}&l={folder}` | search, in every library or one (see Search) |

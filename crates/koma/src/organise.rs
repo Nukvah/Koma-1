@@ -266,53 +266,73 @@ pub fn plan(c: &Catalog, kind: &str, p: &Value) -> Result<Plan, String> {
                 out.remove_after = Some(from.path);
             }
         }
+        // One series folder, or several (`many`: each with where it goes).
         "series" => {
-            let s = c
-                .series_by_id(p.get("series").and_then(Value::as_i64).unwrap_or(0))
-                .map_err(err)?
-                .ok_or("that series is gone")?;
-            // Loose books, or books straight in a library folder (which
-            // holds other series too): not a folder of its own.
-            let holds_others = c
-                .series()
-                .map_err(err)?
-                .iter()
-                .any(|o| o.id != s.id && rebase(&o.path, &s.path, "x").is_some());
-            if s.path.starts_with('\0') || holds_others {
-                return Err(format!(
-                    "{} is not a folder of its own: move its books instead",
-                    s.name
-                ));
+            let list = match p.get("many").and_then(Value::as_array) {
+                Some(many) => many.clone(),
+                None => vec![p.clone()],
+            };
+            let all = c.series().map_err(err)?;
+            for item in &list {
+                if let Some(step) = series_step(c, &all, item, &mut taken)? {
+                    out.steps.push(step);
+                }
             }
-            let to = target(
-                c,
-                &json!({
-                    "library": p.get("library").cloned().unwrap_or_default(),
-                    "collection": p.get("collection").cloned().unwrap_or_default(),
-                    "name": p.get("name").cloned().unwrap_or_default(),
-                }),
-            )?;
-            if to == s.path {
-                return Ok(out);
-            }
-            if rebase(&to, &s.path, "").is_some() {
-                return Err("a folder can't move into itself".into());
-            }
-            let (to, clash) = free(c, &to, true, &taken);
-            out.steps.push(Step {
-                book: None,
-                series: Some(s.id),
-                from: s.path,
-                to,
-                photos: false,
-                folder: true,
-                clash,
-                skip: false,
-            });
         }
         _ => return Err(format!("no plan for {kind}")),
     }
     Ok(out)
+}
+
+/// The step of a series folder moved to `library/collection/name` (from
+/// `item`), or none if it is there already.
+fn series_step(
+    c: &Catalog,
+    all: &[crate::catalog::Series],
+    item: &Value,
+    taken: &mut Vec<String>,
+) -> Result<Option<Step>, String> {
+    let s = c
+        .series_by_id(item.get("series").and_then(Value::as_i64).unwrap_or(0))
+        .map_err(|e| e.to_string())?
+        .ok_or("that series is gone")?;
+    // Loose books, or books straight in a library folder (which holds
+    // other series too): not a folder of its own.
+    let holds_others = all
+        .iter()
+        .any(|o| o.id != s.id && rebase(&o.path, &s.path, "x").is_some());
+    if s.path.starts_with('\0') || holds_others {
+        return Err(format!(
+            "{} is not a folder of its own: move its books instead",
+            s.name
+        ));
+    }
+    let to = target(
+        c,
+        &json!({
+            "library": item.get("library").cloned().unwrap_or_default(),
+            "collection": item.get("collection").cloned().unwrap_or_default(),
+            "name": item.get("name").cloned().unwrap_or_default(),
+        }),
+    )?;
+    if to == s.path {
+        return Ok(None);
+    }
+    if rebase(&to, &s.path, "").is_some() {
+        return Err("a folder can't move into itself".into());
+    }
+    let (to, clash) = free(c, &to, true, taken);
+    taken.push(to.clone());
+    Ok(Some(Step {
+        book: None,
+        series: Some(s.id),
+        from: s.path,
+        to,
+        photos: false,
+        folder: true,
+        clash,
+        skip: false,
+    }))
 }
 
 /// A change the worker is carrying out.

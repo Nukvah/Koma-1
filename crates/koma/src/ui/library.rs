@@ -21,6 +21,8 @@ use crate::variants::{self, Format};
 /// Series a grid chunk holds: whole rows at most column counts (2 to 6,
 /// 10, 12).
 pub const GRID_CHUNK: usize = 60;
+/// Covers organise mode shows at once: everything, for most libraries.
+pub const SELECT_PAGE: usize = 600;
 /// Rows a table page holds.
 pub const TABLE_PAGE: usize = 50;
 /// How long a series with nothing read counts as new after a book of it
@@ -330,6 +332,9 @@ pub struct Ask {
     pub collection: Option<String>,
     /// 1-based.
     pub page: usize,
+    /// Organise mode (`?select`): every cover a checkbox; `Some(true)`
+    /// with every one picked (`?select=all`).
+    pub select: Option<bool>,
 }
 
 impl Default for Ask {
@@ -340,6 +345,7 @@ impl Default for Ask {
             sort: Sort::TITLE,
             collection: None,
             page: 1,
+            select: None,
         }
     }
 }
@@ -373,6 +379,7 @@ impl Ask {
             sort,
             collection: get("c"),
             page,
+            select: get("select").map(|v| v == "all"),
         })
     }
 
@@ -388,6 +395,9 @@ impl Ask {
 
     /// Series a page holds.
     pub fn per_page(&self) -> usize {
+        if self.select.is_some() {
+            return SELECT_PAGE;
+        }
         match self.view {
             View::Grid => GRID_CHUNK,
             View::Table => TABLE_PAGE,
@@ -411,6 +421,9 @@ impl Ask {
         }
         if self.page > 1 {
             parts.push(format!("page={}", self.page));
+        }
+        if self.select.is_some() {
+            parts.push("select".into());
         }
         let mut url = library.url();
         if !parts.is_empty() {
@@ -458,6 +471,26 @@ pub struct Shelf<'a> {
     pub collections: &'a [String],
     /// One collection's card, over its series.
     pub head: Option<&'a Pile>,
+    /// The account may organise the library: the Organise button.
+    pub organise: bool,
+    /// How a change made from the page went.
+    pub note: Option<&'a super::series::Note>,
+    /// A cosplay library's cosplayers, over its sets.
+    pub people: &'a [Person],
+}
+
+/// A cosplayer as a cosplay library shows them: a card with their latest
+/// sets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Person {
+    pub name: String,
+    pub sets: i64,
+    pub variants: i64,
+    pub photos: i64,
+    /// Their latest sets' covers (up to three), newest first.
+    pub covers: Vec<(i64, Option<Cover>)>,
+    /// Their newest set, and its variants.
+    pub latest: (String, i64),
 }
 
 /// A collection as its card shows it.
@@ -549,7 +582,7 @@ fn pile_head(p: &Pile) -> Markup {
             span { "/" }
             a href={ "/collections?l=" (encode_path_part(&l.folder)) } { (capitalised(l.kind.words().collection.1)) }
             span { "/" }
-            span class="here" { (p.name) }
+            span class="here" { (super::parts::fit(&p.name)) }
         }
         section class="pile-head" {
             (fan(&p.covers, "fan big"))
@@ -560,7 +593,7 @@ fn pile_head(p: &Pile) -> Markup {
             div class="row" {
                 @if let Some(r) = &p.read_on {
                     a class="btn light" href=(r.url()) data-read-on {
-                        (icon(Icon::Play)) "Read on · " (r.series)
+                        (icon(Icon::Play)) (super::parts::fit(&format!("Read on · {}", r.series)))
                     }
                 }
                 @if p.may_add {
@@ -887,6 +920,148 @@ fn series_tile(e: &Entry, words: crate::libraries::Words, flat: bool) -> Markup 
     }
 }
 
+/// A cosplay set: a portrait cover with its variants and photos on it.
+fn set_tile(e: &Entry, words: crate::libraries::Words, flat: bool) -> Markup {
+    let done = e.reading == Reading::Done;
+    html! {
+        a class="tile" href={ "/s/" (e.id) } {
+            span class=(if done { "cover done" } else { "cover" }) style={ "--c:" (tint(e.cover.as_ref(), e.id)) } {
+                span class="cover-name" aria-hidden="true" { (e.name) }
+                @if let Some(c) = &e.cover { (picture(c)) }
+                @if matches!(e.reading, Reading::Unread { new: true }) { span class="set-new" aria-label="New" {} }
+                span class="set-count" {
+                    @if e.books > 1 { (plural(e.books, words.book)) " · " }
+                    (thousands(e.pages))
+                }
+            }
+            span class="tile-text" {
+                b { (e.name) }
+                span class="dim" {
+                    @if flat { @if let Some(c) = &e.collection { (c) } @else { (plural(e.pages, ("photo", "photos"))) } }
+                    @else { (plural(e.pages, ("photo", "photos"))) }
+                }
+            }
+        }
+    }
+}
+
+/// A cosplay library's cosplayers: a card each, with their latest sets.
+fn people(s: &Shelf<'_>) -> Markup {
+    let l = s.library;
+    html! {
+        section class="people" aria-label="Cosplayers" {
+            @for p in s.people {
+                a class="person" href={ (l.url()) "?c=" (encode_path_part(&p.name)) } {
+                    span class="faces" aria-hidden="true" {
+                        @for i in 0..3 {
+                            @let at = p.covers.get(i).or(p.covers.first());
+                            @if let Some((id, c)) = at {
+                                span class="cover" style={ "--c:" (tint(c.as_ref(), id + i as i64)) } {
+                                    @if let Some(c) = c { (picture(c)) }
+                                }
+                            }
+                        }
+                    }
+                    b { (p.name) }
+                    span class="dim" { (plural(p.sets, ("set", "sets"))) " · " (plural(p.photos, ("photo", "photos"))) }
+                    span class="small" {
+                        "Latest: " b { (p.latest.0) }
+                        @if p.latest.1 > 1 { " · " (plural(p.latest.1, ("variant", "variants"))) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Organise mode's heading: what it is for, Select all, none, Done.
+fn select_head(s: &Shelf<'_>) -> Markup {
+    let l = s.library;
+    let a = s.ask;
+    let w = l.kind.words();
+    let title = a.collection.as_deref().unwrap_or(&l.name);
+    html! {
+        header class="select-head" {
+            span class="grow" {
+                b { "Organise " (title) }
+                span class="dim" {
+                    "Pick " (w.collection.1) " and " (w.series.1) ", then one action for all of them. A "
+                    (w.collection.0) " is picked whole, with every " (w.series.0) " in it."
+                }
+            }
+            a class="btn" href=(a.with(|x| x.select = Some(true)).url(l)) data-pick="all" { "Select all" }
+            a class="btn" href=(a.with(|x| x.select = Some(false)).url(l)) data-pick="none" { "Select none" }
+            a class="btn light" href=(a.with(|x| x.select = None).url(l)) { "Done" }
+        }
+    }
+}
+
+/// Organise mode: every cover a checkbox in one form, and the bar.
+fn picking(s: &Shelf<'_>) -> Markup {
+    let l = s.library;
+    let w = l.kind.words();
+    let all = s.ask.select == Some(true);
+    html! {
+        form class="picking" method="post" action="/many"
+            data-many=(format!("{}|{}|{}|{}|{}|{}", w.collection.0, w.collection.1, w.series.0, w.series.1, w.book.0, w.book.1)) {
+            input type="hidden" name="l" value=(l.folder);
+            div class="covers" {
+                @for t in s.tiles {
+                    @match t {
+                        Tile::Series(e) => {
+                            label class="tile pick" {
+                                span class="pick-cover" {
+                                    span class="cover" style={ "--c:" (tint(e.cover.as_ref(), e.id)) } {
+                                        span class="cover-name" aria-hidden="true" { (e.name) }
+                                        @if let Some(c) = &e.cover { (picture(c)) }
+                                    }
+                                    input type="checkbox" name="s" value=(e.id) checked[all] aria-label=(e.name) data-books=(e.books);
+                                }
+                                span class="tile-text" {
+                                    b { (e.name) }
+                                    span class="dim" {
+                                        (plural(e.books, w.book))
+                                        @if let Some(c) = &e.collection { " · in " (c) }
+                                    }
+                                }
+                            }
+                        }
+                        Tile::Collection { name, series, books, cover } => {
+                            @let id = name.bytes().map(i64::from).sum::<i64>();
+                            label class="tile pick" {
+                                span class="pick-cover stack" {
+                                    span class="stack-back" style={ "--c:" (shade(id + 2)) } {}
+                                    span class="stack-mid" style={ "--c:" (shade(id + 1)) } {}
+                                    span class="cover" style={ "--c:" (tint(cover.as_ref(), id)) } {
+                                        span class="cover-name" aria-hidden="true" { (name) }
+                                        @if let Some(c) = cover { (picture(c)) }
+                                    }
+                                    input type="checkbox" name="c" value=(name) checked[all] aria-label=(name) data-books=(books) data-series=(series);
+                                }
+                                span class="tile-text" {
+                                    b { (name) }
+                                    span class="dim" { (capitalised(w.collection.0)) " · " (plural(*series, w.series)) " · " (plural(*books, w.book)) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            div class="actions" role="toolbar" aria-label="Picked" {
+                b data-count {
+                    span data-n { "Pick " (w.collection.1) " or " (w.series.1) ", then" }
+                    span class="dim" data-sum {}
+                }
+                button class="btn" type="submit" name="do" value="read" { "Mark read" }
+                button class="btn" type="submit" name="do" value="naming" { "Naming standard" }
+                button class="btn" type="submit" name="do" value="rename" data-one { "Rename…" }
+                button class="btn icon danger-btn" type="submit" name="do" value="trash" aria-label="Trash picked" { (icon(Icon::Trash)) }
+                button class="btn primary" type="submit" name="do" value="move" { "Move to…" }
+            }
+        }
+    }
+}
+
 fn collection_tile(
     library: &Library,
     name: &str,
@@ -977,6 +1152,11 @@ fn toolbar(s: &Shelf<'_>) -> Markup {
                                 aria-current=[(a.sort == o).then_some("true")] { (o.label()) }
                         }
                     }
+                }
+            }
+            @if s.organise {
+                a class="pill" href=(a.with(|x| { x.select = Some(false); x.view = View::Grid; }).url(l)) aria-keyshortcuts="e" data-organise {
+                    (icon(Icon::FolderInput)) "Organise"
                 }
             }
             div class="seg" role="group" aria-label="View" {
@@ -1074,11 +1254,13 @@ fn pager(s: &Shelf<'_>) -> Markup {
 
 fn grid(s: &Shelf<'_>) -> Markup {
     let w = s.library.kind.words();
-    let flat = !s.ask.stacks() && s.ask.collection.is_none();
+    let cosplay = s.library.kind == crate::libraries::Kind::Cosplay;
+    let flat = (!s.ask.stacks() || cosplay) && s.ask.collection.is_none();
     html! {
-        div class="covers" data-scroll {
+        div class=(if cosplay { "covers sets" } else { "covers" }) data-scroll {
             @for t in s.tiles {
                 @match t {
+                    Tile::Series(e) if cosplay => { (set_tile(e, w, flat)) }
                     Tile::Series(e) => { (series_tile(e, w, flat)) }
                     Tile::Collection { name, series, books, cover } => {
                         (collection_tile(s.library, name, *series, *books, cover.as_ref()))
@@ -1204,15 +1386,38 @@ pub fn shelf(s: &Shelf<'_>) -> String {
         None => l.name.clone(),
     };
     let back = s.ask.url(l);
+    if s.ask.select.is_some() {
+        let main = html! {
+            (select_head(s))
+            @if s.tiles.is_empty() { (nothing(s)) } @else { (picking(s)) (pager(s)) }
+        };
+        return page(Shell {
+            title: &format!("Organise {title}"),
+            me: s.me,
+            libraries: s.libraries,
+            here: Here::In(&l.folder),
+            query: "",
+            back: &back,
+            head: html! { script type="module" src=(assets::library_js_url()) {} },
+            list: collection_list(s),
+            side: None,
+            main,
+        })
+        .into_string();
+    }
     let main = html! {
         (library_pills(s))
         @if let Some(n) = s.notice {
             div class="note warn" role="status" { (icon(Icon::TriangleAlert)) span class="grow" { (PreEscaped(n)) } }
         }
+        @if let Some(n) = s.note { (super::series::note(n)) }
         @if let Some(p) = s.head { (pile_head(p)) }
         @if let Some((first, rest)) = s.reading.split_first() {
             (hero(first, l))
             (also(rest))
+        }
+        @if !s.people.is_empty() {
+            (people(s))
         }
         (toolbar(s))
         @if s.tiles.is_empty() {
@@ -1457,6 +1662,9 @@ mod tests {
             reading: &[],
             collections: &[],
             head: None,
+            organise: false,
+            note: None,
+            people: &[],
         })
     }
 
@@ -1599,6 +1807,9 @@ mod tests {
             reading: &reading,
             collections: &["Moonforge".into()],
             head: None,
+            organise: false,
+            note: None,
+            people: &[],
         });
         assert!(p.contains("<h2>Harbor of Lanterns</h2>"), "{p}");
         assert!(
@@ -1648,6 +1859,9 @@ mod tests {
             reading: &[],
             collections: &["Moonforge".into()],
             head: Some(&pile),
+            organise: false,
+            note: None,
+            people: &[],
         });
         assert!(p.contains("<section class=\"pile-head\">"), "{p}");
         assert!(p.contains("Read on · Harbor of Lanterns"), "{p}");

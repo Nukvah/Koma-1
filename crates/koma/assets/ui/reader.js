@@ -373,10 +373,65 @@ const mark = () => {
   const here = thumbs.children[list[0] - 1];
   if (here) here.scrollIntoView({ block: 'nearest', inline: 'center' });
 };
+// The row's own scroller: a handle as wide as the share in view, dragged
+// or clicked to; the wheel scrolls the row sideways.
+const thumbTrack = $('.rd-thumbs-track');
+const thumbHandle = thumbTrack && thumbTrack.firstElementChild;
+const thumbsReversed = () => thumbs.classList.contains('rtl');
+const thumbsRoom = () => Math.max(thumbs.scrollWidth - thumbs.clientWidth, 0);
+// How far thumbsAlong, 0 to 1 from the start of the row as it reads (a thumbsReversed
+// row scrolls from its right end, with scrollLeft at 0 there and negative).
+const thumbsAlong = () => {
+  const r = thumbsRoom();
+  if (!r) return 0;
+  const l = Math.abs(thumbs.scrollLeft) / r;
+  return thumbsReversed() ? 1 - l : l;
+};
+const placeHandle = () => {
+  if (!thumbTrack || thumbs.hidden) return;
+  const r = thumbsRoom();
+  thumbTrack.style.visibility = r ? '' : 'hidden';
+  const share = thumbs.clientWidth / thumbs.scrollWidth;
+  const w = Math.max(share * thumbTrack.clientWidth, 32);
+  thumbHandle.style.width = w + 'px';
+  thumbHandle.style.left = thumbsAlong() * (thumbTrack.clientWidth - w) + 'px';
+};
+const thumbsScrollTo = f => {
+  f = Math.min(Math.max(f, 0), 1);
+  thumbs.scrollLeft = thumbsReversed() ? -(1 - f) * thumbsRoom() : f * thumbsRoom();
+};
+if (thumbTrack) {
+  on(thumbs, 'scroll', placeHandle, { passive: true });
+  on(window, 'resize', placeHandle);
+  on(thumbs, 'wheel', e => {
+    if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+    e.preventDefault();
+    thumbs.scrollLeft += e.deltaY;
+  }, { passive: false });
+  let thumbGrab = null;
+  const at = e => {
+    const box = thumbTrack.getBoundingClientRect();
+    const w = thumbHandle.offsetWidth;
+    return (e.clientX - box.left - thumbGrab) / Math.max(box.width - w, 1);
+  };
+  on(thumbTrack, 'pointerdown', e => {
+    const h = thumbHandle.getBoundingClientRect();
+    // On the thumbHandle: dragged from where it was taken; else it centres there.
+    thumbGrab = e.target === thumbHandle ? e.clientX - h.left : h.width / 2;
+    thumbTrack.setPointerCapture(e.pointerId);
+    thumbTrack.classList.add('dragging');
+    thumbsScrollTo(at(e));
+  });
+  on(thumbTrack, 'pointermove', e => { if (thumbGrab !== null) thumbsScrollTo(at(e)); });
+  const thumbDrop = () => { thumbGrab = null; thumbTrack.classList.remove('dragging'); };
+  on(thumbTrack, 'pointerup', thumbDrop);
+  on(thumbTrack, 'pointercancel', thumbDrop);
+}
 const thumbsOn = want => {
   want = want ?? thumbs.hidden;
   if (want && !pages) return;
   thumbs.hidden = !want;
+  if (thumbTrack) thumbTrack.hidden = !want;
   body.classList.toggle('thumbs', want);
   thumbsButton.setAttribute('aria-pressed', want);
   if (!want) return;
@@ -388,6 +443,7 @@ const thumbsOn = want => {
     }).join('');
   }
   mark();
+  placeHandle();
 };
 on(thumbsButton, 'click', () => thumbsOn());
 

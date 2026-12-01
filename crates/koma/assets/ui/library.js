@@ -117,3 +117,62 @@ document.addEventListener('keydown', e => {
     location.href = on.href;
   }
 });
+
+// Organise mode: what is picked counted in the bar, its buttons off while
+// nothing is (Rename only for one thing); Select all and none in place;
+// shift and a click picks a run; e opens it from the library.
+const many = document.querySelector('form[data-many]');
+if (many) {
+  const boxes = () => [...many.querySelectorAll('input[type=checkbox]')];
+  const n = many.querySelector('[data-n]');
+  const sum = many.querySelector('[data-sum]');
+  const first = n.textContent;
+  const buttons = [...many.querySelectorAll('.actions button')];
+  const [c1, cn, s1, sn, b1, bn] = many.dataset.many.split('|');
+  const say = (k, one, more) => k + ' ' + (k === 1 ? one : more);
+  const count = () => {
+    const picked = boxes().filter(b => b.checked);
+    const groups = picked.filter(b => b.name === 'c');
+    const series = picked.filter(b => b.name === 's');
+    const parts = [];
+    if (groups.length) parts.push(say(groups.length, c1, cn));
+    if (series.length) parts.push(say(series.length, s1, sn));
+    n.textContent = picked.length ? parts.join(' and ') : first;
+    const inAll = series.length + groups.reduce((t, b) => t + Number(b.dataset.series || 0), 0);
+    const books = picked.reduce((t, b) => t + Number(b.dataset.books || 0), 0);
+    sum.textContent = picked.length ? ` · ${say(inAll, s1, sn)} · ${say(books, b1, bn)}` : '';
+    for (const b of buttons) b.disabled = !picked.length || (b.hasAttribute('data-one') && picked.length !== 1);
+  };
+  many.addEventListener('change', count);
+  let last = null;
+  many.addEventListener('click', e => {
+    const b = e.target;
+    if (!(b instanceof HTMLInputElement) || b.type !== 'checkbox') return;
+    const list = boxes();
+    if (e.shiftKey && last && last !== b) {
+      const [from, to] = [list.indexOf(last), list.indexOf(b)].sort((x, y) => x - y);
+      for (const x of list.slice(from, to + 1)) x.checked = b.checked;
+      count();
+    }
+    last = b;
+  });
+  for (const a of document.querySelectorAll('.select-head [data-pick]')) {
+    a.addEventListener('click', e => {
+      e.preventDefault();
+      for (const b of boxes()) b.checked = a.dataset.pick === 'all';
+      count();
+    });
+  }
+  count();
+}
+
+document.addEventListener('keydown', e => {
+  if (e.key !== 'e' || e.ctrlKey || e.metaKey || e.altKey) return;
+  const t = e.target;
+  if (t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+  const go = document.querySelector('a[data-organise]');
+  if (go) {
+    e.preventDefault();
+    location.href = go.href;
+  }
+});

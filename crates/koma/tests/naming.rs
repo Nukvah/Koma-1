@@ -423,8 +423,9 @@ async fn fix_ups_and_the_cosplay_tidy() {
             shelf.contains(" set</span>") || shelf.contains(" sets</span>"),
             "{shelf}"
         );
+        // Its cosplayers as cards, with their latest set.
         assert!(
-            shelf.contains("Cosplayer · ") && shelf.contains("variant"),
+            shelf.contains("class=\"person\"") && shelf.contains("Latest: "),
             "{shelf}"
         );
         let table = request(addr, "GET", "/l/cosplay?view=table", "").body;

@@ -62,7 +62,7 @@ if (live) {
       if (radio) radio.checked = true;
       soon(300);
     }
-    if (t.matches('input[name="name"], input[name="c"]:not(select)')) soon(300);
+    if (t.matches('input[name="name"], input[name="c"]:not(select), [data-live-text]')) soon(300);
   });
   live.addEventListener('submit', (e) => {
     e.preventDefault();

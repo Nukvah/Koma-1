@@ -17,25 +17,44 @@ use crate::libraries::{Kind as LibraryKind, Library, library_of};
 use crate::naming::{self, Row, Status};
 use crate::serve::{AppState, Failure};
 
-/// What a plan is of: one series, or one library.
+/// What a plan is of: one series, several (picked on a library page), or
+/// one library.
 #[derive(Clone)]
 enum Scope {
     Series(i64),
+    Many(Vec<i64>),
     Library(String),
 }
 
 impl Scope {
     fn from(get: &dyn Fn(&str) -> Vec<String>) -> Option<Self> {
-        if let Some(s) = get("s").first().and_then(|s| s.parse().ok()) {
-            return Some(Scope::Series(s));
+        let mut ids: Vec<i64> = get("s").iter().filter_map(|s| s.parse().ok()).collect();
+        ids.dedup();
+        match ids.len() {
+            0 => get("l").into_iter().next().map(Scope::Library),
+            1 => Some(Scope::Series(ids[0])),
+            _ => Some(Scope::Many(ids)),
         }
-        get("l").into_iter().next().map(Scope::Library)
     }
 
     fn query(&self) -> String {
         match self {
             Scope::Series(s) => format!("s={s}"),
+            Scope::Many(ids) => ids
+                .iter()
+                .map(|s| format!("s={s}"))
+                .collect::<Vec<_>>()
+                .join("&"),
             Scope::Library(l) => format!("l={}", crate::libraries::encode_path_part(l)),
+        }
+    }
+
+    /// Whether a row of series `id` is in it.
+    fn holds(&self, id: i64) -> bool {
+        match self {
+            Scope::Series(s) => *s == id,
+            Scope::Many(ids) => ids.contains(&id),
+            Scope::Library(_) => true,
         }
     }
 }
@@ -83,6 +102,35 @@ async fn plan(state: &AppState, me: &Viewer, scope: Scope) -> Result<Plan, Failu
                         s.name.clone(),
                     )
                 }
+                Scope::Many(ids) => {
+                    let mut folder = None;
+                    for id in ids {
+                        let s = c
+                            .series_by_id(*id)?
+                            .filter(|s| viewer.sees(&s.path))
+                            .ok_or(Failure::NotFound)?;
+                        let l = library_of(&s.path).to_owned();
+                        if folder.as_ref().is_some_and(|f| f != &l) {
+                            return Err(Failure::NotFound);
+                        }
+                        folder = Some(l);
+                    }
+                    let folder = folder.ok_or(Failure::NotFound)?;
+                    let lib = libraries
+                        .iter()
+                        .find(|x| x.folder == folder)
+                        .ok_or(Failure::NotFound)?;
+                    (
+                        folder,
+                        crate::html::plural(
+                            ids.len() as i64,
+                            lib.kind.words().series.0,
+                            lib.kind.words().series.1,
+                        ),
+                        format!("{}?select", lib.url()),
+                        lib.name.clone(),
+                    )
+                }
                 Scope::Library(l) => {
                     let lib = libraries
                         .iter()
@@ -111,15 +159,20 @@ async fn plan(state: &AppState, me: &Viewer, scope: Scope) -> Result<Plan, Failu
             } else if cosplay {
                 naming::tidy_rows(c, &top, &kept)?
                     .into_iter()
-                    .filter(|r| {
-                        matches!(&scope, Scope::Library(_))
-                            || matches!(scope, Scope::Series(id) if r.series == id)
-                    })
+                    .filter(|r| scope.holds(r.series))
                     .collect()
             } else {
                 match &scope {
                     Scope::Series(id) => {
                         let mut rows = naming::series_rows(c, *id, &kept)?;
+                        naming::mark_clashes(&mut rows, c);
+                        rows
+                    }
+                    Scope::Many(ids) => {
+                        let mut rows = Vec::new();
+                        for id in ids {
+                            rows.extend(naming::series_rows(c, *id, &kept)?);
+                        }
                         naming::mark_clashes(&mut rows, c);
                         rows
                     }
@@ -201,17 +254,14 @@ pub async fn naming_page(
         p.library_name,
         crate::html::plural(p.rows.len() as i64, "book", "books")
     );
-    let (key, value) = match &scope {
-        Scope::Series(s) => ("s", s.to_string()),
-        Scope::Library(l) => ("l", l.clone()),
-    };
+    let scope_q = scope.query();
     let page = naming_page(&NamingPage {
         theme: me.theme,
         follow: me.follow,
         back: (&p.back, &p.back_name),
         name: p.title.trim_start_matches("all of "),
         sub: &sub,
-        scope: (key, &value),
+        scope: &scope_q,
         cosplay: p.cosplay,
         renames: &renames,
         same: &same,
@@ -431,9 +481,16 @@ pub async fn fixup_page(
             }
             rows.retain(|r| matches!(r.status, Status::Fixup(_)));
             let mut series_name = None;
-            if let Some(Scope::Series(s)) = scope {
-                rows.retain(|r| r.series == s);
-                series_name = c.series_by_id(s)?.map(|s| s.name);
+            match &scope {
+                Some(Scope::Series(s)) => {
+                    rows.retain(|r| r.series == *s);
+                    series_name = c.series_by_id(*s)?.map(|s| s.name);
+                }
+                Some(Scope::Many(ids)) => {
+                    rows.retain(|r| ids.contains(&r.series));
+                    series_name = Some(format!("{} picked", ids.len()));
+                }
+                _ => {}
             }
             if !only.is_empty() {
                 rows.retain(|r| only.contains(&r.book));
@@ -459,6 +516,11 @@ pub async fn fixup_page(
             format!("/s/{s}"),
             series_name.unwrap_or_else(|| "Series".into()),
             Some(format!("/naming?s={s}")),
+        ),
+        Some(Scope::Many(ids)) => (
+            "/".into(),
+            series_name.unwrap_or_else(|| "Library".into()),
+            Some(format!("/naming?{}", Scope::Many(ids.clone()).query())),
         ),
         Some(Scope::Library(l)) => {
             let lib = libraries.iter().find(|x| &x.folder == l);
