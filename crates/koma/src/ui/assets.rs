@@ -54,6 +54,12 @@ pub const SEARCH_CSS: &str = include_str!("../../assets/ui/search.css");
 /// type, the keys.
 pub const SEARCH_JS: &str = include_str!("../../assets/ui/search.js");
 
+/// Settings and the admin's pages.
+pub const SETTINGS_CSS: &str = include_str!("../../assets/ui/settings.css");
+
+/// The settings pages' script: jobs live, Copy, a choice saved at once.
+pub const SETTINGS_JS: &str = include_str!("../../assets/ui/settings.js");
+
 /// The shell's script: `/` to search, the theme picker, the drawer.
 pub const SHELL_JS: &str = include_str!("../../assets/ui/shell.js");
 
@@ -304,6 +310,7 @@ static CSS: LazyLock<String> = LazyLock::new(|| {
     css.push_str(LIBRARY_CSS);
     css.push_str(SERIES_CSS);
     css.push_str(SEARCH_CSS);
+    css.push_str(SETTINGS_CSS);
     css.push_str(READER_CSS);
     css
 });
@@ -368,6 +375,14 @@ pub fn epub_js_url() -> &'static str {
     &EPUB_JS_URL
 }
 
+static SETTINGS_JS_URL: LazyLock<String> =
+    LazyLock::new(|| named("settings", "js", SETTINGS_JS.as_bytes()));
+
+/// The settings pages' script's URL.
+pub fn settings_js_url() -> &'static str {
+    &SETTINGS_JS_URL
+}
+
 /// The fonts a page asks for before its stylesheet has said so: the
 /// interface's Latin, which almost every page shows at once. Named once:
 /// hashing a font on every page was most of a page's time.
@@ -423,6 +438,7 @@ static ASSETS: LazyLock<HashMap<String, Asset>> = LazyLock::new(|| {
         script(end_js_url(), END_JS),
         script(search_js_url(), SEARCH_JS),
         script(epub_js_url(), EPUB_JS),
+        script(settings_js_url(), SETTINGS_JS),
     ]
     .into_iter()
     .chain(fonts)
@@ -456,7 +472,8 @@ mod tests {
         assert_eq!(get(end_js_url()).unwrap().body, END_JS.as_bytes());
         assert_eq!(get(epub_js_url()).unwrap().body, EPUB_JS.as_bytes());
         assert_eq!(get(search_js_url()).unwrap().body, SEARCH_JS.as_bytes());
-        assert_eq!(ASSETS.len(), FONTS.len() + 8);
+        assert_eq!(get(settings_js_url()).unwrap().body, SETTINGS_JS.as_bytes());
+        assert_eq!(ASSETS.len(), FONTS.len() + 9);
         assert!(get("/a/ui.0000000000000000.css").is_none());
     }
 

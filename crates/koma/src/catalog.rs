@@ -2055,6 +2055,19 @@ impl Catalog {
             .map(|n| n.max(0) as u64)
     }
 
+    /// The bytes of each library's present books, by folder.
+    pub fn library_sizes(&self) -> Result<std::collections::HashMap<String, u64>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT s.library, COALESCE(SUM(b.size), 0) FROM series s
+             JOIN books b ON b.series_id = s.id AND b.gone IS NULL
+             GROUP BY s.library",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?.max(0) as u64))
+        })?;
+        rows.collect()
+    }
+
     /// One page of the series of a library shelf: those in `collection`
     /// (`''`: those in no collection), natural order, with their book
     /// counts; and how many there are in all.

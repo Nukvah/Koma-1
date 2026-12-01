@@ -9,9 +9,13 @@
 //! | `pos:<book>` | the page reached (picture books) |
 //! | `epos:<book>` | `<chapter>:<block>` (EPUB) |
 //! | `dir:<series>`, `mode:<series>`, `shift:<series>`, `fit:<series>`, `bg:<series>` | the reader's settings |
+//! | `mode`, `fit`, `bg` | where a series without its own starts (Settings › Reading) |
 //! | `seen` | the tap zones were shown once |
 //! | `esize`, `ewidth`, `espace`, `efont`, `epage`, `ejustify` | the EPUB reader's text size, width, spacing, font, page colour, justification |
 //! | `marked` | what the positions were before the books marked read or unread last, for Undo (written by the server only, [`crate::curate`]) |
+
+/// The reader's settings every series starts from, unless it has its own.
+pub const DEFAULTS: [&str; 3] = ["mode", "fit", "bg"];
 
 /// Keys for one book and its series, as the reader asks for them.
 pub fn reader_keys(book: i64, series: i64) -> Vec<String> {
@@ -21,6 +25,7 @@ pub fn reader_keys(book: i64, series: i64) -> Vec<String> {
         .collect();
     keys.push(format!("pos:{book}"));
     keys.push("seen".into());
+    keys.extend(DEFAULTS.iter().map(|k| (*k).to_owned()));
     keys
 }
 
@@ -42,7 +47,16 @@ pub fn allowed(key: &str, value: &str) -> bool {
     let key_ok = match key.split_once(':') {
         None => matches!(
             key,
-            "seen" | "esize" | "ewidth" | "espace" | "efont" | "epage" | "ejustify"
+            "seen"
+                | "esize"
+                | "ewidth"
+                | "espace"
+                | "efont"
+                | "epage"
+                | "ejustify"
+                | "mode"
+                | "fit"
+                | "bg"
         ),
         Some((kind, id)) => {
             matches!(
@@ -109,6 +123,7 @@ mod tests {
         assert!(allowed("bg:5", "paper"));
         assert!(allowed("epage", "sepia"));
         assert!(allowed("ejustify", "1"));
+        assert!(allowed("mode", "double"));
         assert!(!allowed("pos:", "4"));
         assert!(!allowed("pos:x", "4"));
         assert!(!allowed("theme", "dark"));

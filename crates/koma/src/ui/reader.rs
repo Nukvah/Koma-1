@@ -96,14 +96,22 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// From what the account keeps for `series`; the direction is
-    /// `rtl` (the book's, else its library's) unless chosen.
+    /// From what the account keeps for `series`, else where every series
+    /// starts on the account (Settings › Reading); the direction is `rtl`
+    /// (the book's, else its library's) unless chosen.
     pub fn of(kept: &[(String, String)], series: i64, rtl: bool) -> Settings {
-        let get = |k: &str| {
-            let key = format!("{k}:{series}");
+        let find = |key: &str| {
             kept.iter()
                 .find(|(x, _)| *x == key)
                 .map(|(_, v)| v.as_str())
+        };
+        let get = |k: &str| {
+            find(&format!("{k}:{series}")).or_else(|| {
+                crate::kept::DEFAULTS
+                    .contains(&k)
+                    .then(|| find(k))
+                    .flatten()
+            })
         };
         Settings {
             rtl: get("dir").map_or(rtl, |d| d == "rtl"),
@@ -774,4 +782,41 @@ pub fn pages_json(pages: &[PageImage]) -> String {
         })
         .collect();
     serde_json::json!({ "v": variants::VERSION, "p": p }).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kv(k: &str, v: &str) -> (String, String) {
+        (k.to_owned(), v.to_owned())
+    }
+
+    #[test]
+    fn a_series_starts_where_the_account_says_unless_it_has_its_own() {
+        let s = Settings::of(&[], 4, true);
+        assert_eq!(
+            (s.mode, s.fit, s.background),
+            (Mode::Auto, Fit::Page, Background::Black)
+        );
+        assert!(s.rtl);
+        let kept = [
+            kv("mode", "double"),
+            kv("bg", "dim"),
+            kv("fit", "width"),
+            kv("fit:4", "height"),
+            kv("dir:4", "ltr"),
+            // A direction for every series is not a thing: it is the library's.
+            kv("dir", "ltr"),
+        ];
+        let s = Settings::of(&kept, 4, true);
+        assert_eq!(
+            (s.mode, s.fit, s.background),
+            (Mode::Double, Fit::Height, Background::Dim)
+        );
+        assert!(!s.rtl);
+        let s = Settings::of(&kept, 5, true);
+        assert_eq!(s.fit, Fit::Width);
+        assert!(s.rtl);
+    }
 }

@@ -10,11 +10,15 @@ use axum::response::{Html, IntoResponse, Response};
 
 use serde_json::json;
 
+use maud::html;
+
 use crate::accounts::{Role, SettingChange};
 use crate::auth::{Viewer, admin_only, field, form, see_other};
 use crate::libraries::{Direction, Kind, Library, colour};
 use crate::serve::{AppState, Failure, query_value};
-use crate::{b64, kept, pages, password};
+use crate::ui::admin::{Ask, Choice, LibraryRow, TakeoutRow, UserRow};
+use crate::ui::settings::{Counts, Frame, Here};
+use crate::{b64, kept, password};
 
 /// Every library (with the settings changed in the UI); none before the
 /// first scan.
@@ -35,11 +39,84 @@ fn visible(all: &[Library], me: &Viewer) -> Vec<Library> {
         .collect()
 }
 
-/// The private libraries of the account `id`, and their series.
-fn own(all: &[Library], id: i64) -> (usize, i64) {
-    all.iter()
-        .filter(|l| l.owner() == Some(id))
-        .fold((0, 0), |(n, s), l| (n + 1, s + l.series))
+// The settings shell.
+
+/// The menu's counts for `me`.
+pub(crate) async fn counts(
+    state: &AppState,
+    me: &Viewer,
+    all: &[Library],
+) -> Result<Counts, Failure> {
+    let libraries = all
+        .iter()
+        .filter(|l| l.visible_to(me.id) && may_edit(me, l))
+        .count();
+    let accounts = if me.is_admin() {
+        state.accounts(|a| Ok(a.count()?)).await? as usize
+    } else {
+        0
+    };
+    let (jobs, trash) = if me.role >= Role::User {
+        (
+            crate::curate::going(state, me).await?,
+            crate::curate::trash_count(state, me).await?,
+        )
+    } else {
+        (0, 0)
+    };
+    Ok(Counts {
+        libraries,
+        accounts,
+        jobs,
+        trash,
+    })
+}
+
+/// A settings page for `me`: the menu's counts, the libraries for the
+/// quick search panel, and the page's own part.
+pub(crate) async fn settings_page(
+    state: &AppState,
+    me: &Viewer,
+    here: Here,
+    head: maud::Markup,
+    main: maud::Markup,
+) -> Result<String, Failure> {
+    let all = all_libraries(state).await?;
+    settings_page_with(state, me, &all, here, head, main).await
+}
+
+/// [`settings_page`] with the libraries read already.
+pub(crate) async fn settings_page_with(
+    state: &AppState,
+    me: &Viewer,
+    all: &[Library],
+    here: Here,
+    head: maud::Markup,
+    main: maud::Markup,
+) -> Result<String, Failure> {
+    let counts = counts(state, me, all).await?;
+    let libraries = visible(all, me);
+    Ok(crate::ui::settings::page(Frame {
+        me,
+        here,
+        counts: &counts,
+        libraries: &libraries,
+        head,
+        main,
+    }))
+}
+
+/// `GET /settings`: the menu (a phone's page; a list on a larger screen).
+pub async fn menu_page(
+    State(state): State<AppState>,
+    Extension(me): Extension<Viewer>,
+) -> Result<Html<String>, Failure> {
+    let all = all_libraries(&state).await?;
+    let counts = counts(&state, &me, &all).await?;
+    let main = crate::ui::settings::menu(&me, &counts);
+    Ok(Html(
+        settings_page_with(&state, &me, &all, Here::Menu, html! {}, main).await?,
+    ))
 }
 
 // The account page.
@@ -69,40 +146,195 @@ async fn account_with(
 ) -> Result<Response, Failure> {
     let all = all_libraries(state).await?;
     let id = me.id;
-    let (account, sessions, passkeys, positions, series_settings) = state
+    let (account, sessions, passkeys, reading, series_settings) = state
         .accounts(move |a| {
             let account = a.by_id(id)?.ok_or(Failure::NotFound)?;
-            let positions = a.kept_count(id, "pos:")? + a.kept_count(id, "epos:")?;
             Ok((
                 account,
                 a.sessions(id)?,
                 a.passkeys(id)?,
-                positions,
+                a.reading(id)?,
                 a.kept_series(id)?,
             ))
         })
         .await?;
-    let html = pages::account(
-        &me.me(),
-        &visible(&all, me),
-        &pages::AccountView {
-            account: &account,
-            sessions: &sessions,
-            current: me.session,
-            passkeys: &passkeys,
-            positions,
-            series_settings,
-            own: own(&all, me.id),
-            note,
-            error,
-        },
-    );
-    // A guest whose private libraries went to the trash is told here too.
-    let html = match crate::serve::guest_notice(state, me).await? {
-        Some(n) => crate::html::with_notice(html, &n),
-        None => html,
+    // A book is finished at its last page (or chapter).
+    let ids: Vec<i64> = reading.iter().map(|r| r.0).collect();
+    let lengths = match state.query(move |c| Ok(c.books_brief(&ids)?)).await {
+        Err(Failure::NotScanned) => Vec::new(),
+        other => other?,
     };
+    let finished = reading
+        .iter()
+        .filter(|(book, _, at, _)| {
+            lengths
+                .iter()
+                .any(|(b, _, pages, _)| b == book && *pages > 0 && at >= pages)
+        })
+        .count() as i64;
+    let takeout = !takeout_choices(state, me, &all).await?.is_empty();
+    let notice = crate::serve::guest_notice(state, me).await?;
+    let main = crate::ui::settings::account(&crate::ui::settings::AccountPage {
+        account: &account,
+        sessions: &sessions,
+        current: me.session,
+        passkeys: &passkeys,
+        started: reading.len() as i64,
+        finished,
+        series_settings,
+        takeout,
+        notice,
+        done: note,
+        error,
+    });
+    let head = html! { script defer src=(crate::pages::account_js_url()) {} };
+    let html = settings_page_with(state, me, &all, Here::Account, head, main).await?;
     Ok((status, Html(html)).into_response())
+}
+
+// Appearance and Reading.
+
+/// `GET /appearance`.
+pub async fn appearance_page(
+    State(state): State<AppState>,
+    Extension(me): Extension<Viewer>,
+) -> Result<Html<String>, Failure> {
+    let main = crate::ui::settings::appearance(&me);
+    Ok(Html(
+        settings_page(&state, &me, Here::Appearance, html! {}, main).await?,
+    ))
+}
+
+/// The EPUB reader's keys, kept for every EPUB.
+const EPUB_KEYS: [&str; 6] = ["esize", "ewidth", "espace", "efont", "epage", "ejustify"];
+
+/// `GET /reading[?done=saved|reset]`.
+pub async fn reading_page(
+    State(state): State<AppState>,
+    Extension(me): Extension<Viewer>,
+    RawQuery(q): RawQuery,
+) -> Result<Html<String>, Failure> {
+    use crate::ui::reader::{Background, Fit, Mode};
+    let id = me.id;
+    let (defaults, text, series) = state
+        .accounts(move |a| {
+            let defaults = a.kept(id, &crate::kept::DEFAULTS.map(str::to_owned))?;
+            let text = a.kept(id, &EPUB_KEYS.map(str::to_owned))?;
+            Ok((defaults, text, a.series_settings(id)?))
+        })
+        .await?;
+    let ids: Vec<i64> = series.iter().map(|s| s.series).collect();
+    let viewer = me.clone();
+    let about = match state
+        .query(move |c| {
+            let mut out = Vec::with_capacity(ids.len());
+            for id in ids {
+                let found = match c.series_by_id(id)? {
+                    Some(s) if viewer.sees(&s.path) => {
+                        let cover = match c.first_book(id)? {
+                            Some(b) => {
+                                c.book_cover(b, crate::html::COVER_WIDTH, crate::variants::VERSION)?
+                            }
+                            None => None,
+                        };
+                        Some((s.name, cover))
+                    }
+                    _ => None,
+                };
+                out.push(found);
+            }
+            Ok(out)
+        })
+        .await
+    {
+        Err(Failure::NotScanned) => vec![None; series.len()],
+        other => other?,
+    };
+    let rows: Vec<_> = series.into_iter().zip(about).collect();
+    let get = |k: &str| {
+        defaults
+            .iter()
+            .find(|(x, _)| x == k)
+            .map(|(_, v)| v.as_str())
+    };
+    let done = match query_value(q.as_deref(), "done").as_deref() {
+        Some("saved") => Some("Saved: every series without settings of its own starts so."),
+        Some("reset") => Some("Reset: those series start as every series does."),
+        Some("epub") => Some("The EPUB settings are back to the defaults."),
+        _ => None,
+    };
+    let main = crate::ui::settings::reading(&crate::ui::settings::ReadingPage {
+        mode: get("mode").and_then(Mode::parse).unwrap_or(Mode::Auto),
+        fit: get("fit").and_then(Fit::parse).unwrap_or(Fit::Page),
+        background: get("bg")
+            .and_then(Background::parse)
+            .unwrap_or(Background::Black),
+        text: crate::ui::epub::Text::of(&text),
+        text_kept: !text.is_empty(),
+        series: &rows,
+        done,
+    });
+    Ok(Html(
+        settings_page(&state, &me, Here::Reading, html! {}, main).await?,
+    ))
+}
+
+/// `POST /reading`: mode, fit, bg: where every series without settings of
+/// its own starts.
+pub async fn reading_save(
+    State(state): State<AppState>,
+    Extension(me): Extension<Viewer>,
+    body: axum::body::Bytes,
+) -> Result<Response, Failure> {
+    use crate::ui::reader::{Background, Fit, Mode};
+    let f = form(&body);
+    let mut pairs = Vec::new();
+    if let Some(m) = Mode::parse(field(&f, "mode")) {
+        pairs.push(("mode".to_owned(), m.name().to_owned()));
+    }
+    if let Some(x) = Fit::parse(field(&f, "fit")) {
+        pairs.push(("fit".to_owned(), x.name().to_owned()));
+    }
+    if let Some(b) = Background::parse(field(&f, "bg")) {
+        pairs.push(("bg".to_owned(), b.name().to_owned()));
+    }
+    let id = me.id;
+    state
+        .accounts(move |a| Ok(a.keep(id, &pairs, false)?))
+        .await?;
+    Ok(see_other("/reading?done=saved"))
+}
+
+/// `POST /reading/reset`: `s` is a series' id, `all` (every series' own
+/// settings) or `epub` (the EPUB text settings).
+pub async fn reading_reset(
+    State(state): State<AppState>,
+    Extension(me): Extension<Viewer>,
+    body: axum::body::Bytes,
+) -> Result<Response, Failure> {
+    let f = form(&body);
+    let which = field(&f, "s").to_owned();
+    let id = me.id;
+    let done = state
+        .accounts(move |a| {
+            Ok(match which.as_str() {
+                "epub" => {
+                    a.unkeep(id, &EPUB_KEYS.map(str::to_owned))?;
+                    "epub"
+                }
+                "all" => {
+                    a.forget_series_settings(id, None)?;
+                    "reset"
+                }
+                n => {
+                    let series = n.parse::<i64>().map_err(|_| Failure::NotFound)?;
+                    a.forget_series_settings(id, Some(series))?;
+                    "reset"
+                }
+            })
+        })
+        .await?;
+    Ok(see_other(&format!("/reading?done={done}")))
 }
 
 /// `POST /account/password`: current, password, again.
@@ -222,7 +454,7 @@ async fn users_with(
     made: Option<(String, String)>,
     error: Option<&str>,
     status: StatusCode,
-    ask: Option<&pages::Ask>,
+    ask: Option<&Ask>,
 ) -> Result<Response, Failure> {
     admin_only(me, "manage accounts")?;
     let all = all_libraries(state).await?;
@@ -230,32 +462,42 @@ async fn users_with(
         .accounts(|a| {
             let mut rows = Vec::new();
             for account in a.all()? {
-                rows.push(pages::UserRow {
+                rows.push(UserRow {
                     passkeys: a.passkeys(account.id)?.len(),
                     link: a.has_link(account.id)?,
-                    series: 0,
+                    libraries: 0,
                     account,
                 });
             }
             Ok(rows)
         })
         .await?;
-    let rows: Vec<pages::UserRow> = rows
+    let mut rows: Vec<UserRow> = rows
         .into_iter()
         .map(|mut r| {
-            r.series = own(&all, r.account.id).1;
+            r.libraries = all
+                .iter()
+                .filter(|l| l.owner() == Some(r.account.id))
+                .count();
             r
         })
         .collect();
-    let html = pages::users(
-        &me.me(),
-        &visible(&all, me),
-        &rows,
-        made.as_ref().map(|(n, u)| (n.as_str(), u.as_str())),
-        error,
-        state.auth(),
+    // The admin first, then by name.
+    rows.sort_by_key(|r| (r.account.role != Role::Admin, r.account.name.clone()));
+    let proxy = state.auth();
+    let header = match (&proxy.header, proxy.proxies.is_empty()) {
+        (Some(h), false) => Some(h.as_str()),
+        _ => None,
+    };
+    let main = crate::ui::admin::users(&crate::ui::admin::UsersPage {
+        me_id: me.id,
+        rows: &rows,
+        made: made.as_ref().map(|(n, u)| (n.as_str(), u.as_str())),
         ask,
-    );
+        proxy: header,
+        error,
+    });
+    let html = settings_page_with(state, me, &all, Here::Users, html! {}, main).await?;
     Ok((status, Html(html)).into_response())
 }
 
@@ -343,7 +585,8 @@ pub async fn users_role(
         Role::Guest => {
             let (series, libraries, size, days) = owned(&state, account.id).await?;
             if !series.is_empty() && !confirmed {
-                let ask = pages::Ask::Guest {
+                let ask = Ask {
+                    guest: true,
                     name: name.clone(),
                     libraries,
                     series: series.len(),
@@ -448,7 +691,8 @@ pub async fn users_remove(
         let (series, libraries, size, days) = owned(&state, account.id).await?;
         if !series.is_empty() {
             if !confirmed {
-                let ask = pages::Ask::Remove {
+                let ask = Ask {
+                    guest: false,
                     name: name.clone(),
                     libraries,
                     series: series.len(),
@@ -526,30 +770,40 @@ fn may_edit(me: &Viewer, library: &Library) -> bool {
     crate::curate::may_organise(me, &library.folder)
 }
 
-/// `GET /settings`.
-pub async fn settings_page(
+/// `GET /libraries[?l=<folder>]`: the libraries the account sees, the one
+/// asked (else the first it may change) open in the editor.
+pub async fn libraries_page(
     State(state): State<AppState>,
     Extension(me): Extension<Viewer>,
+    RawQuery(q): RawQuery,
 ) -> Result<Response, Failure> {
-    settings_with(&state, &me, None, StatusCode::OK).await
+    let open = query_value(q.as_deref(), "l");
+    let done = match query_value(q.as_deref(), "done").as_deref() {
+        Some("removed") => Some("The library is removed."),
+        _ => None,
+    };
+    settings_with(&state, &me, open.as_deref(), done, None, StatusCode::OK).await
 }
 
 async fn settings_with(
     state: &AppState,
     me: &Viewer,
+    open: Option<&str>,
+    done: Option<&str>,
     error: Option<&str>,
     status: StatusCode,
 ) -> Result<Response, Failure> {
-    let (all, applied) = match state
+    let (all, applied, sizes) = match state
         .query(|c| {
             Ok((
                 Library::all(c.library_keys()?, &c.library_settings()?),
                 c.settings_applied()?,
+                c.library_sizes()?,
             ))
         })
         .await
     {
-        Err(Failure::NotScanned) => (Vec::new(), 0),
+        Err(Failure::NotScanned) => (Vec::new(), 0, Default::default()),
         other => other?,
     };
     let libraries = visible(&all, me);
@@ -558,21 +812,39 @@ async fn settings_with(
         .await?
         .into_iter()
         .map(|c| c.folder)
-        .filter(|f| libraries.iter().any(|l| &l.folder == f))
         .collect();
-    let me2 = me.clone();
-    let html = pages::settings(
-        &me.me(),
-        &libraries,
-        &move |l| may_edit(&me2, l),
-        &queued,
+    let owners = state
+        .accounts(|a| Ok(a.all()?))
+        .await?
+        .into_iter()
+        .map(|a| (a.id, a.name))
+        .collect::<std::collections::HashMap<i64, String>>();
+    let rows: Vec<LibraryRow> = libraries
+        .iter()
+        .map(|l| LibraryRow {
+            size: sizes.get(&l.folder).copied().unwrap_or(0),
+            editable: may_edit(me, l),
+            queued: queued.contains(&l.folder),
+            owner: l.owner().and_then(|o| owners.get(&o).cloned()),
+            library: l.clone(),
+        })
+        .collect();
+    let main = crate::ui::admin::libraries(&crate::ui::admin::LibrariesPage {
+        me_id: me.id,
+        admin: me.is_admin(),
+        may_make: me.role >= Role::User,
+        rows: &rows,
+        open,
+        done,
         error,
-    );
+    });
+    let head = html! { script defer src=(crate::pages::account_js_url()) {} };
+    let html = settings_page_with(state, me, &all, Here::Libraries, head, main).await?;
     Ok((status, Html(html)).into_response())
 }
 
-/// `POST /settings`: folder, name, kind, dir, colour, widths. Queued; the worker
-/// writes it into the catalogue.
+/// `POST /libraries`: folder, name, kind, dir, colour, widths. Queued; the
+/// worker writes it into the catalogue.
 pub async fn settings_save(
     State(state): State<AppState>,
     Extension(me): Extension<Viewer>,
@@ -629,6 +901,8 @@ pub async fn settings_save(
             return settings_with(
                 &state,
                 &me,
+                Some(&library.folder),
+                None,
                 Some("A name (at most 64 characters), a type, a direction, a colour and page copies, please."),
                 StatusCode::BAD_REQUEST,
             )
@@ -636,10 +910,14 @@ pub async fn settings_save(
         }
     };
     let id = me.id;
+    let back = format!(
+        "/libraries?l={}",
+        crate::libraries::encode_path_part(&change.folder)
+    );
     state
         .accounts(move |a| Ok(a.queue_change(&change, id)?))
         .await?;
-    Ok(see_other("/settings"))
+    Ok(see_other(&back))
 }
 
 // What an account keeps.
@@ -675,7 +953,7 @@ pub async fn new_library_page(
     if me.is_admin() && all_libraries(&state).await?.is_empty() {
         return Ok(Html(crate::ui::gate::first_library(me.role, None)).into_response());
     }
-    Ok(see_other("/settings#new"))
+    Ok(see_other("/libraries"))
 }
 
 /// `POST /libraries/new`: name, kind, shared (the admin's choice; else
@@ -726,7 +1004,15 @@ pub async fn new_library(
             )
                 .into_response())
         } else {
-            settings_with(&state, &me, Some(error), StatusCode::BAD_REQUEST).await
+            settings_with(
+                &state,
+                &me,
+                None,
+                None,
+                Some(error),
+                StatusCode::BAD_REQUEST,
+            )
+            .await
         };
     };
     let payload = serde_json::json!({
@@ -746,9 +1032,17 @@ pub async fn new_library(
             Ok(see_other(&url))
         }
         Some(s) if s.state == "failed" => {
-            settings_with(&state, &me, Some(&s.message), StatusCode::CONFLICT).await
+            settings_with(
+                &state,
+                &me,
+                None,
+                None,
+                Some(&s.message),
+                StatusCode::CONFLICT,
+            )
+            .await
         }
-        _ => Ok(crate::curate::back_to("/settings", op)),
+        _ => Ok(crate::curate::back_to("/jobs", op)),
     }
 }
 
@@ -773,6 +1067,8 @@ pub async fn remove_library(
         return settings_with(
             &state,
             &me,
+            Some(&folder),
+            None,
             Some("Only an empty library can be removed: move or delete its series first."),
             StatusCode::CONFLICT,
         )
@@ -783,38 +1079,58 @@ pub async fn remove_library(
     let (op, done) = crate::curate::queue(&state, &me, "library", payload, title).await?;
     match done {
         Some(s) if s.state == "failed" => {
-            settings_with(&state, &me, Some(&s.message), StatusCode::CONFLICT).await
+            settings_with(
+                &state,
+                &me,
+                Some(&folder),
+                None,
+                Some(&s.message),
+                StatusCode::CONFLICT,
+            )
+            .await
         }
-        _ => Ok(crate::curate::back_to("/settings", op)),
+        Some(_) => Ok(see_other("/libraries?done=removed")),
+        None => Ok(crate::curate::back_to("/jobs", op)),
     }
 }
 
 // Takeouts (M9, wave 2e): see crate::takeout.
 
-/// What `me` may take out: `(value, label)`. The admin any library it sees,
-/// a user its own, a guest only its libraries kept in the trash since it
-/// was made one (while they are).
+/// What `me` may take out. The admin any library it sees, a user its own,
+/// a guest only its libraries kept in the trash since it was made one
+/// (while they are).
 async fn takeout_choices(
     state: &AppState,
     me: &Viewer,
     all: &[Library],
-) -> Result<Vec<(String, String)>, Failure> {
+) -> Result<Vec<Choice>, Failure> {
     let mine = |l: &&Library| match me.role {
         Role::Admin => l.visible_to(me.id),
         Role::User => l.owner() == Some(me.id),
         Role::Guest => false,
     };
-    let mut out: Vec<(String, String)> = all
+    let sizes = match state.query(|c| Ok(c.library_sizes()?)).await {
+        Err(Failure::NotScanned) => Default::default(),
+        other => other?,
+    };
+    let mut out: Vec<Choice> = all
         .iter()
         .filter(mine)
         .filter(|l| l.series > 0)
-        .map(|l| {
-            let label = if l.owner().is_some() {
-                format!("{} (yours)", l.name)
-            } else {
-                l.name.clone()
-            };
-            (l.folder.clone(), label)
+        .map(|l| Choice {
+            value: l.folder.clone(),
+            name: l.name.clone(),
+            line: format!(
+                "{} · {} · {}",
+                if l.owner().is_some() {
+                    "Private"
+                } else {
+                    "Shared"
+                },
+                crate::ui::library::plural(l.series, l.kind.words().series),
+                crate::html::human_size(sizes.get(&l.folder).copied().unwrap_or(0))
+            ),
+            colour: l.colour.1,
         })
         .collect();
     if me.role == Role::Guest {
@@ -827,10 +1143,12 @@ async fn takeout_choices(
                 Err(e) => return Err(e),
             };
             if kept {
-                out.push((
-                    "trash".into(),
-                    "your private libraries, kept in the trash since you were made a guest".into(),
-                ));
+                out.push(Choice {
+                    value: "trash".into(),
+                    name: "Your private libraries".into(),
+                    line: "Kept in the trash since you were made a guest".into(),
+                    colour: "var(--dim)",
+                });
             }
         }
     }
@@ -840,6 +1158,7 @@ async fn takeout_choices(
 async fn takeouts_with(
     state: &AppState,
     me: &Viewer,
+    picked: Option<&str>,
     note: Option<&str>,
     error: Option<&str>,
     status: StatusCode,
@@ -850,44 +1169,47 @@ async fn takeouts_with(
     let now = crate::accounts::now();
     let kept = state.accounts(move |a| Ok(a.takeouts(id, now)?)).await?;
     let blobs = crate::blobs::BlobStore::new(state.data_dir());
-    let rows: Vec<pages::TakeoutRow> = kept
+    let mut rows: Vec<TakeoutRow> = kept
         .into_iter()
         .filter_map(|t| {
             let plan = crate::takeout::Plan::from_json(&t.plan)?;
-            let chunks = (0..plan.chunks.len())
+            let sizes: Vec<u64> = (0..plan.chunks.len())
                 .filter_map(|n| plan.layout(n, &blobs)?.ok().map(|l| l.len()))
                 .collect();
-            Some(pages::TakeoutRow {
+            Some(TakeoutRow {
                 id: t.id,
                 title: t.title,
-                made: t.made,
                 expires: t.expires,
-                chunks,
-                books: plan.books(),
+                parts: crate::ui::admin::parts_of(&plan, &sizes),
                 bytes: plan.book_bytes(),
                 left_out: plan.left_out.clone(),
             })
         })
         .collect();
-    let html = pages::takeouts(
-        &me.me(),
-        &visible(&all, me),
-        &pages::TakeoutView {
-            takeouts: &rows,
-            choices: &choices,
-            note,
-            error,
-        },
-    );
+    rows.reverse();
+    let main = crate::ui::admin::takeout(&crate::ui::admin::TakeoutPage {
+        choices: &choices,
+        picked,
+        takeouts: &rows,
+        done: note,
+        error,
+    });
+    let html = settings_page_with(state, me, &all, Here::Takeout, html! {}, main).await?;
     Ok((status, Html(html)).into_response())
 }
 
-/// `GET /takeout`.
+/// `GET /takeout[?l=<folder>]`: `l` is picked first.
 pub async fn takeout_page(
     State(state): State<AppState>,
     Extension(me): Extension<Viewer>,
+    RawQuery(q): RawQuery,
 ) -> Result<Response, Failure> {
-    takeouts_with(&state, &me, None, None, StatusCode::OK).await
+    let picked = query_value(q.as_deref(), "l");
+    let note = q
+        .as_deref()
+        .is_some_and(|q| q.split('&').any(|p| p == "made"))
+        .then_some("The parts are ready: download each one below.");
+    takeouts_with(&state, &me, picked.as_deref(), note, None, StatusCode::OK).await
 }
 
 /// `POST /takeout`: `l` (repeated): the libraries to take out (folders), or
@@ -906,10 +1228,11 @@ pub async fn takeout_make(
         .collect();
     let all = all_libraries(&state).await?;
     let choices = takeout_choices(&state, &me, &all).await?;
-    if asked.is_empty() || !asked.iter().all(|a| choices.iter().any(|(v, _)| v == a)) {
+    if asked.is_empty() || !asked.iter().all(|a| choices.iter().any(|c| &c.value == a)) {
         return takeouts_with(
             &state,
             &me,
+            None,
             None,
             Some("Choose what to take out, among what is yours to take out."),
             StatusCode::BAD_REQUEST,
@@ -975,6 +1298,7 @@ pub async fn takeout_make(
         return takeouts_with(
             &state,
             &me,
+            None,
             None,
             Some("There is no book in that to take out."),
             StatusCode::BAD_REQUEST,

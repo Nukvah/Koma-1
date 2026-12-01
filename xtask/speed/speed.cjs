@@ -224,6 +224,23 @@ try {
     say('end of the volume: first paint', p.origin + p.fcp - at, '/r/' + book + '/end');
   }
 
+  // The settings pages (U wave 5): the account opened, then each page the
+  // account's menu has, a click on the menu to the next page painted.
+  {
+    const at = Date.now();
+    await page.goto(base + '/account', { waitUntil: 'load' });
+    const p = await paints();
+    say('settings: account, first paint', p.origin + p.fcp - at, '/account');
+    const links = await page.locator('.st-side .st-link').evaluateAll(as => as.map(a => a.getAttribute('href')));
+    for (const href of links.filter(h => h !== '/account')) {
+      const at = Date.now();
+      await page.locator(`.st-side .st-link[href="${href}"]`).first().click();
+      await page.waitForLoadState('load');
+      const p = await paints();
+      say('click to the next screen painted: settings ' + href.slice(1), p.origin + p.fcp - at, href);
+    }
+  }
+
   // The sign-in page (U wave 0-3), opened cold by someone not signed in:
   // its own context, without the sign-in proxy's header.
   const anon = await browser.newContext({ viewport: { width: 2560, height: 1440 } });

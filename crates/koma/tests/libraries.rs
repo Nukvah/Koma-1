@@ -311,26 +311,24 @@ async fn each_library_has_its_page() {
         );
         assert!(series.contains("Read from the start"));
 
-        // The admin (the first account) sees every setting as a form.
-        let (status, settings) = get(addr, "/settings");
-        assert_eq!(status, 200);
-        let row = |folder: &str| {
-            let at = settings
-                .find(&format!("<td class=opt>/library/{folder}<td>"))
-                .unwrap();
-            let end = settings[at..]
-                .find("<tr>")
-                .map_or(settings.len(), |e| at + e);
-            settings[at..end].to_owned()
+        // The admin (the first account) sees every setting as a form, a
+        // library at a time.
+        let editor = |folder: &str| {
+            let (status, page) = get(addr, &format!("/libraries?l={folder}"));
+            assert_eq!(status, 200);
+            let at = page.find("class=\"st-card st-form st-editor\"").unwrap();
+            page[at..].to_owned()
         };
-        let manga = row("manga");
-        assert!(manga.contains("<option selected>manga</option>"), "{manga}");
-        assert!(manga.contains("<option value=rtl selected>right to left</option>"));
-        assert!(manga.contains("--c:#4FB3A9") && manga.contains("<option selected>teal</option>"));
-        assert!(manga.contains("<td class=r>3"));
-        let comics = row("My Comics");
-        assert!(comics.contains("<option selected>comics</option>"));
-        assert!(comics.contains("<option value=ltr selected>left to right</option>"));
+        let manga = editor("manga");
+        assert!(manga.contains("<code class=\"dim\">/library/manga</code>"), "{manga}");
+        assert!(manga.contains("<option value=\"manga\" selected>"), "{manga}");
+        assert!(manga.contains("name=\"dir\" value=\"rtl\" checked"));
+        assert!(manga.contains("--c:#4FB3A9") && manga.contains("value=\"teal\" checked"));
+        let (_, list) = get(addr, "/libraries");
+        assert!(list.contains("Manga · 3 series · "), "{list}");
+        let comics = editor("My%20Comics");
+        assert!(comics.contains("<option value=\"comics\" selected>"), "{comics}");
+        assert!(comics.contains("name=\"dir\" value=\"ltr\" checked"));
 
         // The stylesheets, at the URL every page names, cached for good.
         let ui_css = koma::ui::assets::css_url();

@@ -233,10 +233,17 @@ pub fn router(state: AppState) -> Router {
         .route("/l/{folder}", get(named_library))
         .route("/recent", get(recent))
         .route("/collections", get(collections))
+        .route("/settings", get(admin::menu_page))
         .route(
-            "/settings",
-            get(admin::settings_page).post(admin::settings_save),
+            "/libraries",
+            get(admin::libraries_page).post(admin::settings_save),
         )
+        .route("/appearance", get(admin::appearance_page))
+        .route(
+            "/reading",
+            get(admin::reading_page).post(admin::reading_save),
+        )
+        .route("/reading/reset", post(admin::reading_reset))
         .route("/signin", get(auth::signin_page).post(auth::signin))
         .route("/signout", post(auth::signout))
         .route("/setup", get(auth::setup_page).post(auth::setup))

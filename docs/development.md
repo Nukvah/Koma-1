@@ -42,8 +42,8 @@ and largest paint, clicks to the next screen painted (the table, a filter, a
 series; without hover prefetch, which a header set by Playwright cannot reach),
 the quick search panel (`/` to the panel, a
 keystroke to its results painted, ⇧↵ to all results), reader page turns (key
-to the new page in place), and the slowest interaction the browser saw (Event
-Timing). Its budgets are set once the new UI exists. To run it locally against
+to the new page in place), the slowest interaction the browser saw (Event
+Timing), and each settings page, a click on its menu to the page painted. Its budgets are set once the new UI exists. To run it locally against
 any server: `NODE_PATH=<where playwright is> node xtask/speed/speed.cjs
 http://127.0.0.1:8080 Remote-User <account>` (with `--trust-header Remote-User`).
 

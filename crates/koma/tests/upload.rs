@@ -592,7 +592,7 @@ async fn a_drop_is_planned_filed_logged_and_undone() {
         assert_eq!(status, 200);
         assert!(log.contains("4 out of 6 added without problems"), "{log}");
         assert!(
-            log.contains("✗ Starfall 03.cbz: This archive is damaged"),
+            log.contains("<code>Starfall 03.cbz</code><span>This archive is damaged"),
             "{log}"
         );
         let (status, log) = page_text(addr, "bram", "/uploads");

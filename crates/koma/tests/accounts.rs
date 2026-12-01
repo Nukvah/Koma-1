@@ -282,12 +282,15 @@ async fn readers_are_refused_and_accounts_stay_apart() {
                 }
                 let found = get(addr, &format!("/search?q={}", enc(name)), cookie).body;
                 assert!(!found.contains(&format!("/s/{s}\"")), "{who} finds {name}");
-                assert!(
-                    get(addr, "/settings", cookie).body.contains("only yours"),
-                    "{who} edits their own"
-                );
             }
         }
+        // Each lists only their own libraries in the settings.
+        let listed = get(addr, "/libraries", &mirelle).body;
+        assert!(
+            listed.contains("<b>Sketchbooks</b>") && !listed.contains("~bram"),
+            "{listed}"
+        );
+        assert!(!get(addr, "/libraries", &bram).body.contains("Sketchbooks"));
         // Each sees their own.
         assert_eq!(
             get(addr, &format!("/s/{}", series["Moonforge"]), &mirelle).status,
@@ -301,7 +304,7 @@ async fn readers_are_refused_and_accounts_stay_apart() {
         // A guest gets a refusal for every write action.
         for (path, body) in [
             (
-                "/settings",
+                "/libraries",
                 "folder=manga&name=Mine&kind=manga&dir=rtl&colour=amber",
             ),
             ("/users/add", "name=tamsin"),
@@ -317,7 +320,7 @@ async fn readers_are_refused_and_accounts_stay_apart() {
         assert_eq!(get(addr, "/users", &bram).status, 403);
         // Not even his own library's: a guest keeps none.
         let own = "folder=~bram%2Fnotes&name=Field+notes&kind=comics&dir=ltr&colour=teal";
-        let r = post(addr, "/settings", &bram, own);
+        let r = post(addr, "/libraries", &bram, own);
         assert_eq!(r.status, 403, "{}", r.body);
         assert!(r.body.contains("Guests read"), "{}", r.body);
         // Made a user, bram changes his own library's settings, and his own account.
@@ -325,7 +328,7 @@ async fn readers_are_refused_and_accounts_stay_apart() {
         assert_eq!(r.status, 303);
         let r = post(
             addr,
-            "/settings",
+            "/libraries",
             &bram,
             "folder=~bram%2Fnotes&name=Field+notes&kind=comics&dir=ltr&colour=teal",
         );
@@ -333,7 +336,7 @@ async fn readers_are_refused_and_accounts_stay_apart() {
         // A shared library stays the admin's.
         let r = post(
             addr,
-            "/settings",
+            "/libraries",
             &bram,
             "folder=manga&name=Mine&kind=manga&dir=rtl&colour=amber",
         );
@@ -342,7 +345,7 @@ async fn readers_are_refused_and_accounts_stay_apart() {
         // Nobody else's.
         let r = post(
             addr,
-            "/settings",
+            "/libraries",
             &mirelle,
             "folder=~bram%2Fnotes&name=Mine&kind=comics&dir=ltr&colour=teal",
         );
@@ -363,15 +366,15 @@ async fn readers_are_refused_and_accounts_stay_apart() {
         // The admin's settings change is queued, then the worker writes it.
         let r = post(
             addr,
-            "/settings",
+            "/libraries",
             &mirelle,
             "folder=manga&name=Comics+shelf&kind=comics&dir=ltr&colour=rose",
         );
         assert_eq!(r.status, 303);
         assert!(
-            get(addr, "/settings", &mirelle)
+            get(addr, "/libraries?l=manga", &mirelle)
                 .body
-                .contains("<span class=pending>Queued</span>")
+                .contains("<span class=\"st-tag warn\">Queued</span>")
         );
         let scan = Command::new(bin)
             .args(["scan", "--data"])
@@ -386,7 +389,11 @@ async fn readers_are_refused_and_accounts_stay_apart() {
         let after = get(addr, "/", &mirelle).body;
         assert!(after.contains("Comics shelf") && !after.contains("Field notes"));
         assert!(get(addr, "/", &bram).body.contains("Field notes"));
-        assert!(!get(addr, "/settings", &mirelle).body.contains("Queued"));
+        assert!(
+            !get(addr, "/libraries?l=manga", &mirelle)
+                .body
+                .contains("Queued")
+        );
 
         // An EPUB opens at the last position on another device.
         let epub = books["Saltwind"];
@@ -444,7 +451,7 @@ async fn readers_are_refused_and_accounts_stay_apart() {
         // Sessions: the account page lists them; signing out ends one.
         let account = get(addr, "/account", &bram).body;
         assert!(account.contains("Firefox on Linux"));
-        assert!(account.contains("· this one"));
+        assert!(account.contains(">This device<"));
         assert_eq!(post(addr, "/signout", &phone, "").status, 303);
         assert_eq!(get(addr, "/", &phone).status, 303);
         assert_eq!(get(addr, "/", &bram).status, 200);
@@ -484,7 +491,7 @@ async fn readers_are_refused_and_accounts_stay_apart() {
         assert!(
             get(addr, "/account", &mirelle)
                 .body
-                .contains("<span class=\"role\">user</span>")
+                .contains("<span class=\"st-badge\">USER</span>")
         );
 
         // A sign-in link from the shell.
@@ -670,18 +677,18 @@ async fn a_user_made_a_guest_loses_and_gets_back_its_libraries() {
         assert!(home.contains("href=/takeout>take them out</a>"));
         let page = get("bram", "/takeout").body;
         assert!(
-            page.contains("kept in the trash since you were made a guest"),
+            page.contains("Kept in the trash since you were made a guest"),
             "{page}"
         );
-        assert!(!page.contains("value=\"manga\""));
+        assert!(!page.contains("name=\"l\" value=\"manga\""));
         assert_eq!(post("bram", "/takeout", "l=manga").status, 400);
         let r = post("bram", "/takeout", "l=trash");
         assert_eq!(r.status, 303, "{}", r.body);
         let page = get("bram", "/takeout").body;
         let at = page
-            .find("/takeout/")
-            .map(|i| i + "/takeout/".len())
-            .unwrap();
+            .find("href=\"/takeout/")
+            .map(|i| i + "href=\"/takeout/".len())
+            .expect(&page);
         let id: String = page[at..]
             .chars()
             .take_while(char::is_ascii_digit)
@@ -863,8 +870,8 @@ async fn libraries_are_made_in_the_ui_and_removed_when_empty() {
         let r = post("bram", "/libraries/new", "name=Manga&kind=manga");
         assert_eq!(r.header("location").as_deref(), Some("/l/~bram%2FManga"));
         assert_eq!(get("mirelle", "/l/~bram%2FManga").status, 404);
-        let settings = get("bram", "/settings").body;
-        assert!(settings.contains("Make a library") && !settings.contains("Sketchbooks"));
+        let settings = get("bram", "/libraries").body;
+        assert!(settings.contains("New library") && !settings.contains("Sketchbooks"));
 
         // Removed, when empty, by whoever keeps it.
         assert_eq!(
