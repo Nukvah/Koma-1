@@ -32,8 +32,8 @@ Each wave is a few small pull requests, each green before the next starts.
 | 2F-3 | Cosplay: names `[Photographer] Cosplayer - Set - Variant`, a set's variants found from the names of its files; cosplay libraries counted in cosplayers, sets and variants | done |
 | 3a | Presets and the book converter, with kept originals and Undo | done (see [The converter as built](#the-converter-as-built)) |
 | 3b | Auto-convert new uploads; a night window with Run now | done |
-| 4a | The optimize sheet: per series, collection, selection or library; estimates per preset from sample pages; a before-and-after compare | to do |
-| 4b | The storage page; README, roadmap and docs | to do |
+| 4a | The optimize sheet: per series, collection, selection or library; estimates per preset from sample pages; a before-and-after compare | done (see [Estimates and storage as built](#estimates-and-storage-as-built)) |
+| 4b | The storage page; README, roadmap and docs | done |
 
 ## Decisions already taken
 
@@ -515,4 +515,48 @@ worker's side) and `optimise.rs` (the pages and settings in `koma serve`).
   and then is not given up on. Jobs shows the page copies: made, waiting,
   failed (with why) and served as they are.
 - **Not done here.** The optimize sheet with estimates and a compare, and
-  the storage page (wave 4); CB7/RAR and EPUB conversion.
+  the storage page (wave 4, below); CB7/RAR and EPUB conversion.
+
+## Estimates and storage as built
+
+Waves 4a and 4b, in one pull request, from the design pages
+[organise/Optimize.html](../UI/organise/Optimize.html) and
+[settings/Storage.html](../UI/settings/Storage.html). The code is
+`estimate.rs` (samples, both sides), `optimise.rs` (Convert pages) and
+`storage.rs` (the Storage page).
+
+- **Scopes.** Convert pages takes the books picked on a series (`b=…`), a
+  series (`s=`), a collection (`l=<folder>&c=<collection>`) or a library
+  (`l=<folder>`); a switch at the top moves between those that apply. Only
+  books the viewer may organise and can see are counted. A library's
+  toolbar has "Convert…" next to Organise.
+- **Samples.** For each preset, up to 24 pages of the books it would
+  change, spread over the books and then over each book's pages (the
+  middle ones first), the same ones every time. `koma serve` cannot write
+  pages, so it asks: the accounts.db setting `convert-samples` holds the
+  pages wanted and when (an ask lasts ten minutes, at most 96 pages). The
+  worker converts them on its quarter-second look, a few at a time in
+  parallel, with the converter's own checks, and stores each in
+  `convert_samples` (catalogue schema 25): bytes after, format, time taken.
+  A page that would not get smaller counts with its own size. The converted
+  bytes are kept as blobs for a day, for the compare, then freed.
+- **The estimate.** Bytes after = bytes before − the bytes of the pages the
+  preset would change × (1 − Σafter ÷ Σbefore of its samples); time = the
+  samples' mean time × those pages ÷ the worker's threads. The page shows
+  "Estimating… n of m" and reloads when the worker is done (it polls
+  `/convert/estimate`, a few bytes). Measured: 15 samples of 1600 × 2400
+  made-up pages in about 6 s with four threads (1.3 s a page).
+- **Compare.** One sample at a time, the one with the least saved first:
+  side by side, a slider, or 2× zoom (CSS only, the slider's position set
+  by a line of script). The converted page is served from the blob store
+  (`/convert/sample/<hash>.<avif|webp>`) only while it is a sample.
+- **Converted books.** `converted` (schema 25) keeps each converted book's
+  bytes before and after, after its original is freed, so the savings stay
+  known; filled from the converter's queue for books converted before.
+- **Storage** (`/storage`, admin): the data drive's use and what takes it
+  (books, page copies, kept originals, trash, catalogue), saved by
+  converting and by storing once, each library's books and savings, the
+  five biggest books not converted (`?all` for fifty), the trash. Kept
+  originals are listed per conversion, each freed early with "Free now…"
+  or all at once (a `free-kept` change, journaled); the keep time moved
+  here from Jobs, whose converter card links to it.

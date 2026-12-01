@@ -31,9 +31,24 @@ use crate::log;
 pub const TRASH: &str = ".koma-trash";
 
 /// Kinds of change.
-pub const KINDS: [&str; 16] = [
-    "move", "series", "merge", "trash", "restore", "erase", "empty", "details", "undo", "rename",
-    "tidy", "upload", "import", "library", "drop", "convert",
+pub const KINDS: [&str; 17] = [
+    "move",
+    "series",
+    "merge",
+    "trash",
+    "restore",
+    "erase",
+    "empty",
+    "details",
+    "undo",
+    "rename",
+    "tidy",
+    "upload",
+    "import",
+    "library",
+    "drop",
+    "convert",
+    "free-kept",
 ];
 
 /// Changes that can be undone.
@@ -1242,6 +1257,16 @@ fn run_op(library: &Path, data: &Path, catalog: &mut Catalog, accounts: &Account
             "import" => run.import(&p),
             "library" => run.library(&p),
             "drop" => run.drop_library(&p),
+            // Kept originals freed early (the storage page): one
+            // conversion's, or all.
+            "free-kept" => {
+                let n = run.catalog.free_kept(p.get("op").and_then(Value::as_i64))?;
+                run.note = format!(
+                    "{n} kept {} freed",
+                    if n == 1 { "original" } else { "originals" }
+                );
+                Ok(())
+            }
             other => Err(Stop::Failed(format!("unknown change: {other}"))),
         }
     })();
@@ -1310,7 +1335,7 @@ pub fn run(library: &Path, data: &Path, catalog: &mut Catalog) -> bool {
         {
             erased = true;
         }
-        erased |= matches!(op.kind.as_str(), "erase" | "empty");
+        erased |= matches!(op.kind.as_str(), "erase" | "empty" | "free-kept");
         imported |= op.kind == "import";
         if op.control == "cancel"
             && catalog

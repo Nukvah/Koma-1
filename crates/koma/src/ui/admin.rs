@@ -701,21 +701,16 @@ fn converter(c: &crate::optimise::Converter) -> Markup {
             }
             div class="st-line" {
                 div class="grow" {
-                    b { "Keep originals for" }
+                    b { "Kept originals" }
                     p class="dim small" {
                         @if c.kept.0 > 0 {
-                            (plural(c.kept.0, ("original", "originals"))) " kept · " (human_size(c.kept.1)) ". "
+                            (plural(c.kept.0, ("original", "originals"))) " kept · " (human_size(c.kept.1)) ", "
                         }
-                        "Undo puts a book back as it was while its original is kept."
+                        "kept " @if c.days > 0 { (c.days) " days" } @else { "until removed" }
+                        ". Undo puts a book back as it was while its original is kept."
                     }
                 }
-                form class="st-seg" method="post" action="/jobs/converter" {
-                    @for d in crate::convert::KEEP_CHOICES {
-                        button type="submit" name="days" value=(d) aria-pressed=(if d == c.days { "true" } else { "false" }) {
-                            @if d > 0 { (d) " days" } @else { "Until removed" }
-                        }
-                    }
-                }
+                a class="btn" href="/storage#kept" { "On Storage" }
             }
             form class="st-line" method="post" action="/jobs/converter" {
                 input type="hidden" name="tz" value="0" data-tz;
@@ -1137,6 +1132,188 @@ pub fn takeout(p: &TakeoutPage<'_>) -> Markup {
                     }
                 }
             }
+        }
+    }
+}
+
+// Storage (M9, wave 4b).
+
+/// `1.1 TB`, a share of a total as a bar's flex.
+fn share(bytes: u64) -> String {
+    format!("flex:{}", (bytes / 1_000_000).max(1))
+}
+
+pub fn storage(s: &crate::storage::Storage, all: bool, done: Option<Markup>) -> Markup {
+    let now = crate::accounts::now();
+    let total = s.books + s.copies + s.kept.1 + s.trash.1 + s.catalogue;
+    let parts = [
+        ("Books", s.books, "var(--accent)"),
+        ("Page copies", s.copies, "var(--ok)"),
+        ("Kept originals", s.kept.1, "var(--warn)"),
+        ("Trash", s.trash.1, "var(--danger)"),
+        ("Catalogue", s.catalogue, "var(--dim)"),
+    ];
+    let saved = s.converted.1.saturating_sub(s.converted.2);
+    let left = |at: i64| (at + s.days * 86_400 - now).div_euclid(86_400).max(0);
+    html! {
+        (head(Here::Storage, html! {
+            "Koma-1 uses " (human_size(total)) " of the data drive"
+            @if let Some((free, _)) = s.disk { "; " (human_size(free)) " is free" }
+            ". Every book is stored once, by its bytes, however many places it is in."
+        }, html! {}))
+        @if let Some(d) = &done { (d) }
+        section class="st-card" aria-label="What takes the space" {
+            div class="st-card-head" { h2 { "What takes the space" } span class="dim small" { (human_size(total)) " in all" } }
+            div class="sg-stack" role="img" aria-label={
+                @for (i, (name, bytes, _)) in parts.iter().enumerate() { @if i > 0 { ", " } (name) " " (human_size(*bytes)) }
+            } {
+                @for (_, bytes, colour) in parts { @if bytes > 0 { i style={ (share(bytes)) ";background:" (colour) } {} } }
+            }
+            div class="sg-legend" {
+                @for (name, bytes, colour) in parts {
+                    span { s style={ "background:" (colour) } {} (name) " " b { (human_size(bytes)) } }
+                }
+            }
+        }
+        div class="st-two" {
+            section class="st-card" aria-label="Saved by converting" {
+                h2 { "Saved by converting" }
+                span class="sg-big ok" { (human_size(saved)) }
+                p class="dim small" {
+                    @if s.converted.0 == 0 { "No book converted yet: Convert… on a series, a collection or a library." }
+                    @else {
+                        (plural(s.converted.0, ("book", "books"))) " converted, " (human_size(s.converted.1)) " → " (human_size(s.converted.2)) "."
+                        @if s.kept.0 > 0 { " Undo is still possible for the " (s.kept.0) " whose originals are kept." }
+                    }
+                }
+            }
+            section class="st-card" aria-label="Saved by storing once" {
+                h2 { "Saved by storing once" }
+                span class="sg-big" { (human_size(s.once.1)) }
+                p class="dim small" {
+                    @if s.once.0 == 0 { "No book is in two places." }
+                    @else { (plural(s.once.0, ("book", "books"))) " in another place too, or added twice, take no more space." }
+                }
+            }
+        }
+        section class="st-card" aria-label="Libraries" {
+            div class="st-card-head" { h2 { "Libraries" } span class="dim small" { "Books only: page copies, the trash and kept originals are above." } }
+            table class="sg-table" {
+                thead { tr { th { "Library" } th class="num" { "Books" } th class="num" { "Size" } th class="wide" { "Converted" } th class="num" { "Saved" } th class="wide" {} } }
+                tbody {
+                    @for l in &s.libraries {
+                        tr {
+                            td { span class="dot" style={ "--c:" (l.library.colour.1) } {} (l.library.name) @if l.library.owner().is_some() { " " span class="dim small" { "private" } } }
+                            td class="num" { (l.books) }
+                            td class="num" { (human_size(l.size)) }
+                            td class="wide" {
+                                span class="dim small" { @if l.converted == 0 { "none" } @else { (plural(l.converted, ("book", "books"))) } }
+                                span class="bar sg-mini" style={ "--p:" ((l.converted * 100).checked_div(l.books).unwrap_or(0)) } {}
+                            }
+                            td class="num" { @if l.saved > 0 { (human_size(l.saved)) } @else { span class="dim" { "—" } } }
+                            td class="num wide" {
+                                @if l.convert {
+                                    a class="btn small" href={ "/convert?l=" (crate::libraries::encode_path_part(&l.library.folder)) } { "Convert…" }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        section class="st-card" id="biggest" aria-label="Biggest books not converted yet" {
+            div class="st-card-head" { h2 { "Biggest books not converted yet" } span class="dim small" { "EPUBs and books converted already are left out." } }
+            @if s.biggest.is_empty() {
+                p class="dim small" { "Every book is converted." }
+            } @else {
+                div class="st-rows" {
+                    @for b in &s.biggest {
+                        div class="st-row" {
+                            span class="st-thumb" style={ "--c:" (b.colour) } {}
+                            span class="grow" { a href={ "/s/" (b.series) } { b { (b.label) } } span class="dim" { (b.about) } }
+                            span class="sg-size" { (human_size(b.size)) }
+                            @match b.left {
+                                None => a class="btn small" href={ "/convert?b=" (b.id) } { "Convert…" },
+                                Some(why) => span class="dim small sg-why" { "Left: " (why) },
+                            }
+                        }
+                    }
+                }
+                div class="st-line sg-foot" {
+                    span class="dim small grow" { (s.biggest.len()) " of " (s.not_converted) " books not converted yet" }
+                    @if !all && s.not_converted as usize > s.biggest.len() { a class="st-more" href="/storage?all#biggest" { "Show " (crate::storage::BIGGEST_ALL) } }
+                }
+            }
+        }
+        section class="st-card" id="kept" aria-label="Kept originals" {
+            div class="st-card-head" {
+                h2 { "Kept originals" }
+                span class="dim small" { (plural(s.kept.0, ("book", "books"))) " · " (human_size(s.kept.1)) " · for Undo of a conversion" }
+            }
+            div class="st-line" {
+                p class="dim small grow" {
+                    "Kept " @if s.days > 0 { "for " (s.days) " days, then freed" } @else { "until freed" } ". Freeing one early ends its Undo."
+                }
+                form class="st-seg" method="post" action="/storage/keep" {
+                    @for d in crate::convert::KEEP_CHOICES {
+                        button type="submit" name="days" value=(d) aria-pressed=(if d == s.days { "true" } else { "false" }) {
+                            @if d > 0 { (d) " days" } @else { "Until removed" }
+                        }
+                    }
+                }
+            }
+            @if !s.kept_lines.is_empty() {
+                div class="st-rows" {
+                    @for k in &s.kept_lines {
+                        @let id = format!("free-{}", k.op);
+                        div class="st-row" {
+                            span class="grow" {
+                                b { @if k.title.is_empty() { "A conversion" } @else { (k.title) } " (" (plural(k.books, ("book", "books"))) ")" }
+                                span class="dim" { "by " (if k.by.is_empty() { "the worker" } else { k.by.as_str() }) " · " (human_size(k.before)) " → " (human_size(k.after)) }
+                            }
+                            span class="sg-size" { (human_size(k.before)) }
+                            span class="dim small sg-left" { @if s.days > 0 { (plural(left(k.at), ("day", "days"))) " left" } @else { "until freed" } }
+                            button class="btn small danger" type="button" popovertarget=(id) { "Free now…" }
+                            div id=(id) class="st-pop" popover {
+                                form class="st-form" method="post" action="/storage/free" {
+                                    input type="hidden" name="op" value=(k.op);
+                                    h2 { "Free these originals?" }
+                                    p class="dim small" { (human_size(k.before)) " are freed for good, and Undo of this conversion ends. The converted books stay." }
+                                    div class="st-foot" {
+                                        button class="btn danger-fill" type="submit" { "Free " (human_size(k.before)) }
+                                        button class="btn" type="button" popovertarget=(id) popovertargetaction="hide" { "Cancel" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                div class="st-line sg-foot" {
+                    span class="dim small grow" { "One line per conversion · the newest first" }
+                    button class="btn small danger" type="button" popovertarget="free-all" { "Free all now…" }
+                    div id="free-all" class="st-pop" popover {
+                        form class="st-form" method="post" action="/storage/free" {
+                            input type="hidden" name="all" value="1";
+                            h2 { "Free every kept original?" }
+                            p class="dim small" { (human_size(s.kept.1)) " are freed for good, and no conversion can be undone after. The converted books stay." }
+                            div class="st-foot" {
+                                button class="btn danger-fill" type="submit" { "Free " (human_size(s.kept.1)) }
+                                button class="btn" type="button" popovertarget="free-all" popovertargetaction="hide" { "Cancel" }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        section class="st-card st-line" aria-label="Trash" {
+            div class="grow" {
+                h2 { "Trash" }
+                p class="dim small" {
+                    (plural(s.trash.0, ("item", "items"))) " · " (human_size(s.trash.1))
+                    ", kept " @if s.trash_days > 0 { (s.trash_days) " days" } @else { "until emptied" } "."
+                }
+            }
+            a class="btn" href="/trash" { "Open the trash" }
         }
     }
 }

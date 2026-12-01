@@ -1286,21 +1286,93 @@ pub fn add_page(p: &AddPage<'_>) -> Markup {
     })
 }
 
-// Converting pages (M9, wave 3).
+// Converting pages (M9, waves 3 and 4a).
+
+/// A sample page in the compare.
+pub struct ConvertSample {
+    /// `Volume 4, page 37`.
+    pub label: String,
+    /// The page now: its URL, format and bytes.
+    pub before: (String, String, u64),
+    /// What the preset made: its URL (None: not smaller, kept as it is),
+    /// format and bytes. None until converted.
+    pub after: Option<(Option<String>, String, u64)>,
+    /// A small picture of it, for the strip.
+    pub thumb: String,
+}
 
 /// What Convert pages shows.
 pub struct ConvertPage<'a> {
     pub theme: Theme,
     pub follow: bool,
     pub back: (&'a str, &'a str),
-    pub series: &'a str,
+    /// `Harbor of Lanterns`, `the Moonforge collection`.
+    pub name: &'a str,
+    /// The query asking for these books.
+    pub query: &'a str,
+    /// The scopes to switch to: label, query, whether it is this one.
+    pub scopes: &'a [(String, String, bool)],
+    /// Books picked in select mode.
+    pub picked: bool,
     pub books: &'a [crate::optimise::ConvertBook],
-    /// Every book of the series was asked for (its menu), not a selection.
-    pub whole: bool,
     /// Days originals are kept; 0: until removed.
     pub days: i64,
     /// The night window, if one is set: `01:00–06:00`.
     pub window: Option<String>,
+    pub estimates: &'a [(crate::convert::Preset, crate::estimate::Estimate)],
+    /// The preset the compare shows, its samples (the least saved first),
+    /// and the one shown.
+    pub cmp: crate::convert::Preset,
+    pub samples: &'a [ConvertSample],
+    pub picked_sample: usize,
+}
+
+/// `about 25 min`.
+fn duration(seconds: i64) -> String {
+    match seconds {
+        ..60 => "under a minute".to_owned(),
+        60..5400 => format!("about {} min", (seconds + 59) / 60),
+        _ => format!("about {} h", (seconds + 1799) / 3600),
+    }
+}
+
+fn estimate_text(
+    preset: crate::convert::Preset,
+    e: &crate::estimate::Estimate,
+    of: usize,
+    window: bool,
+) -> Markup {
+    let books = |n: i64| plural(n, ("book", "books"));
+    html! {
+        @match (e.after, e.books) {
+            (_, 0) => {
+                span class="cv-est" { b { "No change" } }
+                span class="dim small" {
+                    @if preset == crate::convert::Preset::Lossless { "None of these books has PNG or BMP pages." }
+                    @else { "These books' pages are AVIF already, or can't be read yet." }
+                }
+            },
+            (None, _) => {
+                span class="cv-est" data-estimating { b { "Estimating…" } span class="dim small" { (e.done) " of " (e.samples) " sample pages" } }
+                span class="bar" style="--p:0" aria-hidden="true" {}
+                span class="dim small" { (books(e.books)) " with pages to convert" }
+            },
+            (Some(after), _) => {
+                @let saved = e.before.saturating_sub(after);
+                @let pct = (saved * 100).checked_div(e.before).unwrap_or(0);
+                span class="cv-est" {
+                    b { (human_size(e.before)) " → " (human_size(after)) }
+                    span class={ "cv-saved" @if pct < 10 { " small" } } { "saves about " (human_size(saved)) " · " (pct) "%" }
+                }
+                span class="bar" style={ "--p:" (100 - pct) } aria-hidden="true" {}
+                span class="dim small" {
+                    @if e.books as usize == of { "All " (books(e.books)) " have pages to convert" }
+                    @else { (e.books) " of " (books(of as i64)) " have pages to convert; the others stay as they are" }
+                    @if let Some(s) = e.seconds { " · " (duration(s)) @if window { " of the night" } }
+                }
+            },
+        }
+    }
 }
 
 pub fn convert_page(p: &ConvertPage<'_>) -> Markup {
@@ -1311,16 +1383,32 @@ pub fn convert_page(p: &ConvertPage<'_>) -> Markup {
         p.books.iter().filter(|b| b.left.is_some()).collect();
     let size: u64 = going.iter().map(|b| b.size).sum();
     let n = going.len() as i64;
+    let estimating = p
+        .estimates
+        .iter()
+        .any(|(_, e)| e.after.is_none() && e.books > 0);
+    let saved_default = p
+        .estimates
+        .iter()
+        .find(|(pr, _)| *pr == Preset::Default)
+        .and_then(|(_, e)| e.saved());
     let bar = html! {
         span class="grow" {
             b { (plural(n, ("book", "books"))) " · " (human_size(size)) }
-            span class="dim" { " · originals kept " @if p.days > 0 { (p.days) " days" } @else { "until removed" } }
+            span class="dim" {
+                @if let Some(s) = saved_default { " · about " (human_size(s)) " saved with Default" }
+                " · originals kept " @if p.days > 0 { (p.days) " days" } @else { "until removed" }
+            }
         }
         a class="btn" href=(p.back.0) { "Cancel" }
         button class="btn primary" type="submit" form="convert" disabled[n == 0] {
             "Convert " (plural(n, ("book", "books")))
         }
     };
+    let shown = p.samples.get(p.picked_sample);
+    let link = |cmp: Preset, i: usize| format!("/convert?{}&cmp={}&p={i}", p.query, cmp.as_str());
+    let picture =
+        |url: &str, alt: &str| html! { img src=(url) alt=(alt) loading="lazy" decoding="async"; };
     flow(Flow {
         title: "Convert pages",
         theme: p.theme,
@@ -1328,63 +1416,60 @@ pub fn convert_page(p: &ConvertPage<'_>) -> Markup {
         back: p.back,
         heading: "Convert pages",
         sub: html! {
-            (p.series) " · "
-            @if p.whole { "every book" } @else { (plural(p.books.len() as i64, ("book", "books"))) " picked" }
+            (p.name) " · "
+            @if p.picked { (plural(p.books.len() as i64, ("book", "books"))) " picked" }
+            @else { "every book · " (plural(p.books.len() as i64, ("book", "books"))) }
+            ", " (human_size(p.books.iter().map(|b| b.size).sum()))
         },
         steps: &[],
-        aside: Some(if p.whole {
-            "Opened from the series menu"
-        } else {
-            "Opened from select mode"
-        }),
+        aside: None,
         head: html! {},
         main: html! {
-            p class="fl-lead dim" {
-                "Each page is encoded again and read back before it counts; a page that wouldn't get smaller stays as it is. "
-                "The books keep their place, their details and everyone's reading progress."
+            div class="cv-top" {
+                p class="fl-lead dim" {
+                    "The estimates come from up to " (crate::estimate::SAMPLES) " pages picked across the books and converted for real, so they are close, not exact. "
+                    "Each page is checked before it counts; a page that wouldn't get smaller stays as it is. "
+                    "Books keep their place, details and everyone's reading progress."
+                }
+                @if p.scopes.len() > 1 {
+                    nav class="seg cv-scopes" aria-label="What to convert" {
+                        @for (label, q, on) in p.scopes {
+                            a href={ "/convert?" (q) } aria-current=[on.then_some("true")] { (label) }
+                        }
+                    }
+                }
             }
-            form id="convert" class="fl-two" method="post" action="/convert" {
-                @for b in &going { input type="hidden" name="b" value=(b.id); }
+            form id="convert" class="fl-two cv-two" method="post" action="/convert" data-estimate=[estimating.then(|| format!("/convert/estimate?{}", p.query))] {
+                input type="hidden" name="scope" value=(p.query);
                 section class="fl-card fl-where" aria-label="Preset" {
-                    h2 { "Preset" }
+                    div class="fl-plan-head" {
+                        h2 { "Preset" }
+                    }
                     div class="fl-targets" {
-                        @for preset in Preset::ALL {
-                            label class="fl-target" {
-                                input type="radio" name="preset" value=(preset.as_str()) checked[preset == Preset::Default];
+                        @for (preset, e) in p.estimates {
+                            label class="fl-target cv-preset" {
+                                input type="radio" name="preset" value=(preset.as_str()) checked[*preset == Preset::Default];
                                 span class="grow" {
-                                    b { (preset.label()) }
+                                    b { (preset.label()) " " span class="cv-tag" { @if *preset == Preset::Default { "AVIF" } @else { "WebP" } } }
                                     span class="dim" { (preset.about()) }
+                                    (estimate_text(*preset, e, going.len(), p.window.is_some()))
                                 }
                             }
                         }
                     }
-                }
-                section class="fl-card fl-plan" aria-label="What happens" {
-                    div class="fl-plan-head" {
-                        h2 { "What happens" }
-                        span class="dim small" { (plural(n, ("book", "books"))) " · " (human_size(size)) " now" }
-                    }
                     dl class="fl-facts" {
-                        dt { "Books" }
-                        dd {
-                            @if going.is_empty() { "None of these can be converted." }
-                            @else {
-                                @let names: Vec<&str> = going.iter().map(|b| b.label.as_str()).collect();
-                                (crate::curate::list_names(&names))
-                            }
-                        }
                         dt { "When" }
                         dd {
                             @match &p.window {
                                 Some(w) => { "In the night window, " (w) ". Run now on Jobs starts it at once." },
-                                None => { "As soon as the worker is free: one book at a time, its page copies made before the next." },
+                                None => { "As soon as the worker is free: one book at a time." },
                             }
                         }
                         dt { "Originals" }
                         dd {
                             "Kept "
                             @if p.days > 0 { "for " (p.days) " days" } @else { "until removed" }
-                            ". Undo on Jobs puts the books back exactly as they were."
+                            " (" (human_size(size)) " meanwhile). Undo on Jobs puts the books back exactly as they were."
                         }
                         @if !left.is_empty() {
                             dt { "Left as they are" }
@@ -1396,6 +1481,65 @@ pub fn convert_page(p: &ConvertPage<'_>) -> Markup {
                                 @if left.len() > 6 { span class="dim" { "and " (left.len() - 6) " more" } }
                             }
                         }
+                    }
+                }
+                section class="fl-card cv-compare" aria-label="Compare" {
+                    div class="fl-plan-head" {
+                        h2 { "Compare" @if let Some(s) = shown { span class="dim small" { " · " (s.label) } } }
+                        nav class="seg" aria-label="Preset to compare" {
+                            @for preset in Preset::ALL {
+                                a href=(link(preset, 0)) aria-current=[(preset == p.cmp).then_some("true")] { (preset.label()) }
+                            }
+                        }
+                    }
+                    @match shown {
+                        None => {
+                            p class="dim" { "No page of these books would change with " (p.cmp.label()) "." }
+                        },
+                        Some(s) => {
+                            div class="seg cv-modes" role="radiogroup" aria-label="How to compare" {
+                                label { input type="radio" name="cv-mode" value="side" checked; span { "Side by side" } }
+                                label { input type="radio" name="cv-mode" value="slider"; span { "Slider" } }
+                                label { input type="radio" name="cv-mode" value="zoom"; span { "Zoom 2×" } }
+                            }
+                            div class="cv-pair" style="--x:50%" {
+                                figure class="cv-before" {
+                                    div class="cv-frame" { (picture(&s.before.0, &format!("{} as it is", s.label))) }
+                                    figcaption { b { "Now" } span class="dim small" { (s.before.1.to_uppercase()) " · " (human_size(s.before.2)) } }
+                                }
+                                figure class="cv-after" {
+                                    @match &s.after {
+                                        None => {
+                                            div class="cv-frame cv-wait" { span class="dim" { "Converting…" } }
+                                            figcaption { b { (p.cmp.label()) } span class="dim small" { "not converted yet" } }
+                                        },
+                                        Some((url, fmt, len)) => {
+                                            div class="cv-frame" { (picture(url.as_deref().unwrap_or(&s.before.0), &format!("{} with {}", s.label, p.cmp.label()))) }
+                                            figcaption {
+                                                b { (p.cmp.label()) }
+                                                span class="dim small" {
+                                                    @if url.is_some() {
+                                                        (fmt.to_uppercase()) " · " (human_size(*len)) " · "
+                                                        span class="cv-down" { "−" ((s.before.2.saturating_sub(*len) * 100).checked_div(s.before.2).unwrap_or(0)) "%" }
+                                                    } @else { "stays as it is: it would not get smaller" }
+                                                }
+                                            }
+                                        },
+                                    }
+                                }
+                                input class="cv-slide" type="range" min="0" max="100" value="50" aria-label="Before and after";
+                            }
+                            div class="cv-strip" {
+                                span class="dim small" { "Sample pages · the one with the least saved first" }
+                                nav class="cv-thumbs" aria-label="Sample pages" {
+                                    @for (i, t) in p.samples.iter().enumerate() {
+                                        a href=(link(p.cmp, i)) aria-current=[(i == p.picked_sample).then_some("true")] title=(t.label) {
+                                            img src=(t.thumb) alt=(t.label) loading="lazy" decoding="async";
+                                        }
+                                    }
+                                }
+                            }
+                        },
                     }
                 }
             }

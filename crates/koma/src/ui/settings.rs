@@ -31,6 +31,8 @@ pub enum Here {
     Libraries,
     Users,
     Jobs,
+    /// The admin's: what takes the space, and what converting saved.
+    Storage,
     Trash,
     Uploads,
     /// Takeout: reached from Account and Libraries, not in the menu.
@@ -48,6 +50,7 @@ impl Here {
             Here::Libraries => "Libraries",
             Here::Users => "Users and roles",
             Here::Jobs => "Jobs",
+            Here::Storage => "Storage",
             Here::Trash => "Trash",
             Here::Uploads => "Upload log",
             Here::Takeout => "Takeout",
@@ -64,6 +67,7 @@ impl Here {
             Here::Libraries => "/libraries",
             Here::Users => "/users",
             Here::Jobs => "/jobs",
+            Here::Storage => "/storage",
             Here::Trash => "/trash",
             Here::Uploads => "/uploads",
             Here::Takeout => "/takeout",
@@ -106,6 +110,7 @@ pub fn groups(role: Role) -> Vec<(&'static str, Vec<Here>)> {
                     Here::Libraries,
                     Here::Users,
                     Here::Jobs,
+                    Here::Storage,
                     Here::Trash,
                     Here::Uploads,
                 ],

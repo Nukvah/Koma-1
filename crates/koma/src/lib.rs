@@ -19,6 +19,7 @@ pub mod curate;
 pub mod download;
 pub mod drops;
 pub mod epub;
+pub mod estimate;
 pub mod filing;
 pub mod health;
 pub mod html;
@@ -41,6 +42,7 @@ pub mod search;
 pub mod serve;
 mod signal;
 pub mod staging;
+pub mod storage;
 pub mod takeout;
 pub mod ui;
 pub mod upload;
@@ -578,10 +580,13 @@ fn tick(
 ) -> bool {
     let settings = apply_settings(&paths.data, catalog);
     let changes = organise::run(&paths.library, &paths.data, catalog);
+    // Pages converted for an estimate: asked for by a page someone has open.
+    estimate::run(&paths.library, &paths.data, catalog);
     if expired.get().elapsed() >= EXPIRE_EVERY {
         expired.set(std::time::Instant::now());
         organise::expire_trash(&paths.data, catalog);
         convert::expire(&paths.data, catalog);
+        estimate::expire(&paths.data, catalog);
     }
     settings || changes
 }

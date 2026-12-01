@@ -50,6 +50,7 @@ The four directions considered for the library are kept for reference: `Main.htm
 | Settings & admin | [Admin · users and roles](settings/Users.html) | 1440×1260 |
 | Settings & admin | [Admin · jobs and journal](settings/Jobs.html) | 1440×1060 |
 | Settings & admin | [Admin · trash](settings/Trash.html) | 1440×1000 |
+| Settings & admin | [Admin · storage (M9)](settings/Storage.html) | 1440×1300 |
 | Settings & admin | [Settings · appearance](settings/Appearance.html) | 1440×1000 |
 | Settings & admin | [Settings · reading](settings/Reading.html) | 1440×1000 |
 | Settings & admin | [Admin · upload log](settings/Uploads.html) | 1440×1000 |
@@ -64,6 +65,7 @@ The four directions considered for the library are kept for reference: `Main.htm
 | Organise | [Fix-up queue](organise/FixUp.html) | 1440×1000 |
 | Organise | [Organising many at once (select mode on a library)](organise/Many.html) | 1440×1000 |
 | Organise | [Moving many at once, folder by folder](organise/ManyMove.html) | 1440×1000 |
+| Organise | [Convert pages · estimates per preset and a compare (M9)](organise/Optimize.html) | 1440×1000 |
 | Cosplay | [A cosplay library: cosplayers, then sets](cosplay/Library.html) | 1440×1000 |
 | Cosplay | [A set with its variants as tabs](cosplay/Set.html) | 1440×1000 |
 | Cosplay | [Cosplay on a phone](cosplay/Phone.html) | 390×844 |

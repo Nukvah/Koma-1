@@ -354,7 +354,7 @@
   .lib-head > .seg { order: 1; }
   .lib-head > .pills { order: 2; flex: 1 1 auto; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .lib-head > .drop { order: 3; margin-left: auto; }
-  .seg span { display: none; }
+  .lib-head > .seg span { display: none; }
   .covers { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 12px; }
   .tile { gap: 8px; }
   .tile-text b { font-size: 13px; }

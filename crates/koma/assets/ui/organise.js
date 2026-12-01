@@ -210,3 +210,18 @@ if (changes) {
   changes.addEventListener('change', mark);
   mark();
 }
+
+// Convert pages: the estimate is made by the worker from sample pages; the
+// page is read again once they are done. The compare's slider moves the cut.
+const estimating = document.querySelector('form[data-estimate]');
+if (estimating) {
+  const look = () => fetch(estimating.dataset.estimate, { cache: 'no-store' })
+    .then(r => r.json())
+    .then(j => { if (j.ready) location.reload(); else setTimeout(look, 1500); })
+    .catch(() => setTimeout(look, 5000));
+  setTimeout(look, 1500);
+}
+for (const slide of document.querySelectorAll('.cv-slide')) {
+  const pair = slide.closest('.cv-pair');
+  slide.addEventListener('input', () => pair.style.setProperty('--x', `${slide.value}%`));
+}

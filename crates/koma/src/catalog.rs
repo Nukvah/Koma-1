@@ -14,7 +14,7 @@ pub use crate::archive::size::Size;
 
 pub use rusqlite::Error;
 
-const SCHEMA_VERSION: i64 = 24;
+const SCHEMA_VERSION: i64 = 25;
 
 /// A job claimed this many times without finishing is given up: the worker
 /// died on it each time (crash, out of memory), so it would only die again.
@@ -430,6 +430,31 @@ CREATE TABLE IF NOT EXISTS variant_failures (
     at        INTEGER NOT NULL        -- when last
 ) WITHOUT ROWID;";
 
+/// Schema 24 to 25 (M9, wave 4): pages converted to estimate a
+/// conversion, and the books converted, for the storage page.
+const OPTIMISE: &str = "CREATE TABLE IF NOT EXISTS convert_samples (
+    hash      BLOB NOT NULL,          -- a page, converted to estimate
+    preset    TEXT NOT NULL,          -- crate::convert::Preset
+    after     BLOB,                   -- its new bytes, blob <after>.<format>; NULL: not smaller
+    format    TEXT,
+    length    INTEGER NOT NULL,       -- its new length; the page's own if not smaller
+    ms        INTEGER NOT NULL,       -- how long it took
+    at        INTEGER NOT NULL,       -- when; forgotten after a day
+    PRIMARY KEY (hash, preset)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS converted (
+    book_id   INTEGER PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
+    preset    TEXT NOT NULL,          -- a book converted, until undone
+    before    INTEGER NOT NULL,
+    after     INTEGER NOT NULL,
+    at        INTEGER NOT NULL
+);
+INSERT OR IGNORE INTO converted (book_id, preset, before, after, at)
+  SELECT q.book_id, q.preset, q.before, q.after, 0 FROM convert_queue q
+  WHERE q.state = 'done' AND q.before IS NOT NULL
+    AND q.book_id IN (SELECT id FROM books)
+    AND NOT EXISTS (SELECT 1 FROM journal j WHERE j.book = q.book_id AND j.action = 'unconvert');";
+
 /// Schema 19 to 20 (M9, wave 2c-2): every library a row, its settings and
 /// its owner, an account id (NULL: shared). The worker makes the rows
 /// (`Catalog::ensure_libraries`); until then a library with none is read
@@ -808,7 +833,7 @@ impl Catalog {
         match version {
             // From 7 on the catalogue is upgraded in place, one step at a
             // time: remaking page variants is too costly to start over.
-            7..=23 => {
+            7..=24 => {
                 let mut steps = String::new();
                 if version == 7 {
                     steps.push_str(&migrate_7_to_8());
@@ -903,6 +928,7 @@ impl Catalog {
                     steps.push_str(MIGRATE_22_TO_23);
                 }
                 steps.push_str(CONVERTER);
+                steps.push_str(OPTIMISE);
                 self.conn.execute_batch(&format!(
                     "BEGIN; {steps} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 ))?;
@@ -921,7 +947,8 @@ impl Catalog {
                     + NAMING
                     + META
                     + COVER_COLOURS
-                    + CONVERTER;
+                    + CONVERTER
+                    + OPTIMISE;
                 self.conn.execute_batch(&format!(
                     "BEGIN; {drop} {schema} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 ))?;
@@ -2729,7 +2756,8 @@ impl Catalog {
                  UNION SELECT hash FROM chapters
                  UNION SELECT original FROM kept_originals
                  UNION SELECT hash FROM kept_pages WHERE offset IS NULL OR file IS NOT NULL
-                 UNION SELECT hash FROM convert_pages WHERE hash IS NOT NULL")?,
+                 UNION SELECT hash FROM convert_pages WHERE hash IS NOT NULL
+                 UNION SELECT after FROM convert_samples WHERE after IS NOT NULL")?,
             set("SELECT hash FROM pages")?,
         ))
     }
