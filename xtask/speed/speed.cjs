@@ -38,7 +38,7 @@ await context.addInitScript(watchInteractions);
 // sign-in proxy adds its header to them too; here the rules are taken out of
 // every page, and clicks are timed without a prefetch: the slower case, as
 // in a browser without Speculation Rules.
-await context.route(u => u.origin === new URL(base).origin && !u.pathname.startsWith('/a/') && !u.pathname.startsWith('/p/') && u.pathname !== '/search/quick', async route => {
+await context.route(u => u.origin === new URL(base).origin && !u.pathname.startsWith('/a/') && !u.pathname.startsWith('/p/') && u.pathname !== '/search/quick' && u.pathname !== '/jobs/events', async route => {
   const r = await route.fetch();
   const type = r.headers()['content-type'] || '';
   if (!type.startsWith('text/html')) return route.fulfill({ response: r });
