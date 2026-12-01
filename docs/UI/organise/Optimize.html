@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Convert pages · the optimize sheet · Koma-1 UI</title>
+<!-- Design canvas 1440×1000, fluid to 2560×1440. M9 wave 4a: Convert pages with estimates and a compare. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#EDEEF2;text-decoration:none}a:hover{color:#B4C0FF}
+.card{border-radius:24px;background:#15171D;padding:22px;display:flex;flex-direction:column;gap:14px;min-width:0}
+.card h2{margin:0;font-size:18px;font-weight:700;letter-spacing:-.01em}
+.dim{color:#9097A3;font-size:13px}
+.btn{height:42px;padding:0 16px;border-radius:999px;border:0;background:#232631;color:#EDEEF2;font:500 14px 'Inter Tight',sans-serif;display:inline-flex;align-items:center;gap:8px}
+.btn.primary{background:#8EA2FF;color:#0B0C10;font-weight:600;padding:0 18px}
+.btn.small{height:34px;padding:0 13px;font-size:13px}
+.preset{display:flex;gap:14px;align-items:flex-start;padding:16px;border-radius:18px;background:#1A1D25;cursor:pointer}
+.preset.on{box-shadow:inset 0 0 0 2px #8EA2FF}
+.preset input{accent-color:#8EA2FF;width:18px;height:18px;margin:3px 0 0}
+.est{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 12px;margin-top:8px}
+.est b{font-size:22px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.saved{padding:2px 9px;border-radius:999px;background:#1E2A22;color:#5DD39E;font-size:12px;font-weight:600}
+.bar{height:6px;border-radius:6px;background:#2A2E39;margin-top:10px;position:relative}
+.bar i{position:absolute;inset:0 auto 0 0;border-radius:6px;background:#8EA2FF}
+.seg{display:flex;flex-wrap:wrap;padding:4px;border-radius:14px;background:#0F1116;gap:2px}
+.seg button{height:34px;padding:0 13px;border:0;border-radius:10px;background:transparent;color:#9097A3;font:500 13px 'Inter Tight',sans-serif}
+.seg button[aria-pressed=true]{background:#8EA2FF;color:#0B0C10;font-weight:600}
+.facts{display:grid;grid-template-columns:auto 1fr;gap:9px 20px;margin:0;font-size:14px}
+.facts dt{color:#9097A3}.facts dd{margin:0}
+/* A made-up page: panels and speech bubbles, drawn in CSS. */
+.page{position:relative;aspect-ratio:2/3;border-radius:6px;background:#F4F1EA;overflow:hidden}
+.page .p{position:absolute;border:3px solid #1B1B1B;background:repeating-linear-gradient(135deg,#d9d5cc 0 2px,#F4F1EA 2px 7px)}
+.page .p.dark{background:radial-gradient(circle at 30% 35%,#777 0 18%,#2B2B2B 19% 100%)}
+.page .bub{position:absolute;border-radius:50%;background:#fff;border:2px solid #1B1B1B}
+.thumbs{display:flex;gap:8px;overflow-x:auto;padding-bottom:2px}
+.thumbs .page{width:54px;flex:none;border-radius:4px;outline-offset:2px}
+.thumbs .page.on{outline:2px solid #8EA2FF}
+.tag{padding:2px 9px;border-radius:999px;background:#232631;color:#C9CDD6;font-size:12px;font-weight:500}
+</style>
+</head>
+<body>
+<div style="position: relative; min-height: 100vh; background: #0B0C10; color: #EDEEF2; font-family: 'Inter Tight', system-ui, sans-serif; font-size: 14px; padding-bottom: 120px; box-sizing: border-box">
+
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px 24px; padding: 20px 40px; border-bottom: 1px solid #1C1F27">
+<a href="#" style="display: flex; align-items: center; gap: 8px; color: #9097A3"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m15 5-7 7 7 7"></path></svg>Harbor of Lanterns</a>
+<span style="flex: 1 1 300px"><b style="display: block; font-size: 22px; font-weight: 700; letter-spacing: -0.02em">Convert pages</b><span class="dim">Harbor of Lanterns · every volume · 12 books, 1.9 GB</span></span>
+<div class="seg" role="group" aria-label="What to convert">
+<button aria-pressed="false">Picked volumes (3)</button><button aria-pressed="true">This series</button><button aria-pressed="false">Moonforge collection</button><button aria-pressed="false">Manga library</button>
+</div>
+</header>
+
+<main style="max-width: 1240px; margin: 0 auto; padding: 28px 40px; display: flex; flex-direction: column; gap: 20px">
+
+<p class="dim" style="margin: 0; max-width: 820px; font-size: 14px">The estimates come from 24 pages picked across the books and converted for real, so they are close, not exact. Each page is checked before it counts; a page that wouldn't get smaller stays as it is. Books keep their place, details and everyone's reading progress.</p>
+
+<div style="display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start">
+
+<section class="card" aria-label="Preset" style="flex: 1 1 380px">
+<div style="display: flex; align-items: baseline; gap: 10px"><h2 style="flex: 1">Preset</h2><span class="dim">from 24 sample pages</span></div>
+
+<label class="preset on">
+<input type="radio" name="preset" checked>
+<span style="flex: 1; min-width: 0">
+<b style="font-weight: 600">Default</b> <span class="tag">AVIF</span>
+<span class="dim" style="display: block; margin-top: 4px">Quality 70; black-and-white pages in grayscale. Looks the same when reading.</span>
+<span class="est"><b>1.9 GB → 0.7 GB</b><span class="saved">saves about 1.2 GB · 63%</span></span>
+<span class="bar" aria-hidden="true"><i style="width: 37%"></i></span>
+<span class="dim" style="display: block; margin-top: 8px">All 11 books get smaller · about 25 min of the night</span>
+</span>
+</label>
+
+<label class="preset">
+<input type="radio" name="preset">
+<span style="flex: 1; min-width: 0">
+<b style="font-weight: 600">Lossless</b> <span class="tag">WebP</span>
+<span class="dim" style="display: block; margin-top: 4px">Exactly the same pixels. Only PNG and BMP pages change.</span>
+<span class="est"><b>1.9 GB → 1.8 GB</b><span class="saved" style="background: #232631; color: #C9CDD6">saves about 90 MB · 5%</span></span>
+<span class="bar" aria-hidden="true"><i style="width: 95%"></i></span>
+<span class="dim" style="display: block; margin-top: 8px">3 of 11 books have PNG pages; the other 8 stay as they are</span>
+</span>
+</label>
+
+<dl class="facts" style="padding: 6px 2px 0">
+<dt>When</dt><dd>In the night window, 01:00–06:00 · Run now on Jobs</dd>
+<dt>Originals</dt><dd>Kept for 30 days (1.9 GB meanwhile). Undo on Jobs puts the books back exactly as they were.</dd>
+<dt>Left as they are</dt><dd>Volume 12 is an EPUB</dd>
+</dl>
+</section>
+
+<section class="card" aria-label="Compare" style="flex: 999 1 560px">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+<h2 style="flex: 1">Compare <span class="dim" style="font-weight: 400">· Volume 4, page 37</span></h2>
+<div class="seg" role="group" aria-label="How to compare">
+<button aria-pressed="true">Side by side</button><button aria-pressed="false">Slider</button><button aria-pressed="false">Zoom 2×</button>
+</div>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px">
+<figure style="margin: 0; display: flex; flex-direction: column; gap: 8px">
+<div class="page" role="img" aria-label="Volume 4, page 37, as it is">
+<span class="p" style="left: 5%; top: 4%; width: 90%; height: 30%"></span>
+<span class="p dark" style="left: 5%; top: 36%; width: 43%; height: 30%"></span>
+<span class="p" style="left: 52%; top: 36%; width: 43%; height: 30%"></span>
+<span class="p" style="left: 5%; top: 68%; width: 90%; height: 28%"></span>
+<span class="bub" style="left: 60%; top: 8%; width: 26%; height: 11%"></span>
+<span class="bub" style="left: 12%; top: 72%; width: 22%; height: 10%"></span>
+</div>
+<figcaption style="display: flex; justify-content: space-between; gap: 8px"><b style="font-weight: 600">Now</b><span class="dim">JPEG · 412 KB · 1440 × 2048</span></figcaption>
+</figure>
+<figure style="margin: 0; display: flex; flex-direction: column; gap: 8px">
+<div class="page" role="img" aria-label="Volume 4, page 37, converted with Default">
+<span class="p" style="left: 5%; top: 4%; width: 90%; height: 30%"></span>
+<span class="p dark" style="left: 5%; top: 36%; width: 43%; height: 30%"></span>
+<span class="p" style="left: 52%; top: 36%; width: 43%; height: 30%"></span>
+<span class="p" style="left: 5%; top: 68%; width: 90%; height: 28%"></span>
+<span class="bub" style="left: 60%; top: 8%; width: 26%; height: 11%"></span>
+<span class="bub" style="left: 12%; top: 72%; width: 22%; height: 10%"></span>
+</div>
+<figcaption style="display: flex; justify-content: space-between; gap: 8px"><b style="font-weight: 600">Default</b><span class="dim">AVIF, gray · 139 KB · <span style="color: #5DD39E">−66%</span></span></figcaption>
+</figure>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 8px">
+<span class="dim">Sample pages · the one with the least saved first</span>
+<div class="thumbs" role="group" aria-label="Sample pages">
+<span class="page on" title="Volume 4, page 37 · −66%"><span class="p" style="left: 6%; top: 5%; width: 88%; height: 40%"></span><span class="p dark" style="left: 6%; top: 50%; width: 88%; height: 44%"></span></span>
+<span class="page" title="Volume 1, cover · −41%" style="background: #B7795F"></span>
+<span class="page" title="Volume 9, page 3 · −70%"><span class="p" style="left: 6%; top: 5%; width: 40%; height: 90%"></span><span class="p" style="left: 52%; top: 5%; width: 42%; height: 90%"></span></span>
+<span class="page" title="Volume 2, page 118 · −64%"><span class="p dark" style="left: 6%; top: 5%; width: 88%; height: 90%"></span></span>
+<span class="page" title="Volume 7, page 51 · −68%"><span class="p" style="left: 6%; top: 5%; width: 88%; height: 28%"></span><span class="p" style="left: 6%; top: 36%; width: 88%; height: 58%"></span></span>
+<span class="page" title="Volume 11, page 9 · −62%"><span class="p" style="left: 6%; top: 5%; width: 88%; height: 60%"></span></span>
+<span class="page" title="Volume 5, page 160 · −71%"><span class="p dark" style="left: 6%; top: 5%; width: 40%; height: 40%"></span><span class="p" style="left: 52%; top: 5%; width: 42%; height: 90%"></span></span>
+<span class="page" title="Volume 3, page 22 · −65%"><span class="p" style="left: 6%; top: 5%; width: 88%; height: 90%"></span></span>
+<span class="page" title="Volume 10, page 77 · −67%"><span class="p" style="left: 6%; top: 50%; width: 88%; height: 44%"></span></span>
+</div>
+</div>
+</section>
+</div>
+
+</main>
+
+<div role="toolbar" aria-label="Actions" style="position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); width: min(1160px, calc(100% - 48px)); box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 12px 12px 22px; border-radius: 24px; background: rgba(21,23,29,.95); backdrop-filter: blur(20px); border: 1px solid #2A2E39; box-shadow: 0 20px 60px rgba(0,0,0,.5)">
+<span style="flex: 1 1 260px"><b>11 books · 1.9 GB</b> <span class="dim">about 1.2 GB saved with Default · originals kept 30 days</span></span>
+<button class="btn">Cancel</button>
+<button class="btn primary">Convert 11 books</button>
+</div>
+</div>
+</body>
+</html>

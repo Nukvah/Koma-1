@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin · storage · Koma-1 UI</title>
+<!-- Design canvas 1440×1300, fluid to 2560×1440. M9 wave 4b: the storage page. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#EDEEF2;text-decoration:none}a:hover{color:#B4C0FF}
+.nav{display:flex;align-items:center;gap:10px;height:42px;padding:0 12px;border-radius:12px;color:#C9CDD6}
+.nav span{flex:1}.nav i{font-style:normal;font-size:12px;padding:1px 8px;border-radius:999px;background:#232631;color:#C9CDD6}
+.nav[aria-current]{background:#1A1D25;font-weight:600;color:#EDEEF2;box-shadow:inset 3px 0 0 #8EA2FF}
+.group{margin:14px 12px 6px;font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#9097A3;font-weight:600}
+.card{border-radius:24px;background:#15171D;padding:22px;display:flex;flex-direction:column;gap:14px;min-width:0}
+.card h2{margin:0;font-size:18px;font-weight:700;letter-spacing:-.01em}
+.head{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 12px}.head h2{flex:1}
+.dim{color:#9097A3;font-size:13px}
+.btn{height:36px;padding:0 14px;border-radius:999px;border:0;background:#232631;color:#EDEEF2;font:500 13px 'Inter Tight',sans-serif;display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.btn.danger{background:#2A1A1A;color:#FF8F80}
+.stack{display:flex;height:14px;border-radius:7px;overflow:hidden;gap:2px;background:#0F1116}
+.stack i{display:block}
+.legend{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px 18px}
+.legend span{display:flex;align-items:baseline;gap:8px}
+.legend s{width:10px;height:10px;border-radius:3px;text-decoration:none;flex:none;transform:translateY(1px)}
+.legend b{font-weight:600;font-variant-numeric:tabular-nums}
+.num{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#9097A3;font-weight:600;text-align:left;padding:6px 8px}
+th.num{text-align:right}
+td{padding:12px 8px;border-top:1px solid #22252E;vertical-align:middle}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:8px}
+.mini{height:5px;border-radius:5px;background:#2A2E39;width:110px;display:inline-block;vertical-align:middle;margin-left:10px}
+.mini i{display:block;height:5px;border-radius:5px;background:#5DD39E}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px;padding:12px 4px;border-top:1px solid #22252E}
+.cover{width:34px;height:48px;border-radius:6px;flex:none}
+.big{font-size:30px;font-weight:700;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.seg{display:flex;flex-wrap:wrap;padding:4px;border-radius:14px;background:#0F1116}
+.seg button{height:34px;padding:0 13px;border:0;border-radius:10px;background:transparent;color:#9097A3;font:500 13px 'Inter Tight',sans-serif}
+.seg button[aria-pressed=true]{background:#8EA2FF;color:#0B0C10;font-weight:600}
+@media (max-width:640px){.wide{display:none}td,th{padding-left:4px;padding-right:4px}}
+</style>
+</head>
+<body>
+<div style="min-height: 100vh; background: #0B0C10; color: #EDEEF2; font-family: 'Inter Tight', system-ui, sans-serif; font-size: 14px; display: flex; flex-wrap: wrap">
+<nav aria-label="Settings" style="flex: 1 1 232px; max-width: 260px; box-sizing: border-box; padding: 24px 16px; border-right: 1px solid #1C1F27; display: flex; flex-direction: column; gap: 2px">
+<a href="#" style="display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 12px; margin-bottom: 8px; color: #9097A3"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m15 5-7 7 7 7"></path></svg>Back to library</a>
+<h1 style="margin: 0 12px 4px; font-size: 22px; font-weight: 700; letter-spacing: -0.02em">Settings</h1>
+<p class="group">You</p>
+<a class="nav" href="Account.html"><span>Account and devices</span></a>
+<a class="nav" href="Appearance.html"><span>Appearance</span></a>
+<a class="nav" href="Reading.html"><span>Reading</span></a>
+<p class="group">Admin</p>
+<a class="nav" href="Libraries.html"><span>Libraries</span></a>
+<a class="nav" href="Users.html"><span>Users and roles</span><i>4</i></a>
+<a class="nav" href="Jobs.html"><span>Jobs</span><i>1</i></a>
+<a class="nav" href="Storage.html" aria-current="page"><span>Storage</span></a>
+<a class="nav" href="Trash.html"><span>Trash</span><i>23</i></a>
+<a class="nav" href="Uploads.html"><span>Uploads</span></a>
+</nav>
+<main style="flex: 999 1 560px; min-width: 0; padding: 32px 40px 64px; box-sizing: border-box; display: flex; flex-direction: column; gap: 20px; max-width: 1100px">
+
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px">
+<span style="flex: 1 1 320px"><h2 style="margin: 0; font-size: 28px; font-weight: 700; letter-spacing: -0.02em">Storage</h2><span class="dim">Koma-1 uses 438 GB of the data drive; 1.1 TB is free. Every book is stored once, by its bytes, however many places it is in.</span></span>
+</div>
+
+<section class="card" aria-label="What takes the space">
+<div class="head"><h2>What takes the space</h2><span class="dim">438.2 GB in all</span></div>
+<div class="stack" role="img" aria-label="Books 402.5 GB, page copies 21.3 GB, kept originals 9.6 GB, trash 4.2 GB, catalogue and other 0.6 GB">
+<i style="flex: 402.5; background: #8EA2FF"></i><i style="flex: 21.3; background: #5DD39E"></i><i style="flex: 9.6; background: #E8C468"></i><i style="flex: 4.2; background: #FF8F80"></i><i style="flex: 1.2; background: #5B6170"></i>
+</div>
+<div class="legend">
+<span><s style="background: #8EA2FF"></s>Books <b>402.5 GB</b></span>
+<span><s style="background: #5DD39E"></s>Page copies <b>21.3 GB</b></span>
+<span><s style="background: #E8C468"></s>Kept originals <b>9.6 GB</b></span>
+<span><s style="background: #FF8F80"></s>Trash <b>4.2 GB</b></span>
+<span><s style="background: #5B6170"></s>Catalogue and other <b>0.6 GB</b></span>
+</div>
+</section>
+
+<div style="display: flex; flex-wrap: wrap; gap: 20px">
+<section class="card" aria-label="Saved" style="flex: 1 1 300px">
+<h2>Saved by converting</h2>
+<span class="big" style="color: #5DD39E">58.5 GB</span>
+<span class="dim">214 books converted, 96.4 GB → 37.9 GB. Undo is still possible for the 38 whose originals are kept.</span>
+</section>
+<section class="card" aria-label="Stored once" style="flex: 1 1 300px">
+<h2>Saved by storing once</h2>
+<span class="big">3.1 GB</span>
+<span class="dim">17 books that are in two places, or were added twice, take the space of one.</span>
+</section>
+</div>
+
+<section class="card" aria-label="Libraries" style="padding-bottom: 12px">
+<div class="head"><h2>Libraries</h2><span class="dim">Books only: page copies, the trash and kept originals are above.</span></div>
+<table>
+<thead><tr><th>Library</th><th class="num">Books</th><th class="num">Size</th><th class="wide">Converted</th><th class="num">Saved</th><th class="wide"></th></tr></thead>
+<tbody>
+<tr><td><span class="dot" style="background: #FF8A65"></span>Manga</td><td class="num">1,212</td><td class="num">268.4 GB</td><td class="wide"><span class="dim">180 books</span><span class="mini"><i style="width: 15%"></i></span></td><td class="num">51.2 GB</td><td class="num wide"><a class="btn" href="../organise/Optimize.html">Convert…</a></td></tr>
+<tr><td><span class="dot" style="background: #8EA2FF"></span>Comics</td><td class="num">402</td><td class="num">96.1 GB</td><td class="wide"><span class="dim">34 books</span><span class="mini"><i style="width: 8%"></i></span></td><td class="num">7.3 GB</td><td class="num wide"><a class="btn" href="../organise/Optimize.html">Convert…</a></td></tr>
+<tr><td><span class="dot" style="background: #5DD39E"></span>Webtoon</td><td class="num">310</td><td class="num">22.8 GB</td><td class="wide"><span class="dim">none</span><span class="mini"><i style="width: 0"></i></span></td><td class="num dim">—</td><td class="num wide"><a class="btn" href="../organise/Optimize.html">Convert…</a></td></tr>
+<tr><td><span class="dot" style="background: #C9A0FF"></span>~mira <span class="dim">private</span></td><td class="num">88</td><td class="num">15.2 GB</td><td class="wide"><span class="dim">none</span><span class="mini"><i style="width: 0"></i></span></td><td class="num dim">—</td><td class="num wide"><a class="btn" href="../organise/Optimize.html">Convert…</a></td></tr>
+</tbody>
+</table>
+</section>
+
+<section class="card" aria-label="Biggest books not converted" style="padding-bottom: 12px">
+<div class="head"><h2>Biggest books not converted yet</h2><span class="dim">EPUBs and books converted already are left out.</span></div>
+<div>
+<div class="row"><span class="cover" style="background: #355876"></span><span style="flex: 1 1 260px; min-width: 0"><b style="display: block; font-weight: 600">Saltwind Academy · Volume 14</b><span class="dim">Manga · CBZ of PNG pages</span></span><span class="num" style="width: 90px">1.4 GB</span><a class="btn" href="../organise/Optimize.html">Convert…</a></div>
+<div class="row"><span class="cover" style="background: #9A6A55"></span><span style="flex: 1 1 260px; min-width: 0"><b style="display: block; font-weight: 600">Glass Orchard · Artbook</b><span class="dim">Manga · CBZ of PNG pages</span></span><span class="num" style="width: 90px">1.1 GB</span><a class="btn" href="../organise/Optimize.html">Convert…</a></div>
+<div class="row"><span class="cover" style="background: #5B4B7A"></span><span style="flex: 1 1 260px; min-width: 0"><b style="display: block; font-weight: 600">Moonforge Chronicles · Omnibus 2</b><span class="dim">Comics · CBZ of JPEG pages</span></span><span class="num" style="width: 90px">964 MB</span><a class="btn" href="../organise/Optimize.html">Convert…</a></div>
+<div class="row"><span class="cover" style="background: #4F7A78"></span><span style="flex: 1 1 260px; min-width: 0"><b style="display: block; font-weight: 600">Low Tide Club · Season 1</b><span class="dim">Webtoon · CBZ of JPEG pages</span></span><span class="num" style="width: 90px">812 MB</span><a class="btn" href="../organise/Optimize.html">Convert…</a></div>
+<div class="row"><span class="cover" style="background: #7A5B3A"></span><span style="flex: 1 1 260px; min-width: 0"><b style="display: block; font-weight: 600">Starfall · Volume 1</b><span class="dim">~mira · CB7</span></span><span class="num" style="width: 90px">640 MB</span><span class="dim" style="width: 92px">CB7: not yet</span></div>
+<div class="row" style="padding-bottom: 4px"><span class="dim" style="flex: 1">5 of 1,798 books not converted yet</span><a href="#" style="color: #B4C0FF; font-weight: 600; padding: 0 8px">Show 50</a></div>
+</div>
+</section>
+
+<section class="card" aria-label="Kept originals" style="padding-bottom: 12px">
+<div class="head"><h2>Kept originals</h2><span class="dim">38 books · 9.6 GB · for Undo of a conversion</span></div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px">
+<span class="dim" style="flex: 1 1 240px">Kept for 30 days, then freed. Freeing one early ends its Undo.</span>
+<div class="seg" role="group" aria-label="Keep originals for"><button aria-pressed="false">7 days</button><button aria-pressed="false">14 days</button><button aria-pressed="true">30 days</button><button aria-pressed="false">90 days</button><button aria-pressed="false">Until removed</button></div>
+</div>
+<div>
+<div class="row"><span style="flex: 1 1 260px; min-width: 0"><b style="display: block; font-weight: 600">Harbor of Lanterns (11 books)</b><span class="dim">Converted with Default by mira · 1.9 GB → 0.7 GB</span></span><span class="num" style="width: 90px">1.9 GB</span><span class="dim" style="width: 90px">29 days left</span><button class="btn danger">Free now…</button></div>
+<div class="row"><span style="flex: 1 1 260px; min-width: 0"><b style="display: block; font-weight: 600">Glass Orchard · Volumes 1–6</b><span class="dim">Converted with Default by mira · 4.8 GB → 1.7 GB</span></span><span class="num" style="width: 90px">4.8 GB</span><span class="dim" style="width: 90px">17 days left</span><button class="btn danger">Free now…</button></div>
+<div class="row"><span style="flex: 1 1 260px; min-width: 0"><b style="display: block; font-weight: 600">New uploads to Comics (21 books)</b><span class="dim">Converted with Lossless as they came · 2.9 GB → 2.2 GB</span></span><span class="num" style="width: 90px">2.9 GB</span><span class="dim" style="width: 90px">4 days left</span><button class="btn danger">Free now…</button></div>
+<div class="row" style="padding-bottom: 4px"><span class="dim" style="flex: 1">One row per conversion · newest first</span><button class="btn danger">Free all now…</button></div>
+</div>
+</section>
+
+<section class="card" style="flex-direction: row; flex-wrap: wrap; align-items: center; gap: 12px">
+<span style="flex: 1 1 260px"><h2>Trash</h2><span class="dim">23 items · 4.2 GB, kept 30 days.</span></span>
+<a class="btn" href="Trash.html">Open the trash</a>
+</section>
+
+</main>
+</div>
+</body>
+</html>
