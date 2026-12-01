@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Organise many at once · Koma-1 UI</title>
+<!-- Draft for the owner's review (wave 6-0). Canvas: 1440×1000. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0B0C10;color:#EDEEF2;font:14px/1.45 'Inter Tight',system-ui,sans-serif}
+a{color:#EDEEF2;text-decoration:none}a:hover{color:#B4C0FF}
+button{font:inherit;color:inherit;cursor:pointer}
+.shell{display:flex;min-height:100vh}
+.side{flex:none;width:232px;padding:24px 16px;display:flex;flex-direction:column;gap:22px;border-right:1px solid #1C1F27;box-sizing:border-box}
+.brand{font-size:20px;font-weight:700;letter-spacing:-.02em;padding:0 12px}.brand i{font-style:normal;color:#8EA2FF}
+.nav{display:flex;flex-direction:column;gap:2px}.nav a{height:38px;padding:0 12px;display:flex;align-items:center;gap:12px;border-radius:10px;color:#C9CDD6}
+.nav a[aria-current]{background:#1A1D25;color:#EDEEF2;font-weight:600}
+.nav p{margin:0 0 6px;padding:0 12px;font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#9097A3}
+.dot{width:7px;height:7px;border-radius:50%;flex:none}.n{margin-left:auto;color:#9097A3;font-size:12px}
+.main{flex:1;min-width:0;padding:20px 40px 140px;box-sizing:border-box}
+.top{display:flex;align-items:center;gap:16px;margin-bottom:24px}
+.search{flex:1 1 280px;max-width:520px;height:44px;padding:0 16px;border-radius:12px;background:#15171D;color:#9097A3;display:flex;align-items:center}
+.avatar{width:40px;height:40px;border-radius:50%;background:#8EA2FF;color:#0B0C10;display:grid;place-items:center;font-weight:700}
+h1{margin:0;font-size:32px;font-weight:700;letter-spacing:-.03em}
+h2{margin:0;font-size:18px;font-weight:700;letter-spacing:-.01em}
+.dim{color:#9097A3}.small{font-size:13px}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.pill{height:36px;padding:0 14px;border-radius:999px;background:#15171D;border:0;display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.pill[aria-pressed=true],.pill[aria-current]{background:#EDEEF2;color:#0B0C10;font-weight:600}
+.btn{height:42px;padding:0 16px;border-radius:999px;border:0;background:#232631;display:inline-flex;align-items:center;gap:8px;font-weight:500;white-space:nowrap}
+.btn.primary{background:#8EA2FF;color:#0B0C10;font-weight:600}.btn.light{background:#EDEEF2;color:#0B0C10;font-weight:600}.btn.danger{color:#FF8F80}
+.card{border-radius:24px;background:#15171D;padding:22px;display:flex;flex-direction:column;gap:14px}
+.bar{position:fixed;left:calc(50% + 116px);bottom:24px;transform:translateX(-50%);width:min(1000px,calc(100% - 300px));box-sizing:border-box;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 10px 10px 22px;border-radius:24px;background:rgba(21,23,29,.95);backdrop-filter:blur(20px);border:1px solid #2A2E39;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.bar .grow{flex:1 1 240px}
+.cover{position:relative;aspect-ratio:2/3;border-radius:12px;overflow:hidden}
+.tick{position:absolute;top:10px;left:10px;width:24px;height:24px;border-radius:8px;background:rgba(11,12,16,.7);border:2px solid #EDEEF2;display:grid;place-items:center;font-size:13px;font-weight:700;box-sizing:border-box}
+.on .tick{background:#8EA2FF;border-color:#8EA2FF;color:#0B0C10}
+.on .cover,.on .stack{box-shadow:0 0 0 3px #8EA2FF}
+code,.mono{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12.5px}
+mark{background:rgba(142,162,255,.22);color:#D4DBFF;border-radius:3px;padding:0 2px}
+.note{padding:12px 16px;border-radius:16px;background:#1E2A22;color:#C6E9D6;display:flex;gap:12px;align-items:center}
+.note.info{background:#1C2033;color:#EDEEF2}.note.warn{background:#2A2416;color:#F2DFA6}
+.draft{position:fixed;bottom:12px;left:12px;padding:6px 12px;border-radius:999px;background:#2A2416;color:#E8C468;font-size:12px;font-weight:600;z-index:9}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:22px 18px}
+.item{display:flex;flex-direction:column;gap:8px;position:relative}
+.item b{font-weight:600;font-size:14px}.item .dim{font-size:12px}
+.stack{position:relative;aspect-ratio:2/3;border-radius:12px;background:#15171D}
+.stack span{position:absolute;inset:8% 10% 0;border-radius:10px}
+.off{opacity:.55}
+</style>
+</head>
+<body>
+<span class="draft">Draft for review · 6-0</span>
+<div class="shell">
+<nav class="side" aria-label="Main"><a class="brand" href="#">koma<i>/</i>1</a>
+<div class="nav"><a href="#" aria-current="page">Library</a><a href="#">Recent</a><a href="#">Collections</a><a href="#">Ingest</a></div>
+<div class="nav"><p>Libraries</p><a href="#" aria-current="page"><span class="dot" style="background:#FF8A65"></span>Manga<span class="n">214</span></a><a href="#"><span class="dot" style="background:#8EA2FF"></span>Comics<span class="n">58</span></a><a href="#"><span class="dot" style="background:#5DD39E"></span>Webtoon<span class="n">31</span></a><a href="#" ><span class="dot" style="background:#E58FE0"></span>Cosplay<span class="n">12</span></a></div>
+</nav>
+<div class="main">
+<header class="top"><span class="search">Search titles, authors, tags</span><span style="flex:1"></span><span class="avatar">M</span></header>
+<div class="row" style="margin-bottom:6px"><h1>Organise Manga</h1><span class="dim">pick series and collections, then one action for all of them</span><span style="flex:1"></span>
+<button class="pill">Select all 214</button><button class="pill">Select none</button><button class="btn light">Done</button></div>
+<p class="dim small" style="margin:0 0 20px;max-width:820px">Opened with <b>Organise</b> beside the sort on any library page (or <kbd>e</kbd>). The grid stays as it was, every cover becomes a checkbox; shift-click picks a run. A collection is picked whole, with every series in it. Nothing is changed until the action's own page has shown its plan.</p>
+<div class="row" style="margin-bottom:22px"><button class="pill" aria-pressed="true">All</button><button class="pill">Collections · 4</button><button class="pill">Series · 210</button><button class="pill">Unread</button><button class="pill">Title A–Z</button></div>
+<div class="grid">
+<div class="item on"><span class="stack"><span style="background:#6B7F8E;transform:rotate(-7deg)"></span><span style="background:#24566E;transform:rotate(6deg)"></span><span style="background:#2E4A62"></span></span><span class="tick">✓</span><span><b>Moonforge</b><br><span class="dim">Collection · 6 series · 61 volumes</span></span></div>
+<div class="item"><span class="stack"><span style="background:#5E3B52;transform:rotate(-7deg)"></span><span style="background:#7A4A3A;transform:rotate(6deg)"></span><span style="background:#4A3B62"></span></span><span class="tick"></span><span><b>Seinen picks</b><br><span class="dim">Collection · 9 series</span></span></div>
+<div class="item on"><span class="stack"><span style="background:#3F5A3A;transform:rotate(-7deg)"></span><span style="background:#59703A;transform:rotate(6deg)"></span><span style="background:#2F4A36"></span></span><span class="tick">✓</span><span><b>Old scans</b><br><span class="dim">Collection · 14 series</span></span></div>
+<div class="item"><span class="cover" style="background:#355876"></span><span class="tick"></span><span><b>Blue Hour Courier</b><br><span class="dim">9 volumes</span></span></div>
+<div class="item on"><span class="cover" style="background:#7A5A2E"></span><span class="tick">✓</span><span><b>Brass Orchard</b><br><span class="dim">4 volumes · in Old scans</span></span></div>
+<div class="item on"><span class="cover" style="background:#6B3A44"></span><span class="tick">✓</span><span><b>Cinder Lane</b><br><span class="dim">12 volumes</span></span></div>
+<div class="item"><span class="cover" style="background:#2E5A5A"></span><span class="tick"></span><span><b>Glass Tide</b><br><span class="dim">7 volumes</span></span></div>
+<div class="item on"><span class="cover" style="background:#4A3B62"></span><span class="tick">✓</span><span><b>Lantern Row</b><br><span class="dim">3 volumes</span></span></div>
+<div class="item"><span class="cover" style="background:#3A4A6B"></span><span class="tick"></span><span><b>Paper Moon Shrine</b><br><span class="dim">11 volumes</span></span></div>
+<div class="item"><span class="cover" style="background:#5A4A2E"></span><span class="tick"></span><span><b>Quiet Orbit</b><br><span class="dim">5 volumes</span></span></div>
+<div class="item"><span class="cover" style="background:#2E3A5A"></span><span class="tick"></span><span><b>Salt Window</b><br><span class="dim">8 volumes</span></span></div>
+<div class="item"><span class="cover" style="background:#5A2E4A"></span><span class="tick"></span><span><b>Starfall</b><br><span class="dim">10 volumes</span></span></div>
+</div>
+<div class="card" style="margin-top:32px;max-width:860px">
+<h2>The same, one level up and one down</h2>
+<p class="dim small" style="margin:0">The library itself is organised from <b>Settings › Libraries</b>: Rename (its folder is renamed), Naming standard for the whole library, Move everything into another library (a merge, with the same plan page), and Trash the library (only when it is yours, every series goes to the trash as one stack). One level down, a series' select mode already picks volumes (wave 2-2). In a cosplay library the same page says cosplayers, sets and variants: a cosplayer is picked like a collection, a set like a series.</p>
+</div>
+</div>
+</div>
+<div class="bar" role="toolbar" aria-label="Actions"><span class="grow"><b>2 collections and 3 series</b> <span class="dim small">· 23 series · 214 volumes · 31.8 GB</span></span>
+<button class="btn">Mark read</button><button class="btn">Naming standard</button><button class="btn">Rename…</button><button class="btn danger">Trash</button><button class="btn primary">Move to…</button></div>
+</body>
+</html>

@@ -11,8 +11,7 @@ use serde_json::json;
 
 use crate::auth::{Viewer, field, form, see_other};
 use crate::curate::{
-    all_ids, back_to, libraries, list_names, may_organise, query_all, query_ids, queue,
-    refuse,
+    all_ids, back_to, libraries, list_names, may_organise, query_all, query_ids, queue, refuse,
 };
 use crate::libraries::{Kind as LibraryKind, Library, library_of};
 use crate::naming::{self, Row, Status};
@@ -152,17 +151,27 @@ pub async fn naming_page(
     let p = plan(&state, &me, scope.clone()).await?;
     fn row(r: &Row) -> NameRow<'_> {
         NameRow {
-        book: r.book,
-        from: &r.from,
-        to: &r.to,
-        fixup: match &r.status {
-            Status::Fixup(why) => Some(why.as_str()),
-            _ => None,
-        },
+            book: r.book,
+            from: &r.from,
+            to: &r.to,
+            fixup: match &r.status {
+                Status::Fixup(why) => Some(why.as_str()),
+                _ => None,
+            },
         }
     }
-    let renames: Vec<NameRow> = p.rows.iter().filter(|r| r.status == Status::Rename).map(row).collect();
-    let same: Vec<NameRow> = p.rows.iter().filter(|r| r.status == Status::Same).map(row).collect();
+    let renames: Vec<NameRow> = p
+        .rows
+        .iter()
+        .filter(|r| r.status == Status::Rename)
+        .map(row)
+        .collect();
+    let same: Vec<NameRow> = p
+        .rows
+        .iter()
+        .filter(|r| r.status == Status::Same)
+        .map(row)
+        .collect();
     let fixups: Vec<NameRow> = p
         .rows
         .iter()
@@ -248,7 +257,10 @@ pub async fn naming_apply(
 }
 
 /// A file of the fix-up queue as its card shows it.
-fn fix_card(r: &Row, names: &std::collections::HashMap<String, String>) -> crate::ui::organise::FixCard {
+fn fix_card(
+    r: &Row,
+    names: &std::collections::HashMap<String, String>,
+) -> crate::ui::organise::FixCard {
     use crate::ui::organise::{FixCard, Why};
     let Status::Fixup(reason) = &r.status else {
         unreachable!("only fix-ups are carded")
@@ -259,7 +271,10 @@ fn fix_card(r: &Row, names: &std::collections::HashMap<String, String>) -> crate
     let place = {
         let lib = library_of(&r.from);
         let lib_name = names.get(lib).cloned().unwrap_or_else(|| lib.to_owned());
-        let rest = folder.strip_prefix(lib).unwrap_or(folder).trim_start_matches('/');
+        let rest = folder
+            .strip_prefix(lib)
+            .unwrap_or(folder)
+            .trim_start_matches('/');
         if rest.is_empty() {
             lib_name
         } else {
@@ -273,8 +288,16 @@ fn fix_card(r: &Row, names: &std::collections::HashMap<String, String>) -> crate
             file.rsplit_once('.').map_or(file, |(s, _)| s)
         };
         let n = crate::names::cosplay_name(stem);
-        let who = if n.cosplayer.is_empty() { "__".to_owned() } else { n.cosplayer.clone() };
-        let set = if n.set.is_empty() { "__".to_owned() } else { n.set.clone() };
+        let who = if n.cosplayer.is_empty() {
+            "__".to_owned()
+        } else {
+            n.cosplayer.clone()
+        };
+        let set = if n.set.is_empty() {
+            "__".to_owned()
+        } else {
+            n.set.clone()
+        };
         (
             vec![
                 ("cosplayer", "Cosplayer", n.cosplayer),
@@ -296,10 +319,17 @@ fn fix_card(r: &Row, names: &std::collections::HashMap<String, String>) -> crate
         let ext = if r.photos {
             String::new()
         } else {
-            file.rsplit_once('.').map_or(String::new(), |(_, e)| format!(".{}", e.to_lowercase()))
+            file.rsplit_once('.')
+                .map_or(String::new(), |(_, e)| format!(".{}", e.to_lowercase()))
         };
         let will_be = match why {
-            Why::SameName => format!("{}  (2){ext}", r.to.rsplit('/').next().unwrap_or(&r.to).trim_end_matches(&ext)),
+            Why::SameName => format!(
+                "{}  (2){ext}",
+                r.to.rsplit('/')
+                    .next()
+                    .unwrap_or(&r.to)
+                    .trim_end_matches(&ext)
+            ),
             _ => {
                 let mut parts = p.clone();
                 if parts.number.is_none() {
@@ -315,7 +345,11 @@ fn fix_card(r: &Row, names: &std::collections::HashMap<String, String>) -> crate
         (
             vec![
                 ("series", "Series", p.series.clone()),
-                ("number", "Number", p.number.map(|n| n.to_string()).unwrap_or_default()),
+                (
+                    "number",
+                    "Number",
+                    p.number.map(|n| n.to_string()).unwrap_or_default(),
+                ),
                 ("kind", "Kind", kind.to_owned()),
                 ("author", "Author", p.author.clone().unwrap_or_default()),
                 ("circle", "Circle", p.circle.clone().unwrap_or_default()),
@@ -350,7 +384,10 @@ pub async fn fixup_page(
         .into_iter()
         .next()
         .and_then(|w| Why::ALL.into_iter().find(|x| x.key() == w));
-    let done = get("done").into_iter().next().and_then(|d| d.parse::<i64>().ok());
+    let done = get("done")
+        .into_iter()
+        .next()
+        .and_then(|d| d.parse::<i64>().ok());
     let kept = kept(&state).await?;
     let viewer = me.clone();
     let scope2 = scope.clone();

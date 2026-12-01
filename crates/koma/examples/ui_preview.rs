@@ -572,10 +572,19 @@ fn theme_of(query: &str) -> Theme {
 }
 
 fn places() -> Vec<organise::Place> {
-    [("manga", "Manga", "#FF8A65"), ("comics", "Comics", "#8EA2FF"), ("webtoon", "Webtoon", "#5DD39E"), ("~mira", "~mira", "#E58FE0")]
-        .into_iter()
-        .map(|(f, n, c)| organise::Place { folder: f.into(), name: n.into(), colour: c })
-        .collect()
+    [
+        ("manga", "Manga", "#FF8A65"),
+        ("comics", "Comics", "#8EA2FF"),
+        ("webtoon", "Webtoon", "#5DD39E"),
+        ("~mira", "~mira", "#E58FE0"),
+    ]
+    .into_iter()
+    .map(|(f, n, c)| organise::Place {
+        folder: f.into(),
+        name: n.into(),
+        colour: c,
+    })
+    .collect()
 }
 
 fn move_preview(theme: Theme, query: &str) -> String {
@@ -637,24 +646,61 @@ fn move_preview(theme: Theme, query: &str) -> String {
 
 fn naming_preview(theme: Theme) -> String {
     use organise::{NameRow, NamingPage};
-    let olds = ["low_tide_club_001.cbz", "Low Tide Club ep2 [EN].cbz", "LTC - 03 (digital).cbz", "Low Tide Club 10.5.cbz", "low tide club 12.cbz", "Low_Tide_Club_c13.cbz"];
+    let olds = [
+        "low_tide_club_001.cbz",
+        "Low Tide Club ep2 [EN].cbz",
+        "LTC - 03 (digital).cbz",
+        "Low Tide Club 10.5.cbz",
+        "low tide club 12.cbz",
+        "Low_Tide_Club_c13.cbz",
+    ];
     let news = ["01", "02", "03", "10.5", "12", "13"];
-    let froms: Vec<String> = olds.iter().map(|o| format!("webtoon/Low Tide Club/{o}")).collect();
+    let froms: Vec<String> = olds
+        .iter()
+        .map(|o| format!("webtoon/Low Tide Club/{o}"))
+        .collect();
     let tos: Vec<String> = news
         .iter()
-        .map(|n| format!("webtoon/Low Tide Club/[Saltmarsh (Nami Oshiro)] Low Tide Club - Ch. {n} [EN].cbz"))
+        .map(|n| {
+            format!(
+                "webtoon/Low Tide Club/[Saltmarsh (Nami Oshiro)] Low Tide Club - Ch. {n} [EN].cbz"
+            )
+        })
         .collect();
     let renames: Vec<NameRow> = froms
         .iter()
         .zip(&tos)
         .enumerate()
-        .map(|(i, (f, t))| NameRow { book: i as i64 + 1, from: f, to: t, fixup: None })
+        .map(|(i, (f, t))| NameRow {
+            book: i as i64 + 1,
+            from: f,
+            to: t,
+            fixup: None,
+        })
         .collect();
-    let same_from = "webtoon/Low Tide Club/[Saltmarsh (Nami Oshiro)] Low Tide Club - Ch. 11 [EN].cbz";
-    let same = [NameRow { book: 20, from: same_from, to: same_from, fixup: None }];
+    let same_from =
+        "webtoon/Low Tide Club/[Saltmarsh (Nami Oshiro)] Low Tide Club - Ch. 11 [EN].cbz";
+    let same = [NameRow {
+        book: 20,
+        from: same_from,
+        to: same_from,
+        fixup: None,
+    }];
     let fixups = [
-        NameRow { book: 30, from: "webtoon/Low Tide Club/low tide club extra.cbz", to: "", fixup: Some("no number, and not the series' only book") },
-        NameRow { book: 31, from: "webtoon/Low Tide Club/Low Tide Club 42 (fixed).cbz", to: "", fixup: Some("another file would also be [Saltmarsh (Nami Oshiro)] Low Tide Club - Ch. 42 [EN].cbz") },
+        NameRow {
+            book: 30,
+            from: "webtoon/Low Tide Club/low tide club extra.cbz",
+            to: "",
+            fixup: Some("no number, and not the series' only book"),
+        },
+        NameRow {
+            book: 31,
+            from: "webtoon/Low Tide Club/Low Tide Club 42 (fixed).cbz",
+            to: "",
+            fixup: Some(
+                "another file would also be [Saltmarsh (Nami Oshiro)] Low Tide Club - Ch. 42 [EN].cbz",
+            ),
+        },
     ];
     organise::naming_page(&NamingPage {
         theme,
@@ -728,7 +774,12 @@ fn fixup_preview(theme: Theme) -> String {
         follow: false,
         back: ("/", "Library"),
         cards: &cards,
-        counts: &[(Why::NoNumber, 1), (Why::SameName, 1), (Why::NoCosplayer, 1), (Why::Other, 0)],
+        counts: &[
+            (Why::NoNumber, 1),
+            (Why::SameName, 1),
+            (Why::NoCosplayer, 1),
+            (Why::Other, 0),
+        ],
         why: None,
         scope: "",
         naming: Some("/naming?s=4"),
@@ -748,10 +799,24 @@ fn details_preview(theme: Theme) -> String {
         size: 196_000_000,
         format: ".cbz".into(),
     };
-    let books = [book(8, "#355876", 204), book(9, "#2E4A62", 198), book(10, "#4A3B62", 194)];
-    let f = |name, label, value: Option<&str>, mixed| DetailField { name, label, value: value.map(str::to_owned), mixed };
+    let books = [
+        book(8, "#355876", 204),
+        book(9, "#2E4A62", 198),
+        book(10, "#4A3B62", 194),
+    ];
+    let f = |name, label, value: Option<&str>, mixed| DetailField {
+        name,
+        label,
+        value: value.map(str::to_owned),
+        mixed,
+    };
     let fields = [
-        f("title", "Title", None, "The Night Ferry; The Lamplighter; Salt and Ash"),
+        f(
+            "title",
+            "Title",
+            None,
+            "The Night Ferry; The Lamplighter; Salt and Ash",
+        ),
         f("number", "Number", None, "8 · 9 · 10"),
         f("kind", "Kind", Some("volume"), ""),
         f("authors", "Authors", Some("Aoi Tsukimura"), ""),

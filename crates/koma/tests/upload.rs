@@ -570,7 +570,10 @@ async fn a_drop_is_planned_filed_logged_and_undone() {
         let (status, add) = page_text(addr, "mirelle", "/add?l=manga");
         assert_eq!(status, 200);
         assert!(add.contains("data-add data-library=\"manga\""), "{add}");
-        let rest = add.split("<script type=\"module\" src=\"/a/add.").nth(1).unwrap();
+        let rest = add
+            .split("<script type=\"module\" src=\"/a/add.")
+            .nth(1)
+            .unwrap();
         let js = format!("/a/add.{}", rest.split('"').next().unwrap());
         let js = js.as_str();
         assert!(js.starts_with("/a/add."), "{js}");

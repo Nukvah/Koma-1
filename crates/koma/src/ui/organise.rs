@@ -757,7 +757,7 @@ fn fix_card(c: &FixCard) -> Markup {
             }
             div class="fl-fields" {
                 @for (name, label, value) in &c.fields {
-                    @let needed = match (c.why, *name) { (Why::NoNumber, "number") | (Why::NoCosplayer, "cosplayer") => true, _ => false };
+                    @let needed = matches!((c.why, *name), (Why::NoNumber, "number") | (Why::NoCosplayer, "cosplayer"));
                     label class={ "field" @if needed { " needed" } } {
                         (label)
                         @if *name == "series" {
@@ -857,7 +857,11 @@ pub fn details_page(p: &DetailsPage<'_>) -> Markup {
         heading: p.heading,
         sub: html! { (p.sub) },
         steps: &[],
-        aside: Some(if many { "Opened from select mode" } else { "One book" }),
+        aside: Some(if many {
+            "Opened from select mode"
+        } else {
+            "One book"
+        }),
         head: html! {},
         main: html! {
             form id="details" class="fl-two" method="post" action="/details" data-changes {
@@ -1111,7 +1115,9 @@ mod tests {
         )
         .into_string();
         assert!(
-            m.starts_with("<code class=\"fl-path\"><mark>[Saltmarsh (Nami Oshiro)]</mark> Low Tide Club"),
+            m.starts_with(
+                "<code class=\"fl-path\"><mark>[Saltmarsh (Nami Oshiro)]</mark> Low Tide Club"
+            ),
             "{m}"
         );
         assert!(m.contains("<mark>Ch. 01 [EN]</mark>.cbz</code>"), "{m}");
@@ -1121,8 +1127,11 @@ mod tests {
 
     #[test]
     fn a_path_marks_where_it_starts_to_differ() {
-        let m = path_change("manga/Starfall/Starfall v02.cbz", "manga/Moonforge/Starfall v02.cbz")
-            .into_string();
+        let m = path_change(
+            "manga/Starfall/Starfall v02.cbz",
+            "manga/Moonforge/Starfall v02.cbz",
+        )
+        .into_string();
         assert_eq!(
             m,
             "<code class=\"fl-path\"><span class=\"dim\">manga/</span><mark>Moonforge/Starfall v02.cbz</mark></code>"
@@ -1131,8 +1140,14 @@ mod tests {
 
     #[test]
     fn reasons_become_filters() {
-        assert_eq!(Why::of("no number, and not the series' only book"), Why::NoNumber);
-        assert_eq!(Why::of("another file would also be Starfall - Ch. 1.cbz"), Why::SameName);
+        assert_eq!(
+            Why::of("no number, and not the series' only book"),
+            Why::NoNumber
+        );
+        assert_eq!(
+            Why::of("another file would also be Starfall - Ch. 1.cbz"),
+            Why::SameName
+        );
         assert_eq!(Why::of("no cosplayer in the name"), Why::NoCosplayer);
         assert_eq!(Why::of("no series name"), Why::Other);
     }
@@ -1146,7 +1161,11 @@ mod tests {
             back: ("/s/4", "Starfall"),
             heading: "Move 2 volumes",
             sub: html! { "Volumes 2 and 3 of Starfall" },
-            steps: &[Step::Done("Choose"), Step::Now("Where to"), Step::Todo("Check the plan")],
+            steps: &[
+                Step::Done("Choose"),
+                Step::Now("Where to"),
+                Step::Todo("Check the plan"),
+            ],
             aside: None,
             head: html! {},
             main: html! { p { "Moonforge" } },
@@ -1155,8 +1174,14 @@ mod tests {
         .into_string();
         assert!(f.contains("<a class=\"fl-back\" href=\"/s/4\">"), "{f}");
         assert!(f.contains("<h1>Move 2 volumes</h1>"), "{f}");
-        assert!(f.contains("aria-current=\"step\"><span class=\"n\">2</span>Where to"), "{f}");
-        assert!(f.contains("class=\"actions fl-bar\" role=\"toolbar\""), "{f}");
+        assert!(
+            f.contains("aria-current=\"step\"><span class=\"n\">2</span>Where to"),
+            "{f}"
+        );
+        assert!(
+            f.contains("class=\"actions fl-bar\" role=\"toolbar\""),
+            "{f}"
+        );
         assert!(!f.contains("class=\"side\""), "no sidebar");
     }
 }

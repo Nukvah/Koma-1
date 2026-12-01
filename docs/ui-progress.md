@@ -31,10 +31,10 @@ adds them to the browser speed run (`xtask/speed/speed.cjs`).
 | 5-1 | Settings shell; Account and devices, Appearance, Reading | the series with their own reader settings, with Reset; reader defaults on the account | done |
 | 5-2 | Admin: Libraries, Users and roles | each library's size | done |
 | 5-3 | Jobs (live), Trash, Upload log, Takeout | — | done |
-| 6-0 | Designs from the owner: organising many at once (whole libraries, collections, cosplayers, sets and variants: trash, move, rename); browsing a cosplay library | — | to do |
-| 6-1 | The organise flow layout; Move | — | to do |
-| 6-2 | Naming standard, Fix-up queue, Details | — | to do |
-| 6-3 | Add files: drop and review, sending, undo note | Pause on an upload in progress | to do |
+| 6-0 | Designs from the owner: organising many at once (whole libraries, collections, cosplayers, sets and variants: trash, move, rename); browsing a cosplay library | — | drafts for the owner's review |
+| 6-1 | The organise flow layout; Move | — | done |
+| 6-2 | Naming standard, Fix-up queue, Details | the language kept as a detail | done |
+| 6-3 | Add files: drop and review, sending, undo note | Pause on an upload in progress | done |
 | 7-1 | Clean-up: the prototype's UI removed; the speed run covers every screen and its numbers become budgets; every theme's contrast checked on the real components | `budgets.toml` | to do |
 | 7-2 | README, GOALS, the design README's "new compared to the current code" | — | to do |
 
@@ -259,5 +259,27 @@ adds them to the browser speed run (`xtask/speed/speed.cjs`).
 - **Takeout** (wave 5-3) is of one library at a time. Whether a part was
   downloaded is not tracked, so the design's "Downloaded" and
   "Downloading n%" are left out.
-- **Designs asked for when needed:** organising many at once and browsing a
-  cosplay library get design pages from the owner when wave 6-0 is reached.
+- **Designs for organising many at once and a cosplay library** (wave
+  6-0): drawn as drafts for the owner's review (`docs/UI/organise/Many.html`,
+  `ManyMove.html`, `docs/UI/cosplay/`); they are built once approved.
+- **The organise flows** (wave 6-1) leave the sidebar out: a header with
+  Back, the title and the steps, the page, and the bar with the main action.
+  Every form works without the script; with it, Move's targets and plan
+  follow the choice as it is made.
+- **Move** (wave 6-1): the collection picked narrows the list, typing
+  searches the whole library, forty are listed at most. A series moved gets
+  a collection and a name; merging into another series is a choice in the
+  same list. A clash in the plan is skipped or kept as both, per file.
+- **Naming standard and fix-up** (wave 6-2): the files already named fold
+  into one line; the fix-up queue filters by reason and comes back to where
+  it was opened from.
+- **Details** (wave 6-2): the language can be edited (the journal keeps it
+  with the other fields). The series is shown, not edited: moving a book to
+  another series is Move. "Upload an image" as a cover and "Also write
+  metadata.json" are left out: the server has neither (takeout writes the
+  metadata.json).
+- **Add files** (wave 6-3): "Already there" is not shown before sending:
+  the worker finds the same bytes after the upload and says so in the note.
+  Pause waits between the resumable upload's parts, in the page; the server
+  keeps an unfinished upload for a day, so no new endpoint was needed. The
+  undo note is shown on the add page itself, its Undo goes to the job.

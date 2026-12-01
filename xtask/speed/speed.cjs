@@ -144,6 +144,34 @@ try {
     await page.goto(series, { waitUntil: 'load' });
   }
 
+  // The organise flows (U wave 6): each one opened from the series, then
+  // Move's plan following a typed search.
+  {
+    const series = page.url();
+    const id = new URL(series).pathname.split('/')[2];
+    const details = await page.locator('a.menu-item[href^="/details?"]').first().getAttribute('href').catch(() => null);
+    const flows = [['move', '/move?s=' + id], ['naming standard', '/naming?s=' + id], ['add files', '/add?s=' + id]];
+    if (details) flows.push(['details', details]);
+    for (const [name, href] of flows) {
+      const at = Date.now();
+      await page.goto(base + href, { waitUntil: 'load' });
+      const p = await paints();
+      say('organise: ' + name + ', first paint', p.origin + p.fcp - at, href);
+    }
+    await page.goto(base + '/move?s=' + id, { waitUntil: 'load' });
+    const find = page.locator('[data-find]').first();
+    if (await find.count()) {
+      const at = Date.now();
+      const done = page.waitForResponse(r => r.url().includes('/move?') && r.request().resourceType() === 'fetch', { timeout: 5000 }).catch(() => null);
+      await find.fill('a');
+      const r = await done;
+      if (r) await r.finished().catch(() => {});
+      await page.waitForTimeout(0);
+      say('organise: move, the targets after typing', r ? Date.now() - at : -1, 'typed to the new list in place (220 ms of it is the wait for typing to stop)');
+    }
+    await page.goto(series, { waitUntil: 'load' });
+  }
+
   // The reader: each turn (PageDown, the same in either direction) timed
   // from the key's own time to the frame after the new page is on screen.
   await page.locator('a[href^="/r/"]').first().click();

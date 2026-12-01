@@ -59,6 +59,11 @@ The four directions considered for the library are kept for reference: `Main.htm
 | Organise | [Naming standard · rename plan](organise/Rename.html) | 1440×1100 |
 | Organise | [Details · three volumes at once](organise/Details.html) | 1440×1100 |
 | Organise | [Fix-up queue](organise/FixUp.html) | 1440×1000 |
+| Organise | [Draft · organising many at once (select mode on a library)](organise/Many.html) | 1440×1000 |
+| Organise | [Draft · moving many at once, folder by folder](organise/ManyMove.html) | 1440×1000 |
+| Cosplay | [Draft · a cosplay library: cosplayers, then sets](cosplay/Library.html) | 1440×1000 |
+| Cosplay | [Draft · a set with its variants as tabs](cosplay/Set.html) | 1440×1000 |
+| Cosplay | [Draft · cosplay on a phone](cosplay/Phone.html) | 390×844 |
 | Add files | [Add files · the drop and the review sheet](add/Drop.html) | 1440×1000 |
 | Add files | [Add files · sending, then the undo note](add/Sending.html) | 1440×900 |
 | Collections | [Collections · as stacks](collections/Collections.html) | 1440×1000 |
@@ -172,6 +177,7 @@ One card per state: where it appears, an icon in a tone (blue nothing yet · gre
 
 - Recent searches in the search sidebar (kept per account).
 - Pause on an upload in progress.
+- The language as a detail to edit, kept in the journal.
 - The list of series with their own reader settings, with Reset, on the Reading page (the reader already keeps them).
 - Colour themes and the theme picker.
 

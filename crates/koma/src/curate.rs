@@ -284,7 +284,6 @@ pub(crate) fn libraries(c: &Catalog, me: &Viewer) -> Result<Vec<Library>, Failur
         .collect())
 }
 
-
 // Select mode's actions.
 
 /// `POST /organise`: `action` (read, unread, move, details, trash,
@@ -768,17 +767,33 @@ fn move_html(me: &Viewer, ask: &MoveAsk, d: &MoveData, error: Option<&str>) -> S
             )
         }
         None => {
-            let series_name = d.books[0].4.rsplit('/').next().unwrap_or_default().to_owned();
+            let series_name = d.books[0]
+                .4
+                .rsplit('/')
+                .next()
+                .unwrap_or_default()
+                .to_owned();
             let labels: Vec<String> = d.books.iter().map(|b| b.2.clone()).collect();
-            let sub = if labels.iter().all(|l| l.starts_with("Volume ") || l.starts_with("Chapter ")) && labels.len() > 1 {
-                let w = if labels[0].starts_with("Volume ") { "Volumes" } else { "Chapters" };
+            let sub = if labels
+                .iter()
+                .all(|l| l.starts_with("Volume ") || l.starts_with("Chapter "))
+                && labels.len() > 1
+            {
+                let w = if labels[0].starts_with("Volume ") {
+                    "Volumes"
+                } else {
+                    "Chapters"
+                };
                 let nums: Vec<String> = labels
                     .iter()
                     .map(|l| l.split_once(' ').map_or(l.clone(), |x| x.1.to_owned()))
                     .collect();
                 format!("{w} {} of {series_name}", and_list(&nums))
             } else {
-                format!("{} of {series_name}", list_names(&labels.iter().map(String::as_str).collect::<Vec<_>>()))
+                format!(
+                    "{} of {series_name}",
+                    list_names(&labels.iter().map(String::as_str).collect::<Vec<_>>())
+                )
             };
             (
                 format!(
@@ -836,7 +851,11 @@ fn move_html(me: &Viewer, ask: &MoveAsk, d: &MoveData, error: Option<&str>) -> S
         query: &ask.query,
         targets: &d.targets,
         more: d.more,
-        to: if d.series.is_some() { ask.into } else { ask.to.filter(|_| !ask.new) },
+        to: if d.series.is_some() {
+            ask.into
+        } else {
+            ask.to.filter(|_| !ask.new)
+        },
         new: ask.new,
         plan,
         size,
@@ -1021,13 +1040,22 @@ async fn details_data(
                     e.1.push(v);
                 }
                 let label = crate::ui::library::book_label(&book.name, d.number, d.kind.as_deref());
-                let cover = c.book_cover(book.id, crate::html::COVER_WIDTH, crate::variants::VERSION)?;
+                let cover =
+                    c.book_cover(book.id, crate::html::COVER_WIDTH, crate::variants::VERSION)?;
                 let url = cover.as_ref().map(|cv| {
                     let has = |f: &str| cv.variant_formats.iter().any(|x| x == f);
                     if has("webp") {
-                        crate::variants::url(&cv.hash, crate::html::COVER_WIDTH, crate::variants::Format::Webp)
+                        crate::variants::url(
+                            &cv.hash,
+                            crate::html::COVER_WIDTH,
+                            crate::variants::Format::Webp,
+                        )
                     } else if has("jpg") || has("jpeg") {
-                        crate::variants::url(&cv.hash, crate::html::COVER_WIDTH, crate::variants::Format::Jpeg)
+                        crate::variants::url(
+                            &cv.hash,
+                            crate::html::COVER_WIDTH,
+                            crate::variants::Format::Jpeg,
+                        )
                     } else {
                         format!("/p/{}.{}", cv.hash.to_hex(), cv.format)
                     }
@@ -1127,7 +1155,10 @@ fn details_html(me: &Viewer, d: &DetailsData) -> String {
         field("direction", "Reading direction"),
     ];
     let heading = if many {
-        format!("Details · {}", crate::html::plural(d.books.len() as i64, "book", "books"))
+        format!(
+            "Details · {}",
+            crate::html::plural(d.books.len() as i64, "book", "books")
+        )
     } else {
         format!("Details · {}", d.books[0].label)
     };
@@ -1676,7 +1707,6 @@ impl http_body::Body for Stream {
             .map(|b| b.map(|b| Ok(http_body::Frame::data(b))))
     }
 }
-
 
 #[cfg(test)]
 mod tests {
