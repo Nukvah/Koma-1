@@ -707,6 +707,11 @@ impl Catalog {
 
     fn configure(conn: Connection) -> Result<Self, Error> {
         conn.pragma_update(None, "foreign_keys", true)?;
+        // Temporary tables and indexes in memory: the image is `FROM
+        // scratch`, with no /tmp or /var/tmp, so a large `NOT IN` or
+        // `UNION` (freeing the blobs, over every page's hash) that spilled
+        // to a temporary file failed with "disk I/O error".
+        conn.pragma_update(None, "temp_store", "MEMORY")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.create_collation("natsort", crate::natsort::compare_paths)?;
         // A statement planned once stays planned: without this, SQLite
@@ -1518,6 +1523,35 @@ impl Catalog {
             .conn
             .execute("DELETE FROM libraries WHERE folder = ?1", [folder])?
             > 0)
+    }
+
+    /// Removes a library's row whatever it holds (a library deleted: its
+    /// series sent to the trash first). Returns whether there was one.
+    pub fn remove_library_row(&self, folder: &str) -> Result<bool, Error> {
+        Ok(self
+            .conn
+            .execute("DELETE FROM libraries WHERE folder = ?1", [folder])?
+            > 0)
+    }
+
+    /// Puts a deleted library's row back as it was (undo), over a row the
+    /// worker made for it since (a series restored from the trash alone).
+    pub fn restore_library_row(&self, l: &crate::libraries::Settings) -> Result<(), Error> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO libraries
+               (folder, name, kind, direction, colour, change, widths, owner)
+             VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7)",
+            params![
+                l.folder,
+                l.name,
+                l.kind.as_str(),
+                l.direction.code(),
+                l.colour.0,
+                l.widths,
+                l.owner
+            ],
+        )?;
+        Ok(())
     }
 
     /// How many books are in the library `folder`, those in the trash too.
@@ -3014,6 +3048,25 @@ fn hash_from_row(r: &rusqlite::Row<'_>, i: usize) -> Result<blake3::Hash, Error>
 #[cfg(test)]
 mod tests {
     use super::series_name;
+
+    #[test]
+    fn temporary_tables_stay_in_memory() {
+        // The image has no /tmp: a temporary file would fail.
+        let dir = std::env::temp_dir().join(format!("koma-temp-store-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("koma.db");
+        for c in [
+            super::Catalog::open(&db).unwrap(),
+            super::Catalog::open_read_only(&db).unwrap(),
+        ] {
+            let store: i64 = c
+                .conn
+                .pragma_query_value(None, "temp_store", |r| r.get(0))
+                .unwrap();
+            assert_eq!(store, 2, "MEMORY");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn series_name_does_not_depend_on_order() {

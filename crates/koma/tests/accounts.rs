@@ -884,7 +884,23 @@ async fn libraries_are_made_in_the_ui_and_removed_when_empty() {
             404,
             "not seen"
         );
+        // Not without the question answered: back to it, nothing done.
         let r = post("bram", "/libraries/remove", "folder=~bram%2FManga");
+        assert_eq!(
+            r.header("location").as_deref(),
+            Some("/libraries?l=~bram%2FManga")
+        );
+        assert_eq!(get("bram", "/l/~bram%2FManga").status, 303, "still there");
+        let page = get("bram", "/libraries?l=~bram%2FManga").body;
+        assert!(
+            page.contains("Delete library…") && page.contains("It is empty."),
+            "{page}"
+        );
+        let r = post(
+            "bram",
+            "/libraries/remove",
+            "folder=~bram%2FManga&confirm=yes",
+        );
         assert_eq!(r.status, 303);
         assert_eq!(get("bram", "/l/~bram%2FManga").status, 404);
         assert_eq!(get("mirelle", "/l/Manga").status, 303, "empty: add files");
