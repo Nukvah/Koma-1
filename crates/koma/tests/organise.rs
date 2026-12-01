@@ -519,6 +519,58 @@ async fn series_keep_ids_progress_and_edits_through_moves_and_the_trash() {
                 .body
                 .contains("The trash is empty")
         );
+
+        // A private library deleted: its series are in its owner's trash,
+        // where emptying it erases them (they were no one's, out of sight
+        // and never erased).
+        let r = post(addr, "mirelle", "/libraries/new", "name=Mine&kind=manga");
+        assert_eq!(r.location(), "/l/~mirelle%2FMine", "{}", r.body);
+        let r = post(
+            addr,
+            "mirelle",
+            "/move",
+            &format!("s={moonforge}&l={}&c=&name=Moonforge", enc("~mirelle/Mine")),
+        );
+        assert_eq!(r.status, 303, "{}", r.body);
+        assert!(taken(&db, "~mirelle/Mine/Moonforge/Moonforge v01.cbz"));
+        let r = post(
+            addr,
+            "mirelle",
+            "/libraries/remove",
+            &format!("folder={}&confirm=yes", enc("~mirelle/Mine")),
+        );
+        assert_eq!(r.location(), "/libraries?done=deleted", "{}", r.body);
+        let trash = get(addr, "mirelle", "/trash").body;
+        assert!(trash.contains("Moonforge"), "{trash}");
+        assert!(
+            !get(addr, "bram", "/trash").body.contains("Moonforge"),
+            "not another account's"
+        );
+        let r = post(addr, "mirelle", "/trash", "action=empty");
+        assert_eq!(r.status, 303);
+        for _ in 0..100 {
+            if Catalog::open_read_only(&db)
+                .unwrap()
+                .trash_items()
+                .unwrap()
+                .is_empty()
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        assert!(
+            Catalog::open_read_only(&db)
+                .unwrap()
+                .trash_items()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            get(addr, "mirelle", "/trash")
+                .body
+                .contains("The trash is empty")
+        );
     })
     .await
     .unwrap();
