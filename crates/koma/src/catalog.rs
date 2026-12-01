@@ -1516,12 +1516,35 @@ impl Catalog {
     }
 
     /// Every library row's owner, by folder (`None`: shared).
+    ///
+    /// A deleted library has no row, but its series wait in the trash: it
+    /// keeps the owner its deletion recorded, so its owner (or the admin,
+    /// for a shared one) still sees them there, restores or erases them.
+    /// Without it a private library's series were no one's, out of sight
+    /// and never erased.
     pub fn library_owners(&self) -> Result<std::collections::HashMap<String, Option<i64>>, Error> {
+        let mut owners = std::collections::HashMap::new();
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT from_path, data FROM journal WHERE action = 'library' ORDER BY seq",
+        )?;
+        let deleted = stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+        })?;
+        for row in deleted {
+            let (folder, data) = row?;
+            let owner = data
+                .and_then(|d| serde_json::from_str::<serde_json::Value>(&d).ok())
+                .and_then(|d| d.get("owner").and_then(serde_json::Value::as_i64));
+            owners.insert(folder, owner);
+        }
         let mut stmt = self
             .conn
             .prepare_cached("SELECT folder, owner FROM libraries")?;
-        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        rows.collect()
+        for row in stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))? {
+            let (folder, owner) = row?;
+            owners.insert(folder, owner);
+        }
+        Ok(owners)
     }
 
     /// The account a library belongs to, by id; `None`: shared. A library
