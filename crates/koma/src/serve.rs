@@ -384,14 +384,11 @@ async fn library(
                 if admin && Library::all(c.library_keys()?, &c.library_settings()?).is_empty() {
                     return Ok(None);
                 }
-                return Ok(Some(Ok(Html(ui::library::no_library(&me)))));
+                return Ok(Some(Html(ui::library::no_library(&me))));
             }
             // The first library with something in it; if none has, the
-            // page that adds files to the first.
+            // first, empty, with its Add files.
             let at = libraries.iter().position(|l| l.series > 0).unwrap_or(0);
-            if let Some(add) = add_instead(&me, &libraries[at]) {
-                return Ok(Some(Err(add)));
-            }
             shelf(
                 c,
                 &me,
@@ -402,7 +399,7 @@ async fn library(
                 notice.as_deref(),
                 note.as_ref(),
             )
-            .map(|h| Some(Ok(h)))
+            .map(Some)
         })
         .await;
     let page = match page {
@@ -411,8 +408,7 @@ async fn library(
     };
     Ok(match page {
         None => crate::auth::see_other("/libraries/new"),
-        Some(Err(add)) => add,
-        Some(Ok(page)) => page.into_response(),
+        Some(page) => page.into_response(),
     })
 }
 
@@ -471,9 +467,6 @@ async fn named_library(
                 .iter()
                 .position(|l| !l.folder.is_empty() && l.folder == folder)
                 .ok_or(Failure::NotFound)?;
-            if let Some(add) = add_instead(&me, &libraries[at]) {
-                return Ok(add);
-            }
             Ok(shelf(
                 c,
                 &me,
@@ -487,17 +480,6 @@ async fn named_library(
             .into_response())
         })
         .await
-}
-
-/// An empty library, for whoever may add to it: the page that adds files
-/// to it, instead of an empty shelf.
-fn add_instead(me: &Viewer, library: &Library) -> Option<Response> {
-    (library.series == 0 && curate::may_organise(me, &library.folder)).then(|| {
-        crate::auth::see_other(&format!(
-            "/add?l={}",
-            libraries::encode_path_part(&library.folder)
-        ))
-    })
 }
 
 /// One page of a library: every series of it (or of one collection) with

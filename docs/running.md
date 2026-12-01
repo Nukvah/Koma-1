@@ -179,7 +179,7 @@ Every page needs an account; only page images, stylesheets and scripts, and
   the server first. `koma account link <name>` (below) works too. Then the
   admin makes the first library (private unless ticked shared); until there
   is one, `/` leads there. More are made on `/settings`, and an empty one can
-  be removed there; an empty library opens on the page that adds files to it.
+  be removed there; an empty library says so, with an Add files button.
   A library's type follows its name unless chosen (comics if it says
   "comic", cosplay if "cosplay", books if "book" or "novel", else manga);
   books keep their own names, read left to right.
