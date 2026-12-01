@@ -1,10 +1,10 @@
 # U progress: the UI, from the ground up
 
-Where milestone U (the first goal in [GOALS.md](GOALS.md)) stands, for whoever
-picks it up next. The design is [UI/](UI/README.md) (Afterglow). Update this
-file as waves land; remove it when U is done. The prototype's remaining M
-work ([GOALS.md](GOALS.md#left-from-m9)) is finished once the UI is
-rebuilt.
+Milestone U (the first goal in [GOALS.md](GOALS.md)) is done: every screen of
+the design, [UI/](UI/README.md) (Afterglow), is built, and the prototype's UI
+is gone. This file is its log: the waves, and the decisions they took, kept
+for whoever changes a screen next. The prototype's remaining M work
+([GOALS.md](GOALS.md#left-from-m9)) comes after it.
 
 ## The plan, in waves
 
@@ -35,8 +35,8 @@ adds them to the browser speed run (`xtask/speed/speed.cjs`).
 | 6-1 | The organise flow layout; Move | — | done |
 | 6-2 | Naming standard, Fix-up queue, Details | the language kept as a detail | done |
 | 6-3 | Add files: drop and review, sending, undo note | Pause on an upload in progress | done |
-| 7-1 | Clean-up: the prototype's UI removed; the speed run covers every screen and its numbers become budgets; every theme's contrast checked on the real components | `budgets.toml` | to do |
-| 7-2 | README, GOALS, the design README's "new compared to the current code" | — | to do |
+| 7-1 | Clean-up: the prototype's UI removed; the speed run covers every screen and its numbers become budgets; every theme's contrast checked on the real components | `budgets.toml` | done |
+| 7-2 | README, GOALS, the design README's "new compared to the current code" | — | done |
 
 ## Decisions already taken
 
@@ -50,7 +50,7 @@ adds them to the browser speed run (`xtask/speed/speed.cjs`).
   self-contained island later.
 - **Swapped one screen at a time:** each wave replaces the prototype's
   routes for its screens; the prototype's CSS, scripts and templates are
-  removed in wave 7-1.
+  removed in wave 7-1 (done: `koma::html` keeps only small helpers).
 - **Phone and tablet in each wave**, not at the end. A tablet (1600 × 2560,
   800 × 1280 CSS pixels) gets the desktop layout (owner's choice); each wave
   shows the owner a preview at that size, and at the desktop's and the
@@ -308,3 +308,21 @@ adds them to the browser speed run (`xtask/speed/speed.cjs`).
   Pause waits between the resumable upload's parts, in the page; the server
   keeps an unfinished upload for a day, so no new endpoint was needed. The
   undo note is shown on the add page itself, its Undo goes to the job.
+- **The speed budgets** (wave 7-1): each number the speed run prints has a
+  kind (a first byte, a cold page's paint, a screen, a key, typing, the
+  slowest interaction), and each kind one budget in `budgets.toml`
+  (`[speed]`), set from what CI saw on its runners over waves 4 to 6, with
+  room for a slow runner. One budget a kind rather than one a screen: a new
+  screen is held to its kind's at once. The run reads a library of its own
+  (`cargo xtask fixtures <dir> --speed`), so a collection, a reader with
+  ten turns, an EPUB and a cosplay set are measured too. Not measured: the
+  webtoon strip (a setting kept per series, not a screen of its own) and
+  the flows that need a POST first (organising many, sending files).
+- **Contrast** (wave 7-1) is checked in the browser on the real pages, not
+  on the token table: what text sits on is often a mix (a pill's tint, a
+  bar over the page). `xtask/speed/contrast.cjs` runs with the speed run, in
+  every theme at a desktop's and a phone's size, to WCAG AA. It found
+  Paper's status colours too light on their own backgrounds (now `#18754C`,
+  `#855800`, `#B23426`) and the accent lightened with white on Paper (now
+  mixed with the text colour, nearly white on the dark themes, so they
+  look as before).

@@ -4,14 +4,16 @@ A self-hosted server for manga, comics, books and cosplay sets: one Rust
 binary, with a web library and reader that should feel instant.
 Where it is going: [DIRECTION.md](DIRECTION.md). Contributing: [AGENTS.md](AGENTS.md).
 
-**Status: the prototype (M0 to M9) is done; its UI is being rebuilt from the
-ground up ([docs/GOALS.md](docs/GOALS.md)).** What it does today:
+**Status: the prototype (M0 to M9) is done, and its UI is rebuilt from the
+ground up (milestone U); what comes next is in [docs/GOALS.md](docs/GOALS.md).** What it does today:
 `koma worker` indexes a library of CBZ, ZIP, CB7 and EPUB files and photo
 folders into SQLite and keeps it up to date, and `koma serve` shows it in a
-browser: libraries and collections as an endless grid or a sortable table,
-search, series pages, downloads of the originals, and a reader: pages one or
-two at a time or as a strip, with a scrubber, thumbnails and zoom, and EPUB
-books as text with their contents. The worker also makes smaller JPEG, WebP and AVIF copies of each
+browser, in six colour themes, on a desktop, a tablet or a phone: libraries
+and collections as an endless grid or a sortable table, what was read and
+added lately, search as you type from anywhere (`/`), series pages,
+downloads of the originals, and a reader: pages one or two at a time or as a
+strip, with a scrubber, thumbnails and zoom, and EPUB books as text with
+their contents. The worker also makes smaller JPEG, WebP and AVIF copies of each
 large page, once, at the widths each library's settings keep. Everyone signs in (a password, a passkey, or a sign-in proxy); each account
 keeps its own reading positions and reader settings across devices, and has a private folder,
 `/data/library/~name`, that nobody else sees. The admin (in the shared libraries) and users (in their own
@@ -81,6 +83,7 @@ are in `crates/koma/assets/ui/`.
 - [docs/running.md](docs/running.md): running Koma-1 with Docker or Compose: folders, accounts, scans, health
 - [docs/development.md](docs/development.md): building, testing, budgets, test libraries
 - [docs/naming.md](docs/naming.md): what Koma-1 reads from file names and metadata files
-- [docs/GOALS.md](docs/GOALS.md): what comes next, the UI rebuild first
-- [docs/ui-progress.md](docs/ui-progress.md): the UI rebuild (milestone U), wave by wave
+- [docs/GOALS.md](docs/GOALS.md): what comes next
+- [docs/ui-progress.md](docs/ui-progress.md): the UI rebuild (milestone U), wave by wave, and the decisions it took
+- [docs/UI/](docs/UI/README.md): the UI's design pages (Afterglow) and its colour themes
 - [docs/prototype/](docs/prototype/README.md): the prototype (M0 to M9), its roadmap, M9's log and its UI design pages

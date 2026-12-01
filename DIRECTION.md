@@ -31,7 +31,8 @@ Designed for the devices above, from the ground up, to be good to use:
 easy to control, clear, and fast. Any CSS, JavaScript, framework, font,
 icon or motion that makes it better is allowed; it is judged by how fast it
 answers and how well it works, measured in a real browser on every pull
-request (`xtask/speed/speed.cjs`), never by its size.
+request (`xtask/speed/speed.cjs`, held to the budgets in `budgets.toml`),
+never by its size.
 
 ## The engine underneath (kept from the prototype)
 
