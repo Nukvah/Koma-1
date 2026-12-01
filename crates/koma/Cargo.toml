@@ -38,7 +38,7 @@ avif-decode = { version = "3.0.0", default-features = false }
 avif-parse = "2.1"
 rusqlite = { version = "0.43", features = ["bundled", "collation"] }
 # The worker's priority (nice 19) and CPU time, without `unsafe`.
-rustix = { version = "1.1", default-features = false, features = ["std", "process", "time"] }
+rustix = { version = "1.1", default-features = false, features = ["std", "process", "time", "fs"] }
 # EPUB: container, package, contents and chapters are XML (tokenized only;
 # what the reader shows is written by Koma-1 from an allowlist).
 quick-xml = { version = "0.42", default-features = false, features = ["escape-html"] }

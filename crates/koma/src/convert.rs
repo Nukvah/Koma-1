@@ -703,6 +703,11 @@ impl Catalog {
             }
         }
         tx.execute("DELETE FROM convert_pages WHERE book_id = ?1", [book])?;
+        tx.execute(
+            "INSERT OR REPLACE INTO converted (book_id, preset, before, after, at)
+             SELECT book_id, preset, size, ?2, at FROM kept_originals WHERE book_id = ?1",
+            params![book, size as i64],
+        )?;
         tx.commit()
     }
 
@@ -754,6 +759,7 @@ impl Catalog {
         )?;
         tx.execute("DELETE FROM kept_pages WHERE book_id = ?1", [book])?;
         tx.execute("DELETE FROM kept_originals WHERE book_id = ?1", [book])?;
+        tx.execute("DELETE FROM converted WHERE book_id = ?1", [book])?;
         tx.commit()?;
         Ok(true)
     }
@@ -768,6 +774,23 @@ impl Catalog {
             [before],
         )?;
         let n = tx.execute("DELETE FROM kept_originals WHERE at < ?1", [before])?;
+        tx.commit()?;
+        Ok(n)
+    }
+
+    /// Forgets the originals one conversion kept (`op`), or all of them;
+    /// their bytes go with [`crate::blobs::free_unused`]. Returns how many.
+    pub fn free_kept(&mut self, op: Option<i64>) -> Result<usize, Error> {
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "DELETE FROM kept_pages WHERE book_id IN
+               (SELECT book_id FROM kept_originals WHERE ?1 IS NULL OR op = ?1)",
+            [op],
+        )?;
+        let n = tx.execute(
+            "DELETE FROM kept_originals WHERE ?1 IS NULL OR op = ?1",
+            [op],
+        )?;
         tx.commit()?;
         Ok(n)
     }
@@ -798,7 +821,7 @@ impl Catalog {
                 "SELECT path, original, original_ext, size, gone IS NOT NULL OR trash IS NOT NULL,
                    EXISTS(SELECT 1 FROM chapters WHERE book_id = books.id),
                    EXISTS(SELECT 1 FROM pages WHERE book_id = books.id AND file IS NOT NULL),
-                   EXISTS(SELECT 1 FROM kept_originals WHERE book_id = books.id)
+                   EXISTS(SELECT 1 FROM converted WHERE book_id = books.id)
                  FROM books WHERE id = ?1",
                 [book],
                 |r| {

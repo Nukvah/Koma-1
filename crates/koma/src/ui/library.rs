@@ -1158,6 +1158,10 @@ fn toolbar(s: &Shelf<'_>) -> Markup {
                 a class="pill" href=(a.with(|x| { x.select = Some(false); x.view = View::Grid; }).url(l)) aria-keyshortcuts="e" data-organise {
                     (icon(Icon::FolderInput)) "Organise"
                 }
+                a class="pill" href={
+                    "/convert?l=" (crate::libraries::encode_path_part(&l.folder))
+                    @if let Some(c) = &a.collection { "&c=" (crate::libraries::encode_path_part(c)) }
+                } { "Convert…" }
             }
             div class="seg" role="group" aria-label="View" {
                 a href=(a.with(|x| x.view = View::Grid).url(l))

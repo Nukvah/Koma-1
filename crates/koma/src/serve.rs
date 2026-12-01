@@ -115,6 +115,15 @@ impl AppState {
         &self.inner.data
     }
 
+    pub(crate) fn blobs(&self) -> &BlobStore {
+        &self.inner.blobs
+    }
+
+    /// The data folder.
+    pub(crate) fn data(&self) -> &std::path::Path {
+        &self.inner.data
+    }
+
     pub(crate) fn staging(&self) -> &crate::staging::Staging {
         &self.inner.staging
     }
@@ -304,6 +313,11 @@ pub fn router(state: AppState) -> Router {
             "/convert",
             get(crate::optimise::convert_page).post(crate::optimise::convert_apply),
         )
+        .route("/storage", get(crate::storage::storage_page))
+        .route("/storage/free", post(crate::storage::free))
+        .route("/storage/keep", post(crate::storage::keep))
+        .route("/convert/estimate", get(crate::optimise::estimate_ready))
+        .route("/convert/sample/{file}", get(crate::optimise::sample_bytes))
         .route("/jobs/{id}/{action}", post(curate::job_action))
         .route("/add", get(crate::upload::add_page))
         .route("/uploads", get(crate::upload::log_page))
