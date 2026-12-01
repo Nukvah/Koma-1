@@ -127,7 +127,7 @@ body:has(.qs[open]) .shell { filter: blur(6px); }
 }
 .qs-foot kbd { border: 0; background: var(--raised); color: var(--text); font-weight: 600; font-size: 11px; padding: 2px 6px; }
 .qs-foot b { color: color-mix(in srgb, var(--text) 80%, var(--dim)); font-weight: 600; }
-.qs-all { color: color-mix(in srgb, var(--accent), white 25%); font-weight: 600; }
+.qs-all { color: color-mix(in srgb, var(--accent), var(--text) 25%); font-weight: 600; }
 
 /* The results page's own field, in the top bar. */
 .search.big {
@@ -180,7 +180,7 @@ body:has(.qs[open]) .shell { filter: blur(6px); }
   display: flex;
   justify-content: center;
   padding: 12px;
-  color: color-mix(in srgb, var(--accent), white 25%);
+  color: color-mix(in srgb, var(--accent), var(--text) 25%);
   font-weight: 600;
 }
 .qr-pair { display: flex; flex-wrap: wrap; gap: 32px; margin-top: 44px; }
@@ -205,7 +205,7 @@ body:has(.qs[open]) .shell { filter: blur(6px); }
 .qr-lib { display: flex; align-items: center; gap: 6px; width: 92px; font-size: 12px; color: var(--dim); }
 .qr-lib .dot { width: 7px; height: 7px; }
 .qr-state { width: 84px; text-align: right; font-size: 12px; }
-.qr-state.going { color: color-mix(in srgb, var(--accent), white 25%); }
+.qr-state.going { color: color-mix(in srgb, var(--accent), var(--text) 25%); }
 .qr-state.ok { color: var(--ok); }
 .qr-cards { display: flex; flex-direction: column; gap: 8px; }
 .qr-term {
@@ -270,7 +270,7 @@ body:has(.qs[open]) .shell { filter: blur(6px); }
     display: block;
     border: 0;
     background: none;
-    color: color-mix(in srgb, var(--accent), white 25%);
+    color: color-mix(in srgb, var(--accent), var(--text) 25%);
     font-weight: 600;
     padding: 0 4px;
     cursor: pointer;
@@ -289,7 +289,7 @@ body:has(.qs[open]) .shell { filter: blur(6px); }
     align-items: center;
     height: 48px;
     padding: 0 6px;
-    color: color-mix(in srgb, var(--accent), white 25%);
+    color: color-mix(in srgb, var(--accent), var(--text) 25%);
     font-weight: 600;
   }
   .top.searching .avatar,

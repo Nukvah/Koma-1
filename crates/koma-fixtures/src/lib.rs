@@ -9,7 +9,9 @@
 //!   bytes they are checked against still come from here;
 //! - [`bulk`]: large files whose bytes follow from their offset;
 //! - [`library`]: a whole library of made-up series, with the reading order
-//!   every book is expected to have.
+//!   every book is expected to have;
+//! - [`speed`]: that library with what the browser speed run also needs (a
+//!   collection, a longer book, an EPUB, a cosplay set).
 //!
 //! Every title and name here is invented.
 
@@ -19,4 +21,5 @@ pub mod epub;
 pub mod library;
 pub mod png;
 pub mod sevenz;
+pub mod speed;
 pub mod zip;

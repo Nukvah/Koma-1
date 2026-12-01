@@ -96,20 +96,20 @@
 
 /* Status colours on a light page (Paper, and following a light system). */
 [data-theme="paper"] {
-  --ok: #1F8A5B;
+  --ok: #18754C;
   --ok-bg: #DCF1E5;
-  --warn: #946200;
+  --warn: #855800;
   --warn-bg: #F6EBC9;
-  --danger: #C23A2B;
+  --danger: #B23426;
   --danger-bg: #F8DEDA;
 }
 @media (prefers-color-scheme: light) {
   [data-follow] {
-    --ok: #1F8A5B;
+    --ok: #18754C;
     --ok-bg: #DCF1E5;
-    --warn: #946200;
+    --warn: #855800;
     --warn-bg: #F6EBC9;
-    --danger: #C23A2B;
+    --danger: #B23426;
     --danger-bg: #F8DEDA;
   }
 }

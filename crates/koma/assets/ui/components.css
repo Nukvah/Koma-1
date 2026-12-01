@@ -20,7 +20,7 @@
 .btn:hover { background: color-mix(in srgb, var(--raised), var(--text) 8%); }
 .btn .i { width: 18px; height: 18px; }
 .btn.primary { background: var(--accent); color: var(--on-accent); font-weight: 600; }
-.btn.primary:hover { background: color-mix(in srgb, var(--accent), white 22%); }
+.btn.primary:hover { background: color-mix(in srgb, var(--accent), var(--text) 22%); }
 .btn.light { background: var(--text); color: var(--bg); font-weight: 600; height: 48px; padding: 0 24px; }
 .btn.danger { color: var(--danger); }
 .btn.big { height: 48px; padding: 0 24px; }

@@ -67,12 +67,13 @@ jobs:
           tags: koma:ci
           cache-from: type=gha,scope=${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
-      # The UI's speed is measured in a real browser at 2560 x 1440 and shown
-      # in the report (xtask/speed/speed.cjs); its budgets come later.
+      # The UI's speed is measured in a real browser at 2560 x 1440 and held
+      # to budgets.toml's [speed] (xtask/speed/speed.cjs); every theme's
+      # contrast is checked on the same pages (xtask/speed/contrast.cjs).
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Install a browser for the speed measurement
+      - name: Install a browser for the speed and contrast checks
         run: |
           npm install --no-save --prefix "$RUNNER_TEMP/speed" playwright@1.49.1
           "$RUNNER_TEMP/speed/node_modules/.bin/playwright" install --with-deps chromium
