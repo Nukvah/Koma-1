@@ -272,11 +272,12 @@ a.chip:hover { color: var(--text); }
 /* A name that may not fit (parts::fit): one line, cut with "…". The shell's
  * script marks it `.cut` with how far it is over (--fit-d) and slides it
  * there and back: always inside a button or the breadcrumb, on hover or
- * focus elsewhere, never when motion is reduced. */
+ * focus elsewhere, never when motion is reduced. A button, pill or chip
+ * holding one shrinks to its row and never runs out of its panel. */
 .fit { display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.btn .fit { flex: 0 1 auto; }
-.btn { max-width: 100%; min-width: 0; }
-.btn > .i, .btn > kbd { flex: none; }
+:is(.btn, .pill, .chip) .fit { flex: 0 1 auto; }
+:is(.btn, .pill, .chip) { max-width: 100%; min-width: 0; }
+:is(.btn, .pill, .chip) > :is(.i, kbd, b, .n) { flex: none; }
 @keyframes fit-run {
   0%, 18% { transform: none; }
   62%, 80% { transform: translateX(var(--fit-d)); }

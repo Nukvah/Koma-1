@@ -31,6 +31,8 @@ if (root && review) {
     e.append(...kids.filter((k) => k != null && k !== false));
     return e;
   };
+  // A name that may not fit, cut with "…" (as parts::fit on the server).
+  const fit = (text) => el('span', { class: 'fit', title: text }, el('span', { text }));
   const size = (n) =>
     n < 1 << 20
       ? Math.max(1, Math.round(n / 1024)) + ' KB'
@@ -174,9 +176,9 @@ if (root && review) {
     const sum = el('div', { class: 'fl-review-sum' });
     if (fresh.length) {
       const names = fresh.map((p) => base(p) || ds.to);
-      sum.append(el('span', { class: 'pill' }, el('b', { text: fresh.length + (fresh.length === 1 ? ' new series' : ' new series') }), ' · ' + names.slice(0, 3).join(', ') + (names.length > 3 ? '…' : '')));
+      sum.append(el('span', { class: 'pill' }, el('b', { text: fresh.length + ' new series' }), fit('· ' + names.slice(0, 3).join(', ') + (names.length > 3 ? '…' : ''))));
     }
-    for (const [p, n] of into) sum.append(el('span', { class: 'pill' }, el('b', { text: String(n) }), ' into ' + (base(p) || ds.to)));
+    for (const [p, n] of into) sum.append(el('span', { class: 'pill' }, el('b', { text: String(n) }), fit('into ' + (base(p) || ds.to))));
     if (plan.refused.length) sum.append(el('span', { class: 'pill warn' }, el('b', { text: String(plan.refused.length) }), ' not taken'));
     if (plan.ignored.length) sum.append(el('span', { class: 'pill' }, el('b', { text: String(plan.ignored.length) }), ' left out (system or text files)'));
 
