@@ -101,9 +101,8 @@ impl Shared {
 
         let root = std::env::temp_dir().join(format!("koma-budgets-shared-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        let books = koma_fixtures::library::write(&root.join("data/library"))
-            .map_err(|e| e.to_string())?
-            .len();
+        let books =
+            koma_fixtures::speed::write(&root.join("data/library")).map_err(|e| e.to_string())?;
         let meta = fs::metadata(&root).map_err(|e| e.to_string())?;
         Ok(Self {
             books,
@@ -185,11 +184,11 @@ fn serve_container(
         );
     }
 
-    // How fast the UI feels in a browser at desktop QHD: shown, not judged
-    // yet (owner's choice: measure first). Run when KOMA_SPEED_SCRIPT names
+    // How fast the UI is in a browser at desktop QHD, held to [speed], and
+    // every theme's contrast. Run when KOMA_SPEED_SCRIPT names
     // xtask/speed/speed.cjs (CI installs Playwright for it).
     if let Ok(script) = std::env::var("KOMA_SPEED_SCRIPT") {
-        speed(&script, addr, report)?;
+        speed(&script, addr, budgets, report)?;
     }
 
     thread::sleep(Duration::from_secs(1));
@@ -222,10 +221,90 @@ fn serve_container(
     stop_cleanly(&c, "koma serve stops on SIGTERM", report)
 }
 
-/// Runs the browser speed script against `addr` and shows each number it
-/// prints (`{"name", "ms", "note"}` a line).
-fn speed(script: &str, addr: SocketAddr, report: &mut Report) -> Result<(), String> {
+/// Runs the browser speed script against `addr` and holds each number it
+/// prints (`{"name", "ms", "note", "kind"}` a line) to its kind's budget;
+/// then the contrast check (`contrast.cjs`, beside it) on the same pages.
+fn speed(
+    script: &str,
+    addr: SocketAddr,
+    budgets: &Budgets,
+    report: &mut Report,
+) -> Result<(), String> {
     eprintln!("measuring the UI's speed in a browser at 2560 x 1440...");
+    let mut measured = 0;
+    for v in node(script, addr)? {
+        let name = v["name"].as_str().unwrap_or("?");
+        let ms = v["ms"].as_f64().unwrap_or(-1.0);
+        let note = v["note"].as_str().unwrap_or("");
+        let kind = v["kind"].as_str().unwrap_or("");
+        measured += 1;
+        match budgets.speed.of(kind) {
+            _ if ms < 0.0 => report.check(
+                &format!("Speed: {name}"),
+                false,
+                format!("not measured ({note})"),
+            ),
+            Some(limit) => report.budget(&format!("Speed: {name}"), ms, limit, "ms", note),
+            None => report.check(
+                &format!("Speed: {name}"),
+                false,
+                format!("no budget for the kind \"{kind}\""),
+            ),
+        }
+    }
+    report.check(
+        "Speed: the run measured every screen",
+        measured >= 40,
+        format!("{measured} numbers"),
+    );
+
+    eprintln!("checking every theme's contrast...");
+    let contrast = std::path::Path::new(script).with_file_name("contrast.cjs");
+    let mut failures = Vec::new();
+    let mut summary = None;
+    for v in node(&contrast.to_string_lossy(), addr)? {
+        if v.get("checked").is_some() {
+            summary = Some(v);
+            continue;
+        }
+        failures.push(format!(
+            "{} on {}: \"{}\" ({}) {} on {}, {}:1, needs {}:1",
+            v["theme"].as_str().unwrap_or("?"),
+            v["page"].as_str().unwrap_or("?"),
+            v["text"].as_str().unwrap_or(""),
+            v["el"].as_str().unwrap_or(""),
+            v["fg"].as_str().unwrap_or(""),
+            v["bg"].as_str().unwrap_or(""),
+            v["ratio"],
+            v["need"],
+        ));
+    }
+    let detail = match &summary {
+        Some(s) => format!(
+            "{} texts on {} screens, in {} themes at a desktop's and a phone's size",
+            s["checked"], s["pages"], s["themes"]
+        ),
+        None => "the check printed no summary".into(),
+    };
+    report.check(
+        "Contrast: every theme, WCAG AA",
+        summary.is_some() && failures.is_empty(),
+        if failures.is_empty() {
+            detail
+        } else {
+            format!(
+                "{detail}; {} too faint: {}",
+                failures.len(),
+                failures.join("; ")
+            )
+        },
+    );
+    Ok(())
+}
+
+/// Runs a browser script against `addr`, signed in as the bench account,
+/// and returns the JSON objects it prints, one a line.
+fn node(script: &str, addr: SocketAddr) -> Result<Vec<serde_json::Value>, String> {
     let out = std::process::Command::new("node")
         .arg(script)
         .arg(format!("http://{addr}"))
@@ -239,16 +318,10 @@ fn speed(script: &str, addr: SocketAddr, report: &mut Report) -> Result<(), Stri
             String::from_utf8_lossy(&out.stderr).trim()
         ));
     }
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
-            continue;
-        };
-        let name = v["name"].as_str().unwrap_or("?");
-        let ms = v["ms"].as_f64().unwrap_or(-1.0);
-        let note = v["note"].as_str().unwrap_or("");
-        report.info(&format!("Speed: {name}"), format!("{ms:.1} ms ({note})"));
-    }
-    Ok(())
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect())
 }
 
 /// Runs `koma worker` on the made-up test library (in the data folder), waits for the

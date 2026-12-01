@@ -9,8 +9,8 @@
 | `crates/koma-jpegli` | JPEG encoding: one safe function over jpegli (C++, built with CMake), no `unsafe` of its own |
 | `crates/koma-webp` | Lossy WebP encoding: one safe function over libwebp, the only crate allowed `unsafe` |
 | `fuzz` | Fuzz targets for every parser of hostile input (nightly, own lock file) |
-| `xtask` | Project tasks: `cargo xtask budgets`, `cargo xtask fixtures` |
-| `budgets.toml` | The server's budgets: image, memory, latency, worker |
+| `xtask` | Project tasks: `cargo xtask budgets`, `cargo xtask fixtures`; the browser checks in `xtask/speed` |
+| `budgets.toml` | The budgets: image, memory, latency, worker, and the UI's speed |
 
 ## Checks
 
@@ -27,31 +27,54 @@ docker build -t koma:dev . && cargo xtask budgets --image koma:dev
 
 ## Budgets
 
-[budgets.toml](../budgets.toml) holds the server's budgets: image size, idle memory, time
-to first byte, cold start, and how the worker's speed grows with CPUs. CI builds
+[budgets.toml](../budgets.toml) holds the budgets: image size, idle memory, time
+to first byte, cold start, how the worker's speed grows with CPUs, and the
+UI's speed in a browser. CI builds
 the image on ARM64 and x86_64 and runs `cargo xtask budgets` in a container
 capped at 2 CPUs and 1 GB; any budget exceeded fails the pull request. A budget
 may be raised only with a `Budget change:` line in the pull request saying why.
 
 The UI has no size budget: the size of its CSS, JavaScript and pages is not
-checked at all (size comes last: DIRECTION.md). The UI's speed is measured
-in a real browser at 2560 × 1440 and shown too: `xtask/speed/speed.cjs`
-(Playwright), run by `cargo xtask budgets` when `KOMA_SPEED_SCRIPT` names it,
-against the image serving the made-up library: the library's first byte, first
-and largest paint, clicks to the next screen painted (the table, a filter, a
-series; without hover prefetch, which a header set by Playwright cannot reach),
-the quick search panel (`/` to the panel, a
-keystroke to its results painted, ⇧↵ to all results), reader page turns (key
-to the new page in place), the slowest interaction the browser saw (Event
-Timing), and each settings page, a click on its menu to the page painted. Its budgets are set once the new UI exists. To run it locally against
-any server: `NODE_PATH=<where playwright is> node xtask/speed/speed.cjs
-http://127.0.0.1:8080 Remote-User <account>` (with `--trust-header Remote-User`).
+checked at all (size comes last: DIRECTION.md). Its speed has budgets
+(`[speed]`): `xtask/speed/speed.cjs` (Playwright), run by `cargo xtask
+budgets` when `KOMA_SPEED_SCRIPT` names it, opens every screen in a real
+browser at 2560 × 1440, against the image serving the speed run's library
+(`cargo xtask fixtures <dir> --speed`: the made-up library, with a
+collection, a longer book, an EPUB and a cosplay set beside it). Each number
+it prints has a kind, and each kind its budget:
 
-The image checks run on real data. `koma worker` scans the made-up test library
-(below) into a data folder, then `koma serve` reads the same library and data
+| Kind | What | Budget |
+|---|---|---|
+| `first_byte` | a page's first byte, opened cold (the library, sign in) | `first_byte_ms` |
+| `paint` | a page opened cold, painted: first and largest paint, ready | `paint_ms` |
+| `screen` | a click to the next screen painted, or a screen opened: the table, a filter, Recent, Collections, all results, organise mode, a series and select mode, another library, a collection, the reader, the end of a volume, an EPUB, a cosplay library and set, the organise flows and the fix-up queue, every settings page, a dead sign-in link | `screen_ms` |
+| `key` | a key to its result on screen, in place: the quick search panel (median of three), the reader's settings sheet, page turns (median and slowest of ten) | `key_ms` |
+| `typed` | typing to the results in place: quick search, Move's targets | `typed_ms` |
+| `interaction` | the slowest interaction the browser saw on the reader (Event Timing) | `interaction_ms` |
+
+Clicks are timed without hover prefetch, which a header set by Playwright
+cannot reach: the slower case, as in a browser without Speculation Rules. A
+number that could not be measured fails, and so does a run that measured
+fewer than 40.
+
+Every theme's contrast is checked on the same pages, after the speed run:
+`xtask/speed/contrast.cjs` opens every screen (and the quick search panel)
+in each of the six themes, at 1600 × 1000 and at a phone's 390 × 844, and
+measures every text against what is painted under it (the elements at its
+middle, their backgrounds laid over each other). Each must reach WCAG AA:
+4.5:1, or 3:1 for large text. Text over a picture, disabled, or hidden is
+left out. Any text too faint fails the budgets, named with its theme, page,
+element and colours.
+
+To run either locally against any server: `NODE_PATH=<where playwright is>
+node xtask/speed/speed.cjs http://127.0.0.1:8080 Remote-User <account>` (or
+`contrast.cjs`), with `--trust-header Remote-User` and the library from
+`cargo xtask fixtures <dir> --speed` scanned.
+
+The image checks run on real data. `koma worker` scans the speed run's
+library (the made-up test library, below, and its extras) into a data folder, then `koma serve` reads the same library and data
 folder. Time to first byte is timed on a reader page and on a page image found
-by following links from `/`, and the `[[pages]]` sizes are those of the pages
-it serves. The containers run as the host's user so the runner can clean up
+by following links from `/`. The containers run as the host's user so the runner can clean up
 what they write.
 
 The worker's speed is timed apart, on a library of its own: two books of 16
@@ -831,9 +854,10 @@ from the disk, so the plan the browser shows is the one the worker carries out.
 
 ## The new UI
 
-Milestone U ([ui-progress.md](ui-progress.md)) rebuilds the UI to the design
-pages in [UI/](UI/README.md), one screen at a time; `koma::ui` holds it, and
-each screen it takes over leaves `koma::html`.
+Milestone U ([ui-progress.md](ui-progress.md)) rebuilt the UI to the design
+pages in [UI/](UI/README.md), one screen at a time; `koma::ui` holds it.
+The prototype's pages are gone (wave 7-1); `koma::html` keeps only the
+small helpers every page uses (escaping, sizes, dates).
 
 - **Pages** are maud templates (`html!`, checked when the code compiles).
   `ui::page::document` is every page: `<html>` with the account's theme
@@ -873,7 +897,8 @@ each screen it takes over leaves `koma::html`.
   steps (`/setup`, then `/libraries/new`), a sign-in link (`/join/<token>`),
   a link that no longer works, and a refusal (403). A tilted mosaic of
   coloured tiles beside the form; on a phone or a narrow window, a strip of
-  them over it. Their fields and the passkey hooks are the prototype's.
+  them over it. Their fields and the passkey hooks (`assets/ui/account.js`)
+  are the prototype's.
 - **Preview**: `cargo run -p koma --example ui_preview -- 127.0.0.1:8090`
   serves the shell and every component with made-up libraries
   (`/?theme=paper` for another theme) and the pages before the library
@@ -887,61 +912,46 @@ each screen it takes over leaves `koma::html`.
 
 ## Serving
 
-`koma serve` (`koma::serve`) opens the catalogue read-only and renders HTML
-(`koma::html`), the prototype's UI, following docs/prototype/design: a top bar, a side
-panel (the libraries, the open one with its collections) that folds behind a
-`menu` button on phones (a checkbox and its label), and the page itself. One
-stylesheet, `crates/koma/assets/koma.css`, built into the binary and served
-at a URL named by its content (`html::css_url`), so it is cached for good.
+`koma serve` (`koma::serve`) opens the catalogue read-only and answers with
+finished HTML from `koma::ui` (above): each screen is a page of its own, and
+adds its own script for what is interactive. Every form works without it.
 
-A library page shows its collections as stacked cards first, then its own
-series, `html::PER_PAGE` (24) cards a page. Each card's cover is the first
-page of the series' first book (or the page its metadata names), shown as its
-720-wide variant: WebP in a `<picture>` with JPEG to fall back on, or the page
-itself if it has no variants. Covers are looked up only for the cards on the
-page.
-
-**Infinite scroll** (`assets/library/scroll.js`, the only script outside
-the reader, served like the stylesheet at a content-named URL). Near the end of the grid it fetches the next
-`?page=` and appends its cards; there is no other endpoint, and without
-JavaScript the `?page=` links do the same. A card far from view keeps only
-its box, at the height every card has (measured once, so no layout per
-card), and its contents wait in a map until it comes near: the DOM stays at
-about one node per far card and only covers near the view hold images.
-When scrolling stops, the URL is set to the chunk at the top of the view
-(`history.replaceState`), so reload and back return there.
+A library page (`ui::library`) shows a library's collections first (as
+stacks, when browsing All by title), then its series: a grid that scrolls
+on, in chunks of `GRID_CHUNK` (60, whole rows at every width) appended by
+`assets/ui/library.js` (without the script, the chunks are `?page=` pages),
+or `?view=table`, a real `<table>` of `TABLE_PAGE` (50) rows a page with
+Previous and Next, each heading a link to `&sort=<column>` (`-<column>` the
+other way round, `aria-sort` says which). Each cover is the 720-wide variant
+of the first page of the series' first book (or the page its metadata
+names): WebP in a `<picture>` with JPEG to fall back on, or the page itself
+if it has no variants. Covers are looked up only for the cards on the page.
 
 The shelf is paged in SQL: `series.collection` is a generated column
 (schema 10) and `series_shelf (library, collection, name)` and
 `series_names (library, name)` are indexes in natural order, so a chunk
-reads its 24 rows without sorting the library on each request; the table
+reads its rows without sorting the library on each request; the table
 counts books in one pass and looks up people and genres only for the rows
 shown.
 
 M3's exit check: `tests/exit_m3.rs` serves 10,000 made-up series and walks
-every grid chunk (417) and every table page (200) by their plain links. In
-a release build a grid chunk takes about 10 ms and a table page about 20 ms
-end to end. Scrolling through all 10,000 in Chromium (headless, 1400 x 900,
-a distinct cover each) with the script: no long tasks, 56 covers holding an
-image at any time, about one DOM node per far card, and renderer memory
-after garbage collection from 142 MiB at the start to 217 MiB at the end,
-about the 79 MB of cover files the browser keeps cached.
-
-`?view=table` shows the same series as a real `<table>`: title, collection
-(for a whole library that has collections), first authors, books, pages,
-first genres and the date its first book was added, 50 rows a page. Each
-heading links to `&sort=<column>`; on the current one it turns the order
-round (`-<column>`, `aria-sort` says which).
+every grid chunk and every table page by their plain links, every series
+once.
 
 | Route | |
 |---|---|
-| `GET /` | the default library, or the first one: its collections, then its series, natural order |
-| `GET /l/{folder}` | a library (folder name percent-encoded); both take `?c={collection}` (one collection's series), `?page={n}`, and `?view=table` with `&sort={column}` |
+| `GET /` | the first library with something in it: its banner (Read on), then its collections and series |
+| `GET /l/{folder}` | a library (folder name percent-encoded); both take `?c={collection}` (one collection's series), `?show=` (a filter), `?sort=`, `?page={n}`, and `?view=table` |
+| `GET /recent` | what the account read lately, then what came in lately, across its libraries |
+| `GET /collections` (`?l={folder}`) | the collections of one library, or of every library |
+| `GET /settings` | the settings menu, as a page of its own (a phone's way in) |
+| `GET /appearance`, `POST /theme` | the colour themes; saving one (see The new UI) |
+| `GET /reading`, `POST /reading`, `POST /reading/reset` | reader defaults, and the series with settings of their own |
+| `GET /libraries` (`?l={folder}`), `POST /libraries` | the libraries and their settings; a change is queued for the worker |
 | `GET /takeout`, `POST /takeout` | the viewer's takeouts, and making one (`l`: library folders, or `trash` for a guest's kept ones) |
 | `GET /takeout/<id>/<n>` | the `n`th chunk of one of the viewer's takeouts, a stored ZIP made while it is sent, with byte ranges |
 | `POST /takeout/remove` | forget a takeout's plan |
 | `GET /d/s/<series>` (`?b=<book>`…) | the series' books (or those picked) in one stored ZIP made while it is sent (`zipstream`), with byte ranges |
-| `GET /settings`, `POST /settings` | the libraries and their settings; a change is queued for the worker |
 | `GET /libraries/new`, `POST /libraries/new` | make a library (name, type; shared for the admin, else private); before any library, setup's second step |
 | `POST /libraries/remove` | remove an empty library |
 | `GET /signin`, `POST /signin`, `POST /signout` | signing in and out |
@@ -961,9 +971,11 @@ round (`-<column>`, `aria-sort` says which).
 | `GET /naming?s=…` (several `s` for those picked) or `?l=…`, `POST /naming` | the rename plan of a series, several, or a library, and applying it |
 | `GET /fixup`, `POST /fixup` | the fix-up queue: rename from answers, or keep the name |
 | `GET /jobs`, `GET /jobs/events`, `POST /jobs/{id}/{pause,resume,cancel,undo}` | changes, live |
-| `GET /search?q={query}&l={folder}` | search, in every library or one (see Search) |
+| `GET /search?q={query}&l={folder}` (`&k=`) | all results, in every library or one (see Search) |
+| `GET /search/quick?q=&l=`, `POST /search/recent` | the quick search panel's results, as HTML; a search kept as recent |
+| `GET /add` (`?l=`, `?c=`, `?s=`), `GET /uploads` | adding files (see Uploads), and the upload log |
 | `GET /s/{id}` (`?order=desc`) | a series: its banner, facts and books, each with its cover; More by its author |
-| `GET /a/koma.{hash}.css`, `/a/scroll.{hash}.js`, `/a/account.{hash}.js` | the stylesheet and scripts, cached for a year |
+| `GET /a/{name}.{hash}.{ext}` | the stylesheet, the scripts and the fonts (`ui::assets`), cached for a year |
 | `GET /d/{book}` | the book's original: the file as it is, or a photo folder as a stored ZIP of its images in reading order |
 | `GET /r/{book}/{n}` | the reader, page `n` (1-based): see Reader |
 | `GET /r/{book}?n=` | to page `n`, clamped (the page number typed without the script) |

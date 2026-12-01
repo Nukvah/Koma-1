@@ -1,4 +1,4 @@
-//! The upload API the drop page uses (docs/prototype/design/upload.html): uploads are
+//! The upload API the drop page uses (docs/UI/add): uploads are
 //! started, sent in pieces and finished here, into the staging folder
 //! ([`crate::staging`]); the worker files them later. JSON in and out.
 //!

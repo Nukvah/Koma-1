@@ -2068,45 +2068,6 @@ impl Catalog {
         rows.collect()
     }
 
-    /// One page of the series of a library shelf: those in `collection`
-    /// (`''`: those in no collection), natural order, with their book
-    /// counts; and how many there are in all.
-    pub fn shelf_series(
-        &self,
-        library: &str,
-        collection: &str,
-        offset: usize,
-        limit: usize,
-    ) -> Result<(Vec<(Series, i64)>, usize), Error> {
-        let total: i64 = self
-            .conn
-            .prepare_cached(
-                "SELECT COUNT(*) FROM series WHERE library = ?1 AND collection = ?2
-               AND EXISTS (SELECT 1 FROM books WHERE series_id = series.id AND gone IS NULL)",
-            )?
-            .query_row(params![library, collection], |r| r.get(0))?;
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT id, path, name,
-                    (SELECT COUNT(*) FROM books WHERE series_id = series.id AND gone IS NULL) AS n
-             FROM series WHERE library = ?1 AND collection = ?2 AND n > 0
-             ORDER BY name COLLATE natsort, path COLLATE natsort LIMIT ?3 OFFSET ?4",
-        )?;
-        let rows = stmt.query_map(
-            params![library, collection, limit as i64, offset as i64],
-            |r| {
-                Ok((
-                    Series {
-                        id: r.get(0)?,
-                        path: r.get(1)?,
-                        name: r.get(2)?,
-                    },
-                    r.get(3)?,
-                ))
-            },
-        )?;
-        Ok((rows.collect::<Result<_, _>>()?, total as usize))
-    }
-
     pub fn series_by_id(&self, id: i64) -> Result<Option<Series>, Error> {
         self.conn
             .prepare_cached("SELECT id, path, name FROM series WHERE id = ?1")?

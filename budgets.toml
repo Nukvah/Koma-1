@@ -2,11 +2,11 @@
 # on every pull request. A budget that is exceeded fails CI.
 #
 # What matters, in order (DIRECTION.md): the speed of the UI and of every
-# interaction, then memory, then size. These budgets are the server's: its
-# image, its memory, its latency and the worker's use of the CPUs. There is no
-# budget on the size of the UI (CSS, JavaScript, pages) and there will not be
-# one. The UI's speed in a browser at 2560 x 1440 is measured on every pull
-# request and shown (xtask/speed/speed.cjs).
+# interaction, then memory, then size. These budgets are the server's (its
+# image, its memory, its latency and the worker's use of the CPUs) and the
+# UI's speed in a browser at 2560 x 1440 ([speed], xtask/speed/speed.cjs).
+# There is no budget on the size of the UI (CSS, JavaScript, pages) and there
+# will not be one.
 #
 # A budget protects speed; it does not block a feature. A pull request may
 # raise a number here if its description says why, in a line starting with
@@ -32,3 +32,16 @@ cold_start_ms = 200   # process start to first successful health check (median o
 # time). Indexing, and each book's last pages, run on fewer threads. Pages a
 # minute, at 2 CPUs and at all of them, are shown alongside.
 busy_min = 0.75
+
+[speed]
+# The UI in a real browser (Chromium) at 2560 x 1440, on the speed run's
+# made-up library (xtask/speed/speed.cjs), every screen: each number it
+# prints is held to its kind's budget, in ms. Set from the numbers CI saw on
+# GitHub's runners (x86_64 and ARM64) over the last waves of the UI rebuild,
+# with room for a slow runner; the typical number is in each comment.
+first_byte_ms = 50    # a page's first byte, opened cold (about 20)
+paint_ms = 500        # a page opened cold, painted: fonts, covers (first paint about 140, largest 170)
+screen_ms = 400       # a click to the next screen painted, or a screen opened (about 50 to 120)
+key_ms = 100          # a key to its result in place: the search panel, a sheet, a page turn (about 5 to 10)
+typed_ms = 400        # typing to its results in place (about 130; Move waits 220 for typing to stop)
+interaction_ms = 200  # the slowest interaction the browser saw, input to next paint (Event Timing; 0 so far)

@@ -22,12 +22,14 @@ use report::Report;
 
 const USAGE: &str = "\
 Usage: cargo xtask budgets --image <tag>
-       cargo xtask fixtures <dir>
+       cargo xtask fixtures <dir> [--speed]
 
   --image <tag>   Check every budget against this locally built image
                   (needs Docker; build it with: docker build -t koma:dev .)
 
-fixtures writes a made-up library of CBZ and CB7 files for testing and trying koma.
+fixtures writes a made-up library of CBZ and CB7 files for testing and trying koma;
+with --speed, the library the browser speed run reads (it adds a collection, an
+EPUB and a cosplay set).
 ";
 
 fn main() -> ExitCode {

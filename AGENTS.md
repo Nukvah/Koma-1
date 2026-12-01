@@ -11,7 +11,8 @@ order: desktop QHD (2560 × 1440), tablet (1600 × 2560), phone (1216 × 2640).
 
 ## The UI
 
-The UI is being rebuilt from the ground up ([docs/GOALS.md](docs/GOALS.md)). Design it to be good to use on the
+The UI was rebuilt from the ground up ([docs/ui-progress.md](docs/ui-progress.md)), to the design pages in
+[docs/UI/](docs/UI/README.md). Design it to be good to use on the
 devices above; there is **no size limit** on CSS, JavaScript or pages, and no rule against frameworks, fonts, icons
 or motion. Judge a choice by how fast the UI answers (measured in a browser on every pull request) and how well it
 works, never by its size. The prototype's UI and its design pages ([docs/prototype/](docs/prototype/README.md)) were
@@ -35,12 +36,12 @@ built under old size rules: use them for what they show works, not as constraint
 - Writes to the stored books from `koma serve` or from outside Koma-1, or any write that skips the journal.
 - Scrapers or downloaders of other sites; recommendations and social features.
 
-## Server budgets (CI-enforced)
+## Budgets (CI-enforced)
 
-[budgets.toml](budgets.toml) holds the server's budgets — image size, idle RAM, time to first byte, cold start, the
-worker's use of its CPUs — checked by `cargo xtask budgets` on every pull request in a container capped at 2 CPUs and
+[budgets.toml](budgets.toml) holds the budgets — image size, idle RAM, time to first byte, cold start, the worker's use
+of its CPUs, and the UI's speed in a browser, every screen — checked by `cargo xtask budgets` on every pull request in a container capped at 2 CPUs and
 1 GB (the floor, not the machine to tune for). Raise one only with a `Budget change:` line in the pull request saying
-why. The UI has no size budget; its speed in a browser is measured and shown in the same report.
+why. The UI has no size budget. Every theme's text contrast is checked on the real pages in the same run (WCAG AA).
 
 ## Commands
 

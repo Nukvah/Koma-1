@@ -333,9 +333,7 @@ async fn each_library_has_its_page() {
         // The stylesheets, at the URL every page names, cached for good.
         let ui_css = koma::ui::assets::css_url();
         assert!(home.contains(&format!("<link rel=\"stylesheet\" href=\"{ui_css}\">")));
-        assert_eq!(get(addr, ui_css).0, 200);
-        let css_url = koma::html::css_url();
-        let (status, css) = get(addr, css_url);
+        let (status, css) = get(addr, ui_css);
         assert_eq!(status, 200);
         assert!(css.contains("content-type: text/css"));
         assert!(css.contains("cache-control: public, max-age=31536000, immutable"));

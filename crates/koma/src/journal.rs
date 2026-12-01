@@ -300,14 +300,6 @@ impl Catalog {
         stmt.query_map([op], entry_row)?.collect()
     }
 
-    /// The last lines of the journal, newest first.
-    pub fn journal_recent(&self, limit: usize) -> Result<Vec<Entry>, Error> {
-        let mut stmt = self
-            .conn
-            .prepare_cached(&format!("{ENTRY} ORDER BY seq DESC LIMIT ?1"))?;
-        stmt.query_map([limit as i64], entry_row)?.collect()
-    }
-
     // Moving.
 
     /// A book whose file (or photo folder) the worker moved to `to`: it

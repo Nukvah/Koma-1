@@ -10,7 +10,10 @@ layout and wider grids. Where a screen was interactive in the design (theme pick
 Appearance), it is shown here in its first state.
 
 **Fonts:** Inter Tight (interface), Literata (EPUB text) and JetBrains Mono (paths and file names), all under the SIL
-Open Font License, to be bundled with Koma-1. These pages load them from Google Fonts until then.
+Open Font License, bundled with Koma-1. These design pages load them from Google Fonts.
+
+Every screen here is built (milestone U, [../ui-progress.md](../ui-progress.md)); where the built screen differs from
+its drawing, the reason is in that file's decisions.
 
 The four directions considered for the library are kept for reference: `Main.html` (A · Ink & Paper),
 `Afterglow.html` (B, chosen), `FlightDeck.html` (C, an update of the prototype's flight deck) and `Bento.html`
@@ -173,7 +176,9 @@ Covers as a tilted mosaic on the left, the form on the right (stacked on a phone
 ## Empty and error states
 One card per state: where it appears, an icon in a tone (blue nothing yet · green all done · amber retry · red wrong or not allowed), a plain title, one or two sentences, and the next step. Drawn: empty library, search with no match, empty filter, a page that failed to load, a damaged volume, server unreachable, not allowed, not found, empty trash, no jobs running, fix-up queue clear, quiet upload log.
 
-## New compared to the current code
+## New compared to the prototype
+
+Built in the UI rebuild, on top of what the prototype's server already did:
 
 - Recent searches in the search sidebar (kept per account).
 - Pause on an upload in progress.
@@ -181,7 +186,21 @@ One card per state: where it appears, an icon in a tone (blue nothing yet · gre
 - The list of series with their own reader settings, with Reset, on the Reading page (the reader already keeps them).
 - Colour themes and the theme picker.
 
+## Contrast
+
+Every theme's text is checked on the real pages, at a desktop's and a phone's size, to WCAG AA (4.5:1, 3:1 for large
+text), on every pull request (`xtask/speed/contrast.cjs`). The check made Paper's status colours darker than first
+drawn:
+
+| Paper | text | on |
+|---|---|---|
+| success | `#18754C` | `#DCF1E5` |
+| warning | `#855800` | `#F6EBC9` |
+| danger | `#B23426` | `#F8DEDA` |
+
+and the accent's lighter shade (links in search, the primary button's hover) is the accent mixed with the text colour,
+not with white: the same on the dark themes, darker on Paper.
+
 ## Still to decide
 
-- Check every theme's text and accent contrast on the real components.
 - Tablet layouts (1600 × 2560) beyond what the fluid pages already do.

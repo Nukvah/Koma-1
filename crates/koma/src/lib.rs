@@ -32,7 +32,6 @@ pub mod naming;
 pub mod natsort;
 pub mod organise;
 pub mod pack;
-pub mod pages;
 pub mod password;
 pub mod rename;
 pub mod scan;

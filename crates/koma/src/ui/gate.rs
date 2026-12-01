@@ -4,7 +4,7 @@
 //!
 //! The covers are coloured tiles, not the library's: nothing in a library
 //! shows before signing in. The forms keep the prototype's fields and the
-//! passkey script's hooks (`assets/account/account.js`).
+//! passkey script's hooks (`assets/ui/account.js`).
 
 use maud::{Markup, html};
 
@@ -30,7 +30,7 @@ fn gate(title: &str, script: bool, main: Markup) -> String {
         follow: false,
         head: html! {
             @if script {
-                script defer src=(crate::pages::account_js_url()) {}
+                script defer src=(crate::ui::assets::account_js_url()) {}
             }
         },
         body: html! {
@@ -327,7 +327,7 @@ mod tests {
         ] {
             assert!(p.contains(hook), "{hook}: {p}");
         }
-        assert!(p.contains(crate::pages::account_js_url()));
+        assert!(p.contains(crate::ui::assets::account_js_url()));
         assert!(!signin(None, "", "/").contains("role=\"alert\">T"));
     }
 
