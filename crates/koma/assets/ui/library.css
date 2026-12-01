@@ -320,7 +320,8 @@
 }
 .pile-head .grow { flex: 1 1 320px; min-width: 0; }
 .pile-head h1 { margin: 0; font-size: 40px; font-weight: 700; letter-spacing: -0.035em; line-height: 1.1; }
-.pile-head .row { display: flex; flex-wrap: wrap; gap: 10px; }
+/* Never wider than the card, so a long Read on is cut inside it. */
+.pile-head .row { display: flex; flex-wrap: wrap; gap: 10px; min-width: 0; max-width: 100%; }
 .lib-title h2 { margin: 0; font-size: 22px; font-weight: 700; }
 .side-sub { height: 36px; color: color-mix(in srgb, var(--text) 80%, var(--dim)); }
 
