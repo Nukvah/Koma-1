@@ -216,9 +216,18 @@ serving never resizes or transcodes (`koma::variants`):
   stay WebP and JPEG: at 240 wide AVIF saves little. Its
   script turns pages with the format the browser chose for the first page:
   AVIF if it took AVIF, else WebP where the browser can, else JPEG.
-- Pages are decoded in pure Rust (`image`: JPEG, PNG, WebP, GIF's first frame,
-  BMP) and resized with Lanczos3 (`fast_image_resize`). AVIF and JPEG XL pages
-  get no variants yet; they are served as they are.
+- Pages are decoded in Rust (`image`: JPEG, PNG, WebP, GIF's first frame,
+  BMP; `avif-decode` on rav1d, a Rust port of dav1d: AVIF, 8 to 12 bits,
+  gray, alpha) and resized with Lanczos3 (`fast_image_resize`). An AVIF
+  page's size is read from its AV1 sequence header (`avif-parse`) before
+  anything is decoded; its `irot` and `imir` boxes are not applied. rav1d
+  builds its assembly on x86_64 with `nasm`, tests included, so `nasm` is
+  needed to build at all there. JPEG XL pages get no variants yet; they are
+  served as they are.
+- Catalogue schema 23 forgets the AVIF pages the worker had given up on
+  (`variant_pages.error` "no variants for AVIF pages") and the covers left
+  without a colour, so the next pass makes them; pages done under other
+  formats are not redone (no new `variants::VERSION`).
 - EXIF orientation is applied, so variants have none; transparency is
   flattened onto white. A page whose every pixel has its channels within 8 of
   each other is neutral gray and is encoded as 8-bit gray; a tinted page

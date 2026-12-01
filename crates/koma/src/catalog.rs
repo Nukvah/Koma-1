@@ -14,7 +14,7 @@ pub use crate::archive::size::Size;
 
 pub use rusqlite::Error;
 
-const SCHEMA_VERSION: i64 = 22;
+const SCHEMA_VERSION: i64 = 23;
 
 /// A job claimed this many times without finishing is given up: the worker
 /// died on it each time (crash, out of memory), so it would only die again.
@@ -369,6 +369,15 @@ const COVER_COLOURS: &str = "CREATE TABLE IF NOT EXISTS cover_colours (
     colour    TEXT                    -- #rrggbb; NULL: the page could not be read
 ) WITHOUT ROWID;";
 
+/// Schema 22 to 23: AVIF pages are decoded now (crate::variants). Those
+/// the worker gave up on as a format it could not read get their variants
+/// on its next pass, and covers left without a colour are tried again,
+/// from those variants. The error is `variants::Error::Unsupported("AVIF")`
+/// as stored.
+const MIGRATE_22_TO_23: &str =
+    "DELETE FROM variant_pages WHERE error = 'no variants for AVIF pages';
+     DELETE FROM cover_colours WHERE colour IS NULL;";
+
 /// Schema 19 to 20 (M9, wave 2c-2): every library a row, its settings and
 /// its owner, an account id (NULL: shared). The worker makes the rows
 /// (`Catalog::ensure_libraries`); until then a library with none is read
@@ -719,7 +728,7 @@ impl Catalog {
         match version {
             // From 7 on the catalogue is upgraded in place, one step at a
             // time: remaking page variants is too costly to start over.
-            7..=21 => {
+            7..=22 => {
                 let mut steps = String::new();
                 if version == 7 {
                     steps.push_str(&migrate_7_to_8());
@@ -810,6 +819,9 @@ impl Catalog {
                 steps.push_str(NAMING);
                 steps.push_str(META);
                 steps.push_str(COVER_COLOURS);
+                if version <= 22 {
+                    steps.push_str(MIGRATE_22_TO_23);
+                }
                 self.conn.execute_batch(&format!(
                     "BEGIN; {steps} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 ))?;

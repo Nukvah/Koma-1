@@ -449,11 +449,10 @@ then change how libraries and names are kept, one at a time.
 - jpegli's JPEGs decode right with `image`; version 1 ones (from
   `jpeg-encoder`) did not in colour (see above). Test pages are still made
   with `jpeg-encoder` (a dev-dependency).
-- The converter needs to decode AVIF pages (to check each written page, and
-  to make variants of converted books later). Nothing in the tree decodes
-  AVIF yet (`variants::decode` returns `Unsupported("AVIF")`). Candidates:
-  `rav1d` (pure-Rust port of dav1d, BSD-2-Clause) or `zenavif`. Check the
-  image budget (40 MiB) and `cargo deny check`.
+- The converter needs to decode AVIF pages (to check each written page).
+  Done ahead of wave 3: `variants::decode` reads AVIF through `avif-decode`
+  on `rav1d` (BSD; `zenavif` is AGPL), so AVIF pages get page copies,
+  thumbnails and a cover colour; schema 23 retries those given up on.
 - Lossless preset: `koma-webp` has lossy encoding only; add a lossless
   function there (libwebp's `WebPEncodeLosslessRGB`).
 - A converted book is a new file with new page hashes: write it to a
