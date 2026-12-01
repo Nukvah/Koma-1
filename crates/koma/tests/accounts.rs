@@ -825,12 +825,17 @@ async fn libraries_are_made_in_the_ui_and_removed_when_empty() {
         assert_eq!(r.status, 303, "{}", r.body);
         let mine = r.header("location").unwrap();
         assert_eq!(mine, "/l/~mirelle%2FSketchbooks");
-        // Empty: whoever may add to it is led to add files.
+        // Empty: the library page, with a way to add files (no bounce to
+        // the add page, whose back link leads here).
         let r = get("mirelle", &mine);
-        assert_eq!(
-            (r.status, r.header("location").as_deref()),
-            (303, Some("/add?l=~mirelle%2FSketchbooks"))
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert!(r.body.contains("Nothing here yet"), "{}", r.body);
+        assert!(
+            r.body.contains("href=\"/add?l=~mirelle%2FSketchbooks\""),
+            "{}",
+            r.body
         );
+        assert_eq!(get("mirelle", "/").status, 200);
         assert_eq!(get("bram", &mine).status, 404);
         // Its type from its name when none is chosen.
         let r = post("mirelle", "/libraries/new", "name=Night+Cosplay&kind=");
@@ -884,10 +889,30 @@ async fn libraries_are_made_in_the_ui_and_removed_when_empty() {
             404,
             "not seen"
         );
+        // Not without the question answered: back to it, nothing done.
         let r = post("bram", "/libraries/remove", "folder=~bram%2FManga");
+        assert_eq!(
+            r.header("location").as_deref(),
+            Some("/libraries?l=~bram%2FManga")
+        );
+        assert_eq!(get("bram", "/l/~bram%2FManga").status, 200, "still there");
+        let page = get("bram", "/libraries?l=~bram%2FManga").body;
+        assert!(
+            page.contains("Delete library…") && page.contains("It is empty."),
+            "{page}"
+        );
+        let r = post(
+            "bram",
+            "/libraries/remove",
+            "folder=~bram%2FManga&confirm=yes",
+        );
         assert_eq!(r.status, 303);
         assert_eq!(get("bram", "/l/~bram%2FManga").status, 404);
-        assert_eq!(get("mirelle", "/l/Manga").status, 303, "empty: add files");
+        assert_eq!(
+            get("mirelle", "/l/Manga").status,
+            200,
+            "empty: its page, with Add files"
+        );
     })
     .await
     .unwrap();

@@ -227,7 +227,12 @@ adds them to the browser speed run (`xtask/speed/speed.cjs`).
   a list on a larger screen too). Each page has its own address:
   `/account`, `/appearance`, `/reading`, `/libraries`, `/users`, `/jobs`,
   `/trash`, `/uploads`, `/takeout`. A user's menu has "Your libraries"
-  (Libraries, Jobs, Trash, Uploads); a guest's only the You pages.
+  (Libraries, Jobs, Trash, Uploads); a guest's only the You pages. The
+  account menu under the avatar lists the same groups and pages.
+- **Deleting a library**: "Delete library…" on its Libraries editor, asked
+  first in a panel saying how much goes. Its series go to the trash for the
+  keep time and the library goes from the list, in one change (`drop`) that
+  Jobs can undo, settings and all; nothing is erased then.
 - **Reading defaults** (wave 5-1): mode, fit and background kept on the
   account (`mode`, `fit`, `bg`, without a series) for any series without
   its own; direction stays the library's. With the script a choice is

@@ -779,7 +779,10 @@ pub async fn libraries_page(
 ) -> Result<Response, Failure> {
     let open = query_value(q.as_deref(), "l");
     let done = match query_value(q.as_deref(), "done").as_deref() {
-        Some("removed") => Some("The library is removed."),
+        Some("removed") => Some("The library is deleted."),
+        Some("deleted") => Some(
+            "The library is deleted. Its series are in the Trash, where you can restore them; Jobs can undo it all.",
+        ),
         _ => None,
     };
     settings_with(&state, &me, open.as_deref(), done, None, StatusCode::OK).await
@@ -807,6 +810,7 @@ async fn settings_with(
         other => other?,
     };
     let libraries = visible(&all, me);
+    let trash_days = state.accounts(|a| Ok(a.trash_days()?)).await?;
     let queued: Vec<String> = state
         .accounts(move |a| Ok(a.changes_after(applied)?))
         .await?
@@ -848,6 +852,7 @@ async fn settings_with(
         open,
         done,
         error,
+        trash_days,
     });
     let head = html! { script defer src=(crate::ui::assets::account_js_url()) {} };
     let html = settings_page_with(state, me, &all, Here::Libraries, head, main).await?;
@@ -1058,8 +1063,10 @@ pub async fn new_library(
     }
 }
 
-/// `POST /libraries/remove`: folder. Only an empty one, by whoever may
-/// organise it; queued.
+/// `POST /libraries/remove`: folder, and `confirm=yes` once the page has
+/// asked. Deletes a library, by whoever may organise it; queued. Its series
+/// go to the trash for the keep time and its row goes, all in one change
+/// that Jobs can undo; nothing is erased now.
 pub async fn remove_library(
     State(state): State<AppState>,
     Extension(me): Extension<Viewer>,
@@ -1075,20 +1082,19 @@ pub async fn remove_library(
     if !may_edit(&me, library) {
         return Err(crate::curate::refuse(&me));
     }
-    if library.series > 0 {
-        return settings_with(
-            &state,
-            &me,
-            Some(&folder),
-            None,
-            Some("Only an empty library can be removed: move or delete its series first."),
-            StatusCode::CONFLICT,
-        )
-        .await;
+    if field(&f, "confirm") != "yes" {
+        // Asked from the page only: without a script or the question seen,
+        // back to the library, nothing done.
+        let url = format!(
+            "/libraries?l={}",
+            crate::libraries::encode_path_part(&folder)
+        );
+        return Ok(see_other(&url));
     }
-    let title = format!("Remove the library {}", library.name);
-    let payload = serde_json::json!({ "action": "remove", "folder": folder });
-    let (op, done) = crate::curate::queue(&state, &me, "library", payload, title).await?;
+    let empty = library.series == 0;
+    let title = format!("Delete the library {}", library.name);
+    let payload = serde_json::json!({ "folder": folder });
+    let (op, done) = crate::curate::queue(&state, &me, "drop", payload, title).await?;
     match done {
         Some(s) if s.state == "failed" => {
             settings_with(
@@ -1101,7 +1107,8 @@ pub async fn remove_library(
             )
             .await
         }
-        Some(_) => Ok(see_other("/libraries?done=removed")),
+        Some(_) if empty => Ok(see_other("/libraries?done=removed")),
+        Some(_) => Ok(see_other("/libraries?done=deleted")),
         None => Ok(crate::curate::back_to("/jobs", op)),
     }
 }

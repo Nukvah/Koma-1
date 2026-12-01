@@ -71,7 +71,7 @@ impl Here {
     }
 
     /// The name in the menu: shorter than some titles.
-    fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Here::Uploads => "Uploads",
             h => h.title(),

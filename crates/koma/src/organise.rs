@@ -31,9 +31,9 @@ use crate::log;
 pub const TRASH: &str = ".koma-trash";
 
 /// Kinds of change.
-pub const KINDS: [&str; 15] = [
+pub const KINDS: [&str; 16] = [
     "move", "series", "merge", "trash", "restore", "erase", "empty", "details", "undo", "rename",
-    "tidy", "upload", "import", "library", "convert",
+    "tidy", "upload", "import", "library", "drop", "convert",
 ];
 
 /// Changes that can be undone.
@@ -50,6 +50,7 @@ pub fn undoable(kind: &str) -> bool {
             | "tidy"
             | "upload"
             | "import"
+            | "drop"
             | "convert"
     )
 }
@@ -724,6 +725,27 @@ impl Run<'_> {
                 self.catalog.trash_add(&restored, &books)?;
                 self.journal("trash", None, e.series, &e.to, &e.from, None)?;
             }
+            "library" => {
+                // A deleted library's row, back with its settings.
+                let s = |k: &str| data.get(k).and_then(Value::as_str).unwrap_or_default();
+                let kind = crate::libraries::Kind::parse(s("kind"))
+                    .unwrap_or(crate::libraries::Kind::Manga);
+                let settings = crate::libraries::Settings {
+                    folder: e.from.clone(),
+                    name: s("name").to_owned(),
+                    kind,
+                    direction: crate::libraries::Direction::from_code(s("dir"))
+                        .unwrap_or(kind.direction()),
+                    colour: crate::libraries::colour(s("colour"))
+                        .unwrap_or(crate::libraries::COLOURS[0]),
+                    widths: data
+                        .get("widths")
+                        .and_then(Value::as_u64)
+                        .map_or(crate::variants::ALL_WIDTHS, |w| w as u8),
+                    owner: data.get("owner").and_then(Value::as_i64),
+                };
+                self.catalog.restore_library_row(&settings)?;
+            }
             "edit" => {
                 if let (Some(b), Value::Object(before)) = (e.book, data) {
                     let edits: Vec<(String, String)> = before
@@ -786,6 +808,46 @@ impl Run<'_> {
             }
             other => return Err(Stop::Failed(format!("unknown library change: {other}"))),
         }
+        Ok(())
+    }
+
+    /// Deletes a library (`folder`): every series in it to the trash, as
+    /// [`Run::trash`] does, then its row, journaled with its settings so
+    /// that undo brings the library back as it was, series and all. Who may
+    /// was checked when it was queued. Taken up again after a stop, the
+    /// series trashed already are not looked for again.
+    fn drop_library(&mut self, p: &Value) -> Result<(), Stop> {
+        let folder = p.get("folder").and_then(Value::as_str).unwrap_or_default();
+        let Some(settings) = self.catalog.library_setting(folder)? else {
+            return Err(Stop::Failed(format!("there is no library {folder}")));
+        };
+        if folder.is_empty() {
+            return Err(Stop::Failed("the default library cannot be deleted".into()));
+        }
+        let series: Vec<i64> = self
+            .catalog
+            .series_in_library(folder)?
+            .into_iter()
+            .map(|(s, _)| s.id)
+            .collect();
+        let n = series.len();
+        self.trash(&json!({ "series": series }))?;
+        self.step("removing the library")?;
+        self.catalog.remove_library_row(folder)?;
+        let data = json!({
+            "name": settings.name,
+            "kind": settings.kind.as_str(),
+            "dir": settings.direction.code(),
+            "colour": settings.colour.0,
+            "widths": settings.widths,
+            "owner": settings.owner,
+        });
+        self.journal("library", None, None, folder, "", Some(data.to_string()))?;
+        self.note = match n {
+            0 => format!("{} deleted", settings.name),
+            1 => format!("{} deleted; its series is in the trash", settings.name),
+            n => format!("{} deleted; its {n} series are in the trash", settings.name),
+        };
         Ok(())
     }
 
@@ -1096,6 +1158,23 @@ fn can_undo(c: &Catalog, e: &Entry) -> Result<(), String> {
                 return Err(format!("{} is taken now", e.from));
             }
         }
+        // A deleted library: its place not taken by another one since.
+        "library" => {
+            let owner = e
+                .data
+                .as_deref()
+                .and_then(|d| serde_json::from_str::<Value>(d).ok())
+                .and_then(|d| d.get("owner").and_then(Value::as_i64));
+            if let Some(now) = c
+                .library_settings()
+                .map_err(|x| x.to_string())?
+                .into_iter()
+                .find(|l| l.folder == e.from)
+                && now.owner != owner
+            {
+                return Err(format!("{} is taken now", e.from));
+            }
+        }
         "erase" => return Err("it was erased for good".into()),
         // A converted book: its original still kept, and the book still
         // the file the conversion made.
@@ -1162,6 +1241,7 @@ fn run_op(library: &Path, data: &Path, catalog: &mut Catalog, accounts: &Account
             "upload" => run.upload(&p),
             "import" => run.import(&p),
             "library" => run.library(&p),
+            "drop" => run.drop_library(&p),
             other => Err(Stop::Failed(format!("unknown change: {other}"))),
         }
     })();

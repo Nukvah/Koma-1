@@ -111,7 +111,7 @@ Every theme sets the same eight custom properties; one `[data-theme]` on `<html>
 
 Same in every theme: library colours, cover colours, the hero banner (tinted by its cover), the manga reader's page background (black / dim / paper) and the EPUB page colours (night / dim / sepia / paper).
 
-**Picker:** in the user menu under the account row — "Theme" heading, a "Follow system" checkbox, a 3×2 grid of theme tiles (mini preview + name, selected one ringed in the accent), then Account and devices, Users and libraries, Sign out. Also as its own page (Settings › Appearance).
+**Picker:** in the user menu under the account row — "Theme" heading, a "Follow system" checkbox, a 3×2 grid of theme tiles (mini preview + name, selected one ringed in the accent), then the settings pages grouped as the Settings menu groups them (You: Account and devices, Appearance, Reading; Admin, or Your libraries for a user: Libraries, Users and roles, Jobs, Trash, Uploads), then Sign out. Also as its own page (Settings › Appearance).
 
 ## Library (B)
 Sidebar (Library / Recent / Ingest, libraries with colour dots and counts, ingest status card); search with `/`; hero banner tinted by the cover colour with Read on (R); "Also reading" cards with progress; toolbar with filter pills, sort, grid/table switch; cover grid with bottom progress strip, NEW/READ tags, finished covers dimmed; collections as stacked covers.
