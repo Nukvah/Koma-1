@@ -595,7 +595,7 @@ pub fn workers() -> usize {
 /// What making a page in flight may cost in memory: twice its decoded
 /// pixels (the decoded page, and the resized copy and encoder buffers next
 /// to it). A page of unknown size counts as the largest allowed.
-fn page_cost(pixels: Option<u64>, limits: &Limits) -> u64 {
+pub(crate) fn page_cost(pixels: Option<u64>, limits: &Limits) -> u64 {
     pixels.unwrap_or(limits.max_pixels).saturating_mul(3 * 2)
 }
 
@@ -603,7 +603,7 @@ fn page_cost(pixels: Option<u64>, limits: &Limits) -> u64 {
 /// may use (its cgroup's limit, else the machine's memory), so the
 /// catalogue, the page cache and `koma serve` keep the rest. One page always
 /// runs, whatever it costs.
-fn memory_budget() -> u64 {
+pub(crate) fn memory_budget() -> u64 {
     let limit = [
         "/sys/fs/cgroup/memory.max",
         "/sys/fs/cgroup/memory/memory.limit_in_bytes",
@@ -788,7 +788,14 @@ pub fn run_job(
                     .store_variants(hash, VERSION, (FORMATS, widths), &rows, None)
                     .map_err(ScanError::from),
                 Made::Done(Err(e)) => {
-                    if !matches!(e, Error::Unsupported(_)) {
+                    if matches!(e, Error::Unsupported(_)) {
+                        // Not a failure, but said once: the page is
+                        // served as it is.
+                        log::info(
+                            "variants: page served as it is",
+                            &[("path", &task.place.book_path), ("why", &e.to_string())],
+                        );
+                    } else {
                         log::error(
                             "variants: page left as it is",
                             &[("path", &task.place.book_path), ("error", &e.to_string())],
@@ -801,7 +808,14 @@ pub fn run_job(
                 }
             };
             match stored {
-                Ok(()) => done += 1,
+                Ok(()) => {
+                    done += 1;
+                    // The worker got past it: earlier deaths were not this
+                    // book's last page's doing.
+                    if let Err(e) = catalog.job_progressed(catalog::JobKind::Variants, rel) {
+                        failed = Some(e.into());
+                    }
+                }
                 Err(e) => failed = Some(e),
             }
         }
@@ -1017,6 +1031,35 @@ fn add_thumb(
     }
     catalog.add_variants(hash, &rows)?;
     Ok(())
+}
+
+/// Makes pages whose copies failed wanted again: on a schedule (after 1,
+/// 2, 4 and 8 days), and every one when the admin asked (Jobs, “Try failed
+/// pages again”, since the worker last looked). Returns how many.
+pub fn retry_failed(data: &Path, catalog: &Catalog) -> Result<usize, catalog::Error> {
+    const DONE: &str = "variants-retried";
+    let asked: Option<i64> = crate::accounts::Accounts::open_read_only(&data.join("accounts.db"))
+        .ok()
+        .flatten()
+        .and_then(|a| {
+            a.setting(crate::convert::settings::RETRY_COPIES)
+                .ok()
+                .flatten()
+        })
+        .and_then(|v| v.parse().ok());
+    let seen: Option<i64> = catalog.meta_value(DONE)?.and_then(|v| v.parse().ok());
+    let all = asked.is_some_and(|a| seen.is_none_or(|s| a > s));
+    let n = catalog.retry_failed_pages(crate::accounts::now(), all)?;
+    if let (true, Some(a)) = (all, asked) {
+        catalog.set_meta_value(DONE, &a.to_string())?;
+    }
+    if n > 0 {
+        log::info(
+            "variants: trying failed pages again",
+            &[("pages", &n.to_string())],
+        );
+    }
+    Ok(n)
 }
 
 /// After the worker died on a book's variants job each time: the page it

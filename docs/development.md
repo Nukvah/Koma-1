@@ -7,7 +7,7 @@
 | `crates/koma` | The `koma` binary and its library: CLI, server, archives, catalogue, scan |
 | `crates/koma-fixtures` | Made-up test material: PNG pages, zip and 7z writers, a test library |
 | `crates/koma-jpegli` | JPEG encoding: one safe function over jpegli (C++, built with CMake), no `unsafe` of its own |
-| `crates/koma-webp` | Lossy WebP encoding: one safe function over libwebp, the only crate allowed `unsafe` |
+| `crates/koma-webp` | WebP encoding, lossy (page copies) and lossless (the Lossless preset): safe functions over libwebp, the only crate allowed `unsafe` |
 | `fuzz` | Fuzz targets for every parser of hostile input (nightly, own lock file) |
 | `xtask` | Project tasks: `cargo xtask budgets`, `cargo xtask fixtures`; the browser checks in `xtask/speed` |
 | `budgets.toml` | The budgets: image, memory, latency, worker, and the UI's speed |
@@ -224,6 +224,11 @@ serving never resizes or transcodes (`koma::variants`):
   builds its assembly on x86_64 with `nasm`, tests included, so `nasm` is
   needed to build at all there. JPEG XL pages get no variants yet; they are
   served as they are.
+- Page copies that failed are tried again after 1, 2, 4 and 8 days
+  (`variant_failures`, catalogue schema 24), or at once from Jobs' "Try
+  failed pages again"; Jobs shows how many are made, waiting and failed.
+- The book converter (M9 wave 3, `convert.rs`) is described in
+  [prototype/m9-progress.md](prototype/m9-progress.md#the-converter-as-built).
 - Catalogue schema 23 forgets the AVIF pages the worker had given up on
   (`variant_pages.error` "no variants for AVIF pages") and the covers left
   without a colour, so the next pass makes them; pages done under other
@@ -326,7 +331,9 @@ parameter into an ORDER BY or a join is planned again at every call.
   `scan::run_jobs` works through the queue. Each job is one transaction, so
   a killed worker leaves the catalogue as it was. On start, jobs left running
   are queued again; a job claimed three times without finishing is given up
-  and recorded as an error. `tests/kill.rs` kills `koma worker` with SIGKILL
+  and recorded as an error. A job that made progress before it was killed
+  has its count reset, and one that failed on a disk error is put back
+  without counting (the worker looks again in five minutes). `tests/kill.rs` kills `koma worker` with SIGKILL
   partway through indexing and checks that a restart reads only what was not
   stored yet and gets every page back byte for byte. A lock file (`<data>/worker.lock`) keeps a second
   worker or scan out.

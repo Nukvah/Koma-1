@@ -87,7 +87,7 @@
 .st-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
 .st-three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .st-three .st-card { border-radius: var(--r-card-l); padding: 16px; gap: 6px; }
-.st-line { flex-direction: row; align-items: center; gap: 16px; flex-wrap: wrap; }
+.st-line { display: flex; flex-direction: row; align-items: center; gap: 16px; flex-wrap: wrap; }
 .st-line p { margin: 2px 0 0; }
 .st-stack { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 .small { font-size: 13px; }
@@ -357,6 +357,17 @@ form.st-seg > button { flex: none; }
 .st-facts { display: grid; grid-template-columns: auto 1fr; gap: 8px 20px; margin: 0; font-size: 14px; }
 .st-facts dt { color: var(--dim); }
 .st-facts dd { margin: 0; }
+/* The converter's night window, and why page copies failed. */
+.st-acts select {
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg), var(--surface) 30%);
+  color: var(--text);
+  font-size: 14px;
+}
+.st-reasons { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
 
 /* A small panel over the page: a new library, emptying the trash. */
 .st-pop {

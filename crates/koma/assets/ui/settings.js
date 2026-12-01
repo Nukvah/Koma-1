@@ -20,6 +20,9 @@ for (const f of document.querySelectorAll('form[data-auto]')) {
   f.addEventListener('change', () => f.requestSubmit());
 }
 
+// The converter's night window is in the browser's time: its offset.
+for (const tz of document.querySelectorAll('input[data-tz]')) tz.value = new Date().getTimezoneOffset();
+
 // Jobs, live: one event stream; a job's bar and count move in place, and
 // the page is read again when a job starts, stops or finishes.
 const jobs = document.querySelector('[data-jobs]');
@@ -42,7 +45,8 @@ if (jobs && window.EventSource) {
       bar.setAttribute('aria-valuenow', pct);
     }
     const text = el.querySelector('[data-text]');
-    if (text && j.total > 0) text.textContent = `${j.done} of ${j.total}`;
+    if (text && 'pages' in text.dataset) text.textContent = `${j.done} of ${j.total} pages · ${j.message}`;
+    else if (text && j.total > 0) text.textContent = `${j.done} of ${j.total}`;
   };
   addEventListener('pagehide', () => events.close());
 }

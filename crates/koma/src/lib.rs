@@ -14,6 +14,7 @@ pub mod blobs;
 pub mod catalog;
 pub mod cli;
 pub mod colour;
+pub mod convert;
 pub mod curate;
 pub mod download;
 pub mod drops;
@@ -30,6 +31,7 @@ pub mod meta;
 pub mod names;
 pub mod naming;
 pub mod natsort;
+pub mod optimise;
 pub mod organise;
 pub mod pack;
 pub mod password;
@@ -558,6 +560,13 @@ const TICK: Duration = Duration::from_millis(250);
 /// How often the trash is checked for things past their keep time.
 const EXPIRE_EVERY: Duration = Duration::from_secs(60);
 
+/// How often the idle worker looks whether conversions may run (the night
+/// window opened, Run now was pressed).
+const CONVERT_LOOK: Duration = Duration::from_secs(5);
+
+/// How long after its jobs failed (a disk error) the worker tries them again.
+const RETRY_AFTER: Duration = Duration::from_secs(300);
+
 /// What the worker looks at between jobs and while idle: library settings
 /// and changes queued in the UI, and now and then the trash's keep time.
 /// Returns whether a setting or a change was applied, so that the jobs
@@ -572,6 +581,7 @@ fn tick(
     if expired.get().elapsed() >= EXPIRE_EVERY {
         expired.set(std::time::Instant::now());
         organise::expire_trash(&paths.data, catalog);
+        convert::expire(&paths.data, catalog);
     }
     settings || changes
 }
@@ -801,20 +811,34 @@ fn worker(paths: cli::Paths) -> ExitCode {
             }
             stop_seen.get()
         };
-        // A failed scan is logged; the worker still carries out changes.
-        let _ = pass(&paths, &mut catalog, scan::Check::Files, &should_stop);
+        // A failed scan is logged; the worker still carries out changes,
+        // and tries the queue again later.
+        let first = pass(&paths, &mut catalog, scan::Check::Files, &should_stop);
         if should_stop() {
             return;
         }
         log::info("worker: idle", &[]);
+        // After jobs failed (a disk error), the queue is tried again a
+        // little later, not only at the next start.
+        let mut retry_at = first
+            .is_err()
+            .then(|| std::time::Instant::now() + RETRY_AFTER);
+        let mut looked_at_conversions = std::time::Instant::now();
         // A look for settings and changes from the UI every quarter second;
         // what they call for (an upload's page copies, a library's new
-        // widths) is made at once.
+        // widths) is made at once. Conversions waiting for the night
+        // window, or for Run now, are looked at every few seconds.
         loop {
             match stopped.recv_timeout(TICK) {
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                     let applied = tick(&paths, &mut catalog, &expired);
-                    if applied | applied_meanwhile.replace(false) {
+                    let retry = retry_at.is_some_and(|at| std::time::Instant::now() >= at);
+                    let convert = looked_at_conversions.elapsed() >= CONVERT_LOOK && {
+                        looked_at_conversions = std::time::Instant::now();
+                        convert::due(&paths.data, &catalog)
+                    };
+                    if applied | applied_meanwhile.replace(false) | retry | convert {
+                        retry_at = None;
                         let mut report = scan::ScanReport::default();
                         let ran = scan::run_jobs(
                             &paths.library,
@@ -824,7 +848,11 @@ fn worker(paths: cli::Paths) -> ExitCode {
                             &should_stop,
                         );
                         if let Err(e) = ran {
-                            log::error("worker: jobs failed", &[("error", &e.to_string())]);
+                            log::error(
+                                "worker: jobs failed; trying again in five minutes",
+                                &[("error", &e.to_string())],
+                            );
+                            retry_at = Some(std::time::Instant::now() + RETRY_AFTER);
                         } else if report.variant_pages > 0 || report.indexed > 0 {
                             log::info(
                                 "worker: jobs done",

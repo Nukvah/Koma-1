@@ -30,8 +30,8 @@ Each wave is a few small pull requests, each green before the next starts.
 | 2F-1 | Owner's corrections: full-width pages (more covers a row), the sign-in centered; an email as a name (what comes before the @); a library's type from its name as typed, and a Books type; an empty library leads to add files; the libraries above the go menu | done |
 | 2F-2 | The reader: no stray frame on the thumbnails, thumbnails before the small copies are made, the mouse wheel turns pages | done |
 | 2F-3 | Cosplay: names `[Photographer] Cosplayer - Set - Variant`, a set's variants found from the names of its files; cosplay libraries counted in cosplayers, sets and variants | done |
-| 3a | Presets and the book converter, with kept originals and Undo | to do |
-| 3b | Auto-convert new uploads; a night window with Run now | to do |
+| 3a | Presets and the book converter, with kept originals and Undo | done (see [The converter as built](#the-converter-as-built)) |
+| 3b | Auto-convert new uploads; a night window with Run now | done |
 | 4a | The optimize sheet: per series, collection, selection or library; estimates per preset from sample pages; a before-and-after compare | to do |
 | 4b | The storage page; README, roadmap and docs | to do |
 
@@ -459,3 +459,60 @@ then change how libraries and names are kept, one at a time.
   temporary file, check every page, store it as a blob and point the book at
   it through the journal, so it keeps its id and progress; the old blob is
   the kept original (see [Managed storage](#managed-storage)).
+
+## The converter as built
+
+Waves 3a and 3b, in one pull request. The code is `convert.rs` (the
+worker's side) and `optimise.rs` (the pages and settings in `koma serve`).
+
+- **Presets.** Default: AVIF at quality 70, speed 6, one thread per page,
+  gray pages as gray (4:0:0 in look: flat chroma, BT.601, full range).
+  Lossless: WebP lossless (`koma_webp::encode_lossless_rgb`/`_rgba`) of PNG
+  and BMP pages only; JPEG, WebP, GIF and AVIF pages are lossy or animated
+  already and stay. AVIF pages are never encoded again; JPEG XL is left (not
+  decoded yet).
+- **Per page.** A page is converted only if its new bytes are smaller. Each
+  one is read back: AVIF the same size, gray if the page was, a mean
+  difference of at most 12 per channel; lossless WebP every pixel equal. A
+  page that fails a check, or whose encoder panics, stays as it is and is
+  logged (`convert: page left as it is`).
+- **Per book.** Pages run in parallel under the variants' memory budget.
+  Each finished page is recorded (`convert_pages`), so a stop goes on where
+  it was. The new file is every member of the old one in order (pages under
+  their names with the new extension, `ComicInfo.xml` and the rest as they
+  are), all stored, written to a temporary file in the blob store, then read
+  back and every page checked against its hash. The book is checked again
+  (not changed, trashed or converted meanwhile), the file committed, and the
+  book pointed at it with its new pages in one transaction: id, place,
+  details and readers' progress stay. Its page copies are made again.
+  Left as they are: EPUBs, CB7s and RARs (only CBZ/ZIP for now), books
+  still stored as loose pages, books converted already (Undo first), and
+  books where no page gets smaller.
+- **Kept originals.** `kept_originals` and `kept_pages` hold the book's old
+  file and pages; the blob is kept from `free_unused`. Kept 7, 14, 30
+  (default), 90 days or until removed, set on Jobs; expired with the trash.
+  Undo (on the change, from Jobs) puts the old file and pages back, bit for
+  bit, while the original is kept and the book still has the converted file.
+- **The change.** `convert` ops in accounts.db: `{books, preset}` from
+  Convert pages (a series' ⋯ menu, or its select mode), or `{after, preset}`
+  for a library's new uploads (the books the upload op added). The worker
+  takes one up into `convert_queue` (state `queued`), then converts a book
+  at a time when no other job waits; progress is in pages. Pause, Resume and
+  Cancel work as for other changes; what was converted before a cancel stays.
+- **Night window.** One for the server, in the admin's browser's time when
+  set (hours and the UTC offset are stored). Outside it a conversion waits
+  (`waiting for the night window, 01:00–06:00`); Run now (control `now`)
+  starts it at once. A window closing mid-book stops between pages.
+- **New uploads.** A library's editor has "Convert new uploads": Off or a
+  preset (accounts.db setting `convert/<folder>`, kept at once). The upload
+  and its conversion are queued together.
+- **Audit fixes, in the same pull request.** Page copies that failed are
+  tried again after 1, 2, 4 and 8 days (`variant_failures`), or at once with
+  "Try failed pages again" on Jobs. JPEG XL pages are logged as served as
+  they are, not as failures. A job that fails on a disk error is released,
+  not counted as an attempt, and the worker looks again in five minutes; a
+  job that made progress has its attempts reset, so a slow job killed now
+  and then is not given up on. Jobs shows the page copies: made, waiting,
+  failed (with why) and served as they are.
+- **Not done here.** The optimize sheet with estimates and a compare, and
+  the storage page (wave 4); CB7/RAR and EPUB conversion.

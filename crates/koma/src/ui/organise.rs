@@ -1286,6 +1286,124 @@ pub fn add_page(p: &AddPage<'_>) -> Markup {
     })
 }
 
+// Converting pages (M9, wave 3).
+
+/// What Convert pages shows.
+pub struct ConvertPage<'a> {
+    pub theme: Theme,
+    pub follow: bool,
+    pub back: (&'a str, &'a str),
+    pub series: &'a str,
+    pub books: &'a [crate::optimise::ConvertBook],
+    /// Every book of the series was asked for (its menu), not a selection.
+    pub whole: bool,
+    /// Days originals are kept; 0: until removed.
+    pub days: i64,
+    /// The night window, if one is set: `01:00–06:00`.
+    pub window: Option<String>,
+}
+
+pub fn convert_page(p: &ConvertPage<'_>) -> Markup {
+    use crate::convert::Preset;
+    let going: Vec<&crate::optimise::ConvertBook> =
+        p.books.iter().filter(|b| b.left.is_none()).collect();
+    let left: Vec<&crate::optimise::ConvertBook> =
+        p.books.iter().filter(|b| b.left.is_some()).collect();
+    let size: u64 = going.iter().map(|b| b.size).sum();
+    let n = going.len() as i64;
+    let bar = html! {
+        span class="grow" {
+            b { (plural(n, ("book", "books"))) " · " (human_size(size)) }
+            span class="dim" { " · originals kept " @if p.days > 0 { (p.days) " days" } @else { "until removed" } }
+        }
+        a class="btn" href=(p.back.0) { "Cancel" }
+        button class="btn primary" type="submit" form="convert" disabled[n == 0] {
+            "Convert " (plural(n, ("book", "books")))
+        }
+    };
+    flow(Flow {
+        title: "Convert pages",
+        theme: p.theme,
+        follow: p.follow,
+        back: p.back,
+        heading: "Convert pages",
+        sub: html! {
+            (p.series) " · "
+            @if p.whole { "every book" } @else { (plural(p.books.len() as i64, ("book", "books"))) " picked" }
+        },
+        steps: &[],
+        aside: Some(if p.whole {
+            "Opened from the series menu"
+        } else {
+            "Opened from select mode"
+        }),
+        head: html! {},
+        main: html! {
+            p class="fl-lead dim" {
+                "Each page is encoded again and read back before it counts; a page that wouldn't get smaller stays as it is. "
+                "The books keep their place, their details and everyone's reading progress."
+            }
+            form id="convert" class="fl-two" method="post" action="/convert" {
+                @for b in &going { input type="hidden" name="b" value=(b.id); }
+                section class="fl-card fl-where" aria-label="Preset" {
+                    h2 { "Preset" }
+                    div class="fl-targets" {
+                        @for preset in Preset::ALL {
+                            label class="fl-target" {
+                                input type="radio" name="preset" value=(preset.as_str()) checked[preset == Preset::Default];
+                                span class="grow" {
+                                    b { (preset.label()) }
+                                    span class="dim" { (preset.about()) }
+                                }
+                            }
+                        }
+                    }
+                }
+                section class="fl-card fl-plan" aria-label="What happens" {
+                    div class="fl-plan-head" {
+                        h2 { "What happens" }
+                        span class="dim small" { (plural(n, ("book", "books"))) " · " (human_size(size)) " now" }
+                    }
+                    dl class="fl-facts" {
+                        dt { "Books" }
+                        dd {
+                            @if going.is_empty() { "None of these can be converted." }
+                            @else {
+                                @let names: Vec<&str> = going.iter().map(|b| b.label.as_str()).collect();
+                                (crate::curate::list_names(&names))
+                            }
+                        }
+                        dt { "When" }
+                        dd {
+                            @match &p.window {
+                                Some(w) => { "In the night window, " (w) ". Run now on Jobs starts it at once." },
+                                None => { "As soon as the worker is free: one book at a time, its page copies made before the next." },
+                            }
+                        }
+                        dt { "Originals" }
+                        dd {
+                            "Kept "
+                            @if p.days > 0 { "for " (p.days) " days" } @else { "until removed" }
+                            ". Undo on Jobs puts the books back exactly as they were."
+                        }
+                        @if !left.is_empty() {
+                            dt { "Left as they are" }
+                            dd {
+                                @for b in left.iter().take(6) {
+                                    span class="fl-row" { b { (b.label) } span class="dim" { " · " (b.left.unwrap_or_default()) } }
+                                    br;
+                                }
+                                @if left.len() > 6 { span class="dim" { "and " (left.len() - 6) " more" } }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        bar: Some(bar),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

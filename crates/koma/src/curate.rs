@@ -93,6 +93,11 @@ pub(crate) async fn queue(
         "serve: change queued",
         &[("change", &title), ("by", &me.name)],
     );
+    Ok((op, wait(state, op).await?))
+}
+
+/// A change's end, if the worker finishes it within three seconds.
+pub(crate) async fn wait(state: &AppState, op: i64) -> Result<Option<OpState>, Failure> {
     for _ in 0..60 {
         tokio::time::sleep(Duration::from_millis(50)).await;
         let s = match state.query(move |c| Ok(c.op_state(op)?)).await {
@@ -103,10 +108,10 @@ pub(crate) async fn queue(
         if let Some(s) = s
             && matches!(s.state.as_str(), "done" | "failed" | "cancelled")
         {
-            return Ok((op, Some(s)));
+            return Ok(Some(s));
         }
     }
-    Ok((op, None))
+    Ok(None)
 }
 
 /// Where to go after a change: `back` with `?done=<op>`.
@@ -385,8 +390,11 @@ pub async fn organise(
                 .await?;
             Ok(see_other(&format!("{back}?select&marked")))
         }
-        "move" | "details" if found.is_empty() => Ok(see_other(&format!("{back}?select"))),
+        "move" | "details" | "convert" if found.is_empty() => {
+            Ok(see_other(&format!("{back}?select")))
+        }
         "move" => Ok(see_other(&format!("/move?{}", qs("b")))),
+        "convert" => Ok(see_other(&format!("/convert?{}", qs("b")))),
         "details" => Ok(see_other(&format!("/details?{}", qs("b")))),
         "trash" => {
             if found.iter().any(|b| !may_organise(&me, library_of(&b.3))) {
@@ -1954,7 +1962,7 @@ const JOBS_PAGE: usize = 40;
 
 /// Whether a change is still to finish: running, paused or waiting.
 fn going_state(s: Option<&OpState>) -> bool {
-    s.is_none_or(|s| matches!(s.state.as_str(), "running" | "paused"))
+    s.is_none_or(|s| matches!(s.state.as_str(), "running" | "paused" | "queued"))
 }
 
 /// How many of `me`'s changes are still to finish (the settings menu's
@@ -2010,7 +2018,17 @@ pub async fn jobs_page(
         })
         .map(|x| row(x, may_undo(&x.0)))
         .collect();
+    let converter = if me.is_admin() {
+        Some(crate::optimise::converter(&state).await?)
+    } else {
+        None
+    };
+    let retried = q
+        .as_deref()
+        .is_some_and(|q| q.split('&').any(|p| p == "copies"));
     let main = crate::ui::admin::jobs(&JobsPage {
+        converter,
+        retried,
         admin: me.is_admin(),
         now_running: &now_running,
         journal: &journal,
@@ -2029,7 +2047,8 @@ pub async fn jobs_page(
     Ok(Html(html).into_response())
 }
 
-/// `POST /jobs/<id>/<action>`: pause, resume, cancel or undo.
+/// `POST /jobs/<id>/<action>`: pause, resume, cancel, undo, or run a
+/// waiting conversion now.
 pub async fn job_action(
     State(state): State<AppState>,
     Extension(me): Extension<Viewer>,
@@ -2064,10 +2083,15 @@ pub async fn job_action(
         return Err(Failure::NotFound);
     }
     match action.as_str() {
-        "pause" | "resume" | "cancel" => {
+        "pause" | "resume" | "cancel" | "now" => {
+            if action == "now" && op.kind != "convert" {
+                return Err(Failure::NotFound);
+            }
             let control = match action.as_str() {
                 "pause" => "pause",
                 "cancel" => "cancel",
+                // A conversion waiting for the night window runs at once.
+                "now" => "now",
                 _ => "",
             }
             .to_owned();

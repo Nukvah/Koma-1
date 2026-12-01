@@ -819,9 +819,20 @@ async fn settings_with(
         .into_iter()
         .map(|a| (a.id, a.name))
         .collect::<std::collections::HashMap<i64, String>>();
+    let folders: Vec<String> = libraries.iter().map(|l| l.folder.clone()).collect();
+    let presets = state
+        .accounts(move |a| {
+            Ok(folders
+                .iter()
+                .map(|f| crate::convert::upload_preset(a, f))
+                .collect::<Vec<_>>())
+        })
+        .await?;
     let rows: Vec<LibraryRow> = libraries
         .iter()
-        .map(|l| LibraryRow {
+        .zip(presets)
+        .map(|(l, convert)| LibraryRow {
+            convert,
             size: sizes.get(&l.folder).copied().unwrap_or(0),
             editable: may_edit(me, l),
             queued: queued.contains(&l.folder),
@@ -909,6 +920,7 @@ pub async fn settings_save(
             .await;
         }
     };
+    crate::optimise::set_upload_preset(&state, &change.folder, field(&f, "convert")).await?;
     let id = me.id;
     let back = format!(
         "/libraries?l={}",
