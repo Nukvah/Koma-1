@@ -11,7 +11,10 @@
 //! (`?order=desc`, `?select`, `?select=unread`, `?marked` for the note
 //! after marking, `?reader` as an account that may not organise); `/move` (`?start`
 //! before a choice), `/naming`, `/fixup`, `/details` and `/add` the
-//! organise flows and adding files. Nothing
+//! organise flows and adding files; `/l/manga?select` organise mode,
+//! `/many/move` (`?start`, `?rename`) moving many at once; `/l/cosplay`
+//! a cosplay library (`?select`) and `/s/40` one of its sets (`?v=402`).
+//! Nothing
 //! here is a real page.
 
 use std::io::{BufRead, BufReader, Write};
@@ -175,7 +178,7 @@ fn library_page(theme: Theme, query: &str) -> Option<String> {
     use koma::ui::library::{Ask, Entry, Ingest, ReadOn, Reading, Shelf, Tile, shelf};
     let ask = Ask::parse(|k| {
         query.split('&').find_map(|p| {
-            let (a, b) = p.split_once('=')?;
+            let (a, b) = p.split_once('=').unwrap_or((p, ""));
             (a == k && k != "theme").then(|| b.replace("%20", " "))
         })
     })?;
@@ -290,6 +293,9 @@ fn library_page(theme: Theme, query: &str) -> Option<String> {
         notice: None,
         collections: &COLLECTIONS.map(String::from),
         head: head.as_ref(),
+        organise: true,
+        note: None,
+        people: &[],
         reading: &if ask.page == 1
             && ask.collection.is_none()
             && ask.view == koma::ui::library::View::Grid
@@ -352,6 +358,8 @@ fn series_preview(theme: Theme, query: &str) -> String {
         Library::from_folder("webtoon", 2, 31),
         Library::from_folder("cosplay", 3, 12),
     ];
+    // `?long`: names long enough to be cut.
+    let long = has("long");
     let now = koma::accounts::now();
     const PAGES: [i64; 12] = [188, 192, 196, 184, 200, 190, 196, 204, 198, 194, 190, 109];
     let volumes: Vec<Volume> = PAGES
@@ -361,7 +369,11 @@ fn series_preview(theme: Theme, query: &str) -> String {
             let n = i as i64 + 1;
             Volume {
                 id: 100 + n,
-                label: format!("Volume {n}"),
+                label: if long {
+                    format!("[Moonforge Workshop] Mirelle Osk - The Lamplighter's Very Long Ledger of Ships Still at Sea {n:02}")
+                } else {
+                    format!("Volume {n}")
+                },
                 number: Some(n as f64),
                 length: pages,
                 epub: false,
@@ -406,8 +418,16 @@ fn series_preview(theme: Theme, query: &str) -> String {
         libraries: &libraries,
         library: &libraries[0],
         id: 4,
-        name: "Harbor of Lanterns",
-        collection: Some("Moonforge"),
+        name: if long {
+            "[Moonforge Workshop] Mirelle Osk - The Lamplighter's Very Long Ledger of Ships Still at Sea, Collected With Every Postscript"
+        } else {
+            "Harbor of Lanterns"
+        },
+        collection: Some(if long {
+            "Moonforge Workshop and Friends of the Harbour Lantern Society"
+        } else {
+            "Moonforge"
+        }),
         about: &about,
         volumes: &volumes,
         reversed: value("order") == "desc",
@@ -415,10 +435,330 @@ fn series_preview(theme: Theme, query: &str) -> String {
         organise: !has("reader"),
         select: has("select").then(|| Pick::parse(value("select"))),
         note: has("marked").then_some(&note),
+        photos: &[],
+        variant: None,
     })
 }
 
 const COLLECTIONS: [&str; 3] = ["Moonforge", "Night picks", "Starfall Press"];
+
+/// Made-up cosplay sets: (set, cosplayer, variants, photos).
+const SETS: [(&str, &str, i64, i64); 9] = [
+    ("Summer Beach", "Mirelle", 3, 214),
+    ("Harbor Lantern", "Low Tide Club", 1, 186),
+    ("Glass Garden", "Ondine Vale", 2, 160),
+    ("Starlit Uniform", "Mirelle", 1, 190),
+    ("Forest Shrine", "Kestrel", 1, 120),
+    ("Night Market", "Saffron Moss", 1, 115),
+    ("Tidepool Idol", "Low Tide Club", 2, 148),
+    ("Paper Crane", "Mirelle", 2, 170),
+    ("Moon Gate", "Ondine Vale", 1, 158),
+];
+
+/// A made-up cosplay library: its cosplayers, then every set.
+fn cosplay_preview(theme: Theme, query: &str) -> String {
+    use koma::ui::library::{Ask, Entry, Person, Reading, Shelf, Tile, shelf};
+    let ask = Ask::parse(|k| {
+        query.split('&').find_map(|p| {
+            let (a, b) = p.split_once('=').unwrap_or((p, ""));
+            (a == k && k != "theme").then(|| b.replace("%20", " "))
+        })
+    })
+    .unwrap_or_default();
+    let me = Viewer {
+        id: 1,
+        name: "mirelle".into(),
+        role: Role::Admin,
+        session: None,
+        owners: Default::default(),
+        theme,
+        follow: false,
+    };
+    let libraries = [
+        Library::from_folder("manga", 0, 214),
+        Library::from_folder("comics", 1, 58),
+        Library::from_folder("webtoon", 2, 31),
+        Library::from_folder("cosplay", 3, 12),
+    ];
+    let now = koma::accounts::now();
+    let mut entries: Vec<Entry> = SETS
+        .iter()
+        .enumerate()
+        .map(|(i, &(name, who, variants, photos))| Entry {
+            id: 40 + i as i64,
+            name: name.into(),
+            collection: Some(who.into()),
+            books: variants,
+            pages: photos,
+            added: now - i as i64 * 20 * 86_400,
+            authors: String::new(),
+            genres: String::new(),
+            reading: if i < 2 {
+                Reading::Unread { new: true }
+            } else {
+                Reading::Unread { new: false }
+            },
+            read_at: 0,
+            cover: None,
+        })
+        .collect();
+    if let Some(c) = &ask.collection {
+        entries.retain(|e| e.collection.as_deref() == Some(c));
+    }
+    let mut people: Vec<Person> = Vec::new();
+    if ask.stacks() && ask.select.is_none() {
+        for who in [
+            "Mirelle",
+            "Low Tide Club",
+            "Ondine Vale",
+            "Kestrel",
+            "Saffron Moss",
+        ] {
+            let theirs: Vec<&Entry> = entries
+                .iter()
+                .filter(|e| e.collection.as_deref() == Some(who))
+                .collect();
+            people.push(Person {
+                name: who.into(),
+                sets: theirs.len() as i64,
+                variants: theirs.iter().map(|e| e.books).sum(),
+                photos: theirs.iter().map(|e| e.pages).sum(),
+                covers: theirs.iter().take(3).map(|e| (e.id, None)).collect(),
+                latest: (theirs[0].name.clone(), theirs[0].books),
+            });
+        }
+    }
+    let series = entries.len();
+    let mut tiles = Vec::new();
+    if ask.stacks() && ask.select.is_some() {
+        for who in [
+            "Mirelle",
+            "Low Tide Club",
+            "Ondine Vale",
+            "Kestrel",
+            "Saffron Moss",
+        ] {
+            let theirs: Vec<&Entry> = entries
+                .iter()
+                .filter(|e| e.collection.as_deref() == Some(who))
+                .collect();
+            tiles.push(Tile::Collection {
+                name: who.into(),
+                series: theirs.len() as i64,
+                books: theirs.iter().map(|e| e.books).sum(),
+                cover: None,
+            });
+        }
+        entries.clear();
+    }
+    tiles.extend(entries.into_iter().map(Tile::Series));
+    let collections: Vec<String> = [
+        "Kestrel",
+        "Low Tide Club",
+        "Mirelle",
+        "Ondine Vale",
+        "Saffron Moss",
+    ]
+    .map(String::from)
+    .to_vec();
+    shelf(&Shelf {
+        me: &me,
+        libraries: &libraries,
+        library: &libraries[3],
+        ask: &ask,
+        total: tiles.len(),
+        tiles: &tiles,
+        series,
+        ingest: &[],
+        notice: None,
+        collections: &collections,
+        head: None,
+        organise: true,
+        note: None,
+        people: &people,
+        reading: &[],
+    })
+}
+
+/// A made-up photo: a soft gradient, as an SVG.
+fn photo_svg(path: &str) -> Vec<u8> {
+    let n: u32 = path.bytes().map(u32::from).sum();
+    let hues = [330, 280, 20, 210, 350, 300, 190, 30];
+    let h = hues[(n % 8) as usize];
+    format!(
+        "<svg xmlns='http://www.w3.org/2000/svg' width='800' height='1200' viewBox='0 0 800 1200'>\
+         <defs><linearGradient id='g' x1='0' y1='0' x2='.6' y2='1'>\
+         <stop offset='0' stop-color='hsl({h},38%,{}%)'/><stop offset='1' stop-color='hsl({},34%,22%)'/>\
+         </linearGradient></defs><rect width='800' height='1200' fill='url(#g)'/>\
+         <circle cx='{}' cy='{}' r='220' fill='hsl({h},45%,75%)' opacity='.25'/></svg>",
+        48 + n % 20,
+        (h + 30) % 360,
+        250 + n % 300,
+        380 + n % 400
+    )
+    .into_bytes()
+}
+
+/// A made-up cosplay set: three variants, their photos in a grid.
+fn set_preview(theme: Theme, query: &str) -> String {
+    use koma::ui::reader::PageImage;
+    use koma::ui::series::{Progress, SeriesPage, Volume, series_page};
+    let me = Viewer {
+        id: 1,
+        name: "mirelle".into(),
+        role: Role::Admin,
+        session: None,
+        owners: Default::default(),
+        theme,
+        follow: false,
+    };
+    let libraries = [
+        Library::from_folder("manga", 0, 214),
+        Library::from_folder("comics", 1, 58),
+        Library::from_folder("webtoon", 2, 31),
+        Library::from_folder("cosplay", 3, 12),
+    ];
+    let variants = [("Swimsuit", 32), ("Sailor", 24), ("Sunset", 12)];
+    let volumes: Vec<Volume> = variants
+        .iter()
+        .enumerate()
+        .map(|(i, &(v, n))| Volume {
+            id: 401 + i as i64,
+            label: format!("[Seabird] Mirelle - Summer Beach - {v}"),
+            number: None,
+            length: n,
+            epub: false,
+            size: n as u64 * 4_200_000,
+            progress: Progress::Unread { new: i == 0 },
+            cover: None,
+        })
+        .collect();
+    let variant = query
+        .split('&')
+        .find_map(|p| p.strip_prefix("v="))
+        .and_then(|v| v.parse::<i64>().ok());
+    let photos: Vec<(i64, Vec<PageImage>)> = volumes
+        .iter()
+        .filter(|v| variant.is_none_or(|x| x == v.id))
+        .map(|v| {
+            let pages = (0..v.length)
+                .map(|i| PageImage {
+                    hash: blake3::hash(format!("{}-{i}", v.id).as_bytes()),
+                    format: "svg".into(),
+                    width: if i % 7 == 3 { 1200 } else { 800 },
+                    height: if i % 7 == 3 { 800 } else { 1200 },
+                    variants: Vec::new(),
+                })
+                .collect();
+            (v.id, pages)
+        })
+        .collect();
+    let about = koma::catalog::SeriesAbout {
+        summary: String::new(),
+        authors: vec!["Seabird".into()],
+        genres: Vec::new(),
+    };
+    series_page(&SeriesPage {
+        me: &me,
+        libraries: &libraries,
+        library: &libraries[3],
+        id: 40,
+        name: "Summer Beach",
+        collection: Some("Mirelle"),
+        about: &about,
+        volumes: &volumes,
+        reversed: false,
+        more_by: None,
+        organise: true,
+        select: None,
+        note: None,
+        photos: &photos,
+        variant,
+    })
+}
+
+/// Moving three series and a collection at once, to another library.
+fn many_preview(theme: Theme, query: &str) -> String {
+    use organise::{ManyMovePage, PlanRow};
+    let rename = query.contains("rename");
+    let rows: Vec<PlanRow> = if rename {
+        ["Blue Hour Courier", "Paper Moon Shrine", "Signal Fox"]
+            .iter()
+            .map(|n| PlanRow {
+                book: None,
+                from: format!("manga/Moonforge/{n}"),
+                to: format!("manga/Moonforge Classics/{n}"),
+                clash: false,
+                skip: false,
+            })
+            .collect()
+    } else {
+        [
+            (
+                "Moonforge/Blue Hour Courier",
+                "Moonforge/Blue Hour Courier",
+                false,
+            ),
+            (
+                "Moonforge/Paper Moon Shrine",
+                "Moonforge/Paper Moon Shrine",
+                false,
+            ),
+            ("Moonforge/Signal Fox", "Moonforge/Signal Fox", false),
+            ("Brass Orchard", "Brass Orchard (2)", true),
+            ("Cinder Lane", "Cinder Lane", false),
+        ]
+        .iter()
+        .map(|&(a, b, clash)| PlanRow {
+            book: None,
+            from: format!("manga/{a}"),
+            to: format!("comics/{b}"),
+            clash,
+            skip: false,
+        })
+        .collect()
+    };
+    let planned = !query.contains("start");
+    let places = places();
+    let notes = if rename {
+        Vec::new()
+    } else {
+        vec!["Moonforge is in Comics already: these go in beside its series.".to_owned()]
+    };
+    organise::many_move_page(&ManyMovePage {
+        theme,
+        follow: false,
+        back: ("/l/manga?select", "Manga"),
+        heading: if rename {
+            "Rename the collection Moonforge"
+        } else {
+            "Move 5 series"
+        },
+        sub: if rename {
+            "Manga · Moonforge"
+        } else {
+            "Manga · Moonforge, Brass Orchard, Cinder Lane"
+        },
+        picked: "l=manga&c=Moonforge&s=5&s=6",
+        words: (("collection", "collections"), ("series", "series")),
+        rename: rename.then_some("Moonforge"),
+        places: &places,
+        library: if rename || !planned {
+            "manga"
+        } else {
+            "comics"
+        },
+        together: rename,
+        into: if rename { "Moonforge Classics" } else { "" },
+        collections: &["Moonforge".to_owned(), "Night picks".to_owned()],
+        notes: &notes,
+        plan: planned.then_some(Ok(&rows[..])),
+        series: if rename { 3 } else { 5 },
+        size: 9_321_000_000,
+        error: None,
+    })
+    .into_string()
+}
 
 /// A made-up collection's card, from its series.
 fn pile(
@@ -708,7 +1048,7 @@ fn naming_preview(theme: Theme) -> String {
         back: ("/s/4", "Low Tide Club"),
         name: "Low Tide Club",
         sub: "Webtoon · 61 books",
-        scope: ("s", "4"),
+        scope: "s=4",
         cosplay: false,
         renames: &renames,
         same: &same,
@@ -900,6 +1240,26 @@ fn main() {
             .flatten()
         {
             ("200 OK", "text/html; charset=utf-8", lib.into_bytes())
+        } else if path == "/l/cosplay" {
+            (
+                "200 OK",
+                "text/html; charset=utf-8",
+                cosplay_preview(theme_of(query), query).into_bytes(),
+            )
+        } else if path == "/s/40" {
+            (
+                "200 OK",
+                "text/html; charset=utf-8",
+                set_preview(theme_of(query), query).into_bytes(),
+            )
+        } else if path.starts_with("/p/") {
+            ("200 OK", "image/svg+xml", photo_svg(path))
+        } else if path == "/many/move" {
+            (
+                "200 OK",
+                "text/html; charset=utf-8",
+                many_preview(theme_of(query), query).into_bytes(),
+            )
         } else if path == "/collections" {
             let theme = query
                 .split('&')

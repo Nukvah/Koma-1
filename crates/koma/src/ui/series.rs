@@ -16,6 +16,7 @@ use maud::{Markup, html};
 use super::assets;
 use super::icons::{Icon, icon};
 use super::library::{capitalised, picture, plural, short_book, tint};
+use super::parts::fit;
 use super::shell::{Here, Shell, page};
 use crate::auth::Viewer;
 use crate::catalog::{Cover, SeriesAbout};
@@ -24,6 +25,8 @@ use crate::libraries::{Direction, Library, encode_path_part};
 
 /// A summary longer than this is clipped, with More to open it.
 const LONG_SUMMARY: usize = 240;
+/// A title longer than this is set smaller.
+const LONG_NAME: usize = 48;
 
 /// How far the account is in one volume.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -247,6 +250,10 @@ pub struct SeriesPage<'a> {
     /// Select mode, and what it starts with picked.
     pub select: Option<Pick>,
     pub note: Option<&'a Note>,
+    /// A cosplay set: each variant's photos, in its books' order.
+    pub photos: &'a [(i64, Vec<crate::ui::reader::PageImage>)],
+    /// The variant tab chosen (`?v=`), else all.
+    pub variant: Option<i64>,
 }
 
 impl SeriesPage<'_> {
@@ -303,13 +310,13 @@ fn crumbs(s: &SeriesPage<'_>) -> Markup {
     let l = s.library;
     html! {
         nav class="crumbs" aria-label="Breadcrumb" {
-            a href=(l.url()) { (l.name) }
+            a href=(l.url()) { (fit(&l.name)) }
             @if let Some(c) = s.collection {
                 span { "/" }
-                a href={ (l.url()) "?c=" (encode_path_part(c)) } { (c) }
+                a href={ (l.url()) "?c=" (encode_path_part(c)) } { (fit(c)) }
             }
             span { "/" }
-            span class="here" aria-current="page" { (s.name) }
+            span class="here" aria-current="page" { (fit(s.name)) }
         }
     }
 }
@@ -366,9 +373,15 @@ fn read_on(s: &SeriesPage<'_>, start: Start) -> Markup {
             "Read from the start".to_owned(),
         ),
     };
+    // Photos are looked at, not read.
+    let text = if s.library.kind == crate::libraries::Kind::Cosplay {
+        text.replacen("Read", "View", 1)
+    } else {
+        text
+    };
     html! {
         a class="btn light big" href=(href) data-read-on {
-            (icon(Icon::Play)) (text) kbd { "R" }
+            (icon(Icon::Play)) (fit(&text)) kbd { "R" }
         }
     }
 }
@@ -395,6 +408,12 @@ fn banner(s: &SeriesPage<'_>, start: Start) -> Markup {
     let w = s.words();
     let (epubs, pictures): (Vec<&Volume>, Vec<&Volume>) = s.volumes.iter().partition(|v| v.epub);
     let pages: i64 = pictures.iter().map(|v| v.length).sum();
+    let cosplay = s.library.kind == crate::libraries::Kind::Cosplay;
+    let page_word = if cosplay {
+        ("photo", "photos")
+    } else {
+        ("page", "pages")
+    };
     let chapters: i64 = epubs.iter().map(|v| v.length).sum();
     let download = match s.volumes {
         [one] => format!("/d/{}", one.id),
@@ -417,19 +436,21 @@ fn banner(s: &SeriesPage<'_>, start: Start) -> Markup {
                     @if let Some(c) = s.cover() { (picture(c)) }
                 }
                 div class="series-text" {
-                    h1 { (s.name) }
+                    h1 class=[(s.name.chars().count() > LONG_NAME).then_some("long")] { (s.name) }
                     div class="chips" {
                         @for a in &s.about.authors {
                             a class="chip glass strong" href={ "/search?q=" (encode_path_part(&format!("author:\"{a}\""))) } { (a) }
                         }
                         span class="chip glass" { (plural(s.volumes.len() as i64, w)) }
-                        @if pages > 0 { span class="chip glass" { (plural(pages, ("page", "pages"))) } }
+                        @if pages > 0 { span class="chip glass" { (plural(pages, page_word)) } }
                         @if chapters > 0 { span class="chip glass" { (plural(chapters, ("chapter", "chapters"))) } }
                         span class="chip glass" { (human_size(s.size())) }
-                        span class="chip solid" {
-                            @match s.library.direction {
-                                Direction::RightToLeft => { "← Right to left" }
-                                Direction::LeftToRight => { "Left to right →" }
+                        @if !cosplay {
+                            span class="chip solid" {
+                                @match s.library.direction {
+                                    Direction::RightToLeft => { "← Right to left" }
+                                    Direction::LeftToRight => { "Left to right →" }
+                                }
                             }
                         }
                     }
@@ -439,12 +460,15 @@ fn banner(s: &SeriesPage<'_>, start: Start) -> Markup {
                         }
                         span class="facts-line" {
                             (plural(s.volumes.len() as i64, w))
-                            @if pages > 0 { " · " (plural(pages, ("page", "pages"))) }
+                            @if pages > 0 { " · " (plural(pages, page_word)) }
                             @if chapters > 0 { " · " (plural(chapters, ("chapter", "chapters"))) }
-                            " · " (human_size(s.size())) " · "
-                            @match s.library.direction {
-                                Direction::RightToLeft => { "← RTL" }
-                                Direction::LeftToRight => { "LTR →" }
+                            " · " (human_size(s.size()))
+                            @if !cosplay {
+                                " · "
+                                @match s.library.direction {
+                                    Direction::RightToLeft => { "← RTL" }
+                                    Direction::LeftToRight => { "LTR →" }
+                                }
                             }
                         }
                     }
@@ -548,8 +572,8 @@ fn grid(s: &SeriesPage<'_>, start: Start) -> Markup {
                     a class="vol-cover" href=(v.url()) aria-label=(v.label) { (cover(v, s.id)) }
                     div class="vol-text" {
                         a class="grow" href=(v.url()) tabindex="-1" {
-                            b class="wide-only" { (v.label) }
-                            b class="phone-only" { (short_book(&v.label)) }
+                            b class="wide-only" { (fit(&v.label)) }
+                            b class="phone-only" { (fit(&short_book(&v.label))) }
                             span class="dim wide-only" { (v.facts()) }
                         }
                         a class="icon-btn dl" href={ "/d/" (v.id) } download data-no-prefetch
@@ -642,6 +666,65 @@ fn more_by(m: &MoreBy) -> Markup {
     }
 }
 
+/// A variant's name in its set: what follows the set in its name, else
+/// its own label.
+fn variant_name(v: &Volume) -> String {
+    let n = crate::names::cosplay_name(&v.label);
+    if n.variant.is_empty() {
+        if n.set.is_empty() {
+            v.label.clone()
+        } else {
+            n.set
+        }
+    } else {
+        n.variant
+    }
+}
+
+/// A cosplay set's photos: a tab per variant (and All), then the photos in
+/// a grid, each opening in the reader.
+fn photos(s: &SeriesPage<'_>) -> Markup {
+    let total: i64 = s.volumes.iter().map(|v| v.length).sum();
+    let shown: Vec<&Volume> = s
+        .volumes
+        .iter()
+        .filter(|v| s.variant.is_none_or(|id| v.id == id))
+        .collect();
+    let many = s.volumes.len() > 1;
+    let tab = |id: Option<i64>| match id {
+        Some(id) => s.with(&format!("v={id}")),
+        None => s.with(""),
+    };
+    html! {
+        section class="set" aria-label="Photos" {
+            @if many {
+                nav class="pills set-tabs" aria-label="Variants" {
+                    a class="pill" href=(tab(None)) aria-current=[s.variant.is_none().then_some("true")] {
+                        "All " span class="dim" { (crate::ui::library::thousands(total)) }
+                    }
+                    @for v in s.volumes {
+                        a class="pill" href=(tab(Some(v.id))) aria-current=[(s.variant == Some(v.id)).then_some("true")] {
+                            (variant_name(v)) " " span class="dim" { (crate::ui::library::thousands(v.length)) }
+                        }
+                    }
+                }
+            }
+            @for v in shown {
+                @if many && s.variant.is_none() {
+                    h2 class="set-head" { (variant_name(v)) " " span class="dim" { (plural(v.length, ("photo", "photos"))) } }
+                }
+                div class="photos" {
+                    @if let Some((_, pages)) = s.photos.iter().find(|(b, _)| *b == v.id) {
+                        @for (i, p) in pages.iter().enumerate() {
+                            a href={ "/r/" (v.id) "/" (i + 1) } { (p.thumb(&format!("{} · {}", variant_name(v), i + 1))) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The page.
 pub fn series_page(s: &SeriesPage<'_>) -> String {
     let start = Start::of(s.volumes);
@@ -651,6 +734,13 @@ pub fn series_page(s: &SeriesPage<'_>) -> String {
     };
     let main = match s.select {
         Some(pick) => select(s, pick),
+        None if s.library.kind == crate::libraries::Kind::Cosplay && !s.photos.is_empty() => {
+            html! {
+                (banner(s, start))
+                @if let Some(n) = s.note { (note(n)) }
+                (photos(s))
+            }
+        }
         None => html! {
             (banner(s, start))
             @if let Some(n) = s.note { (note(n)) }
@@ -791,6 +881,8 @@ mod tests {
             organise,
             select,
             note,
+            photos: &[],
+            variant: None,
         })
     }
 
@@ -804,7 +896,7 @@ mod tests {
         let p = render(&v, None, true, None);
         assert!(p.contains("<h1>Harbor of Lanterns</h1>"), "{p}");
         assert!(
-            p.contains("href=\"/l/manga?c=Moonforge\">Moonforge</a>"),
+            p.contains("href=\"/l/manga?c=Moonforge\"><span class=\"fit\" title=\"Moonforge\"><span>Moonforge</span></span></a>"),
             "{p}"
         );
         assert!(
@@ -828,7 +920,10 @@ mod tests {
             "{p}"
         );
         assert!(p.contains("href=\"/r/12/112\" data-read-on>"), "{p}");
-        assert!(p.contains("Read on · Vol 2, p 112<kbd>R</kbd>"), "{p}");
+        assert!(
+            p.contains("Read on · Vol 2, p 112</span></span><kbd>R</kbd>"),
+            "{p}"
+        );
         assert!(p.contains("href=\"/d/s/4\" download"), "{p}");
         assert!(p.contains("Download all · 450 MB"), "{p}");
         assert!(p.contains("value=\"trash-series\""), "{p}");

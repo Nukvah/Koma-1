@@ -31,7 +31,7 @@ adds them to the browser speed run (`xtask/speed/speed.cjs`).
 | 5-1 | Settings shell; Account and devices, Appearance, Reading | the series with their own reader settings, with Reset; reader defaults on the account | done |
 | 5-2 | Admin: Libraries, Users and roles | each library's size | done |
 | 5-3 | Jobs (live), Trash, Upload log, Takeout | — | done |
-| 6-0 | Designs from the owner: organising many at once (whole libraries, collections, cosplayers, sets and variants: trash, move, rename); browsing a cosplay library | — | drafts for the owner's review |
+| 6-0 | Designs from the owner: organising many at once (whole libraries, collections, cosplayers, sets and variants: trash, move, rename); browsing a cosplay library | moving many series as one change | done |
 | 6-1 | The organise flow layout; Move | — | done |
 | 6-2 | Naming standard, Fix-up queue, Details | the language kept as a detail | done |
 | 6-3 | Add files: drop and review, sending, undo note | Pause on an upload in progress | done |
@@ -259,9 +259,34 @@ adds them to the browser speed run (`xtask/speed/speed.cjs`).
 - **Takeout** (wave 5-3) is of one library at a time. Whether a part was
   downloaded is not tracked, so the design's "Downloaded" and
   "Downloading n%" are left out.
-- **Designs for organising many at once and a cosplay library** (wave
-  6-0): drawn as drafts for the owner's review (`docs/UI/organise/Many.html`,
-  `ManyMove.html`, `docs/UI/cosplay/`); they are built once approved.
+- **Organising many at once** (wave 6-0, from the drafts the owner
+  approved): Organise beside the sort (or `e`) turns the library page into
+  organise mode, every cover a checkbox, a collection picked whole. The bar:
+  Mark read, Naming standard, Rename (one thing picked: a series opens its
+  Move page, a collection gets a new name), Trash and Move to. Moving many is
+  one `series` change with `many` steps, folder by folder; a name taken in
+  the target is numbered “(2)” and said so (merging stays a series' own
+  Move). Collections that meet in the target go together, with a note.
+  Mark read has no Undo here (it does on a series). A whole library is
+  still organised from Settings › Libraries.
+- **A cosplay library** (wave 6-0): browsed, it opens on its cosplayers
+  as cards (their three latest sets), then every set as a portrait cover
+  with its variants and photos. A set's page is the series page with the
+  photos in a grid under a tab per variant (`?v=`), each photo opening in
+  the reader; "Read" says "View". Videos are not in the catalogue, so the
+  drafts' video counts and "With videos" are left out, and the slideshow is
+  the reader as it is.
+- **Long names** (after wave 6): a name that does not fit its place (the
+  Read on button, the breadcrumb, a book's name under its cover) stays on
+  one line cut with "…", and slides there and back to show the rest: always
+  in a button or the breadcrumb, on hover or focus under a cover, never when
+  the system asks for less motion. A long series title is set smaller.
+- **Cover size** (after wave 6): on a desktop a cover is at least 232 px
+  wide, about a trading card held in the hand, so a wide screen shows fewer
+  and bigger covers; the tablet's and phone's sizes are unchanged.
+- **Reader thumbnails** (after wave 6): the strip scrolls sideways only,
+  with its own thin track and handle in place of the browser's bars; the
+  wheel scrolls it sideways.
 - **The organise flows** (wave 6-1) leave the sidebar out: a header with
   Back, the title and the steps, the page, and the bar with the main action.
   Every form works without the script; with it, Move's targets and plan

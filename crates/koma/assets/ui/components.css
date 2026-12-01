@@ -268,3 +268,25 @@ a.chip:hover { color: var(--text); }
 }
 .who b { display: block; font-weight: 600; }
 .who .dim { font-size: 13px; }
+
+/* A name that may not fit (parts::fit): one line, cut with "…". The shell's
+ * script marks it `.cut` with how far it is over (--fit-d) and slides it
+ * there and back: always inside a button or the breadcrumb, on hover or
+ * focus elsewhere, never when motion is reduced. */
+.fit { display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.btn .fit { flex: 0 1 auto; }
+.btn { max-width: 100%; min-width: 0; }
+.btn > .i, .btn > kbd { flex: none; }
+@keyframes fit-run {
+  0%, 18% { transform: none; }
+  62%, 80% { transform: translateX(var(--fit-d)); }
+  100% { transform: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(.btn, .crumbs) .fit.cut,
+  :is(a, button, label, summary):is(:hover, :focus-visible) .fit.cut,
+  .fit.cut:hover { text-overflow: clip; }
+  :is(.btn, .crumbs) .fit.cut > span,
+  :is(a, button, label, summary):is(:hover, :focus-visible) .fit.cut > span,
+  .fit.cut:hover > span { display: inline-block; animation: fit-run var(--fit-t, 8s) ease-in-out infinite; }
+}

@@ -278,6 +278,11 @@ pub fn router(state: AppState) -> Router {
         .route("/organise", post(curate::organise))
         .route("/marked/undo", post(curate::marked_undo))
         .route("/move", get(curate::move_page).post(curate::move_apply))
+        .route("/many", post(curate::many))
+        .route(
+            "/many/move",
+            get(curate::many_move_page).post(curate::many_move_apply),
+        )
         .route(
             "/details",
             get(curate::details_page).post(curate::details_save),
@@ -368,6 +373,7 @@ async fn library(
     let ask = ask_of(query.as_deref())?;
     let notice = guest_notice(&state, &me).await?;
     let reading = reading_of(&state, &me).await?;
+    let note = done_note(&state, &me, query.as_deref()).await;
     let admin = me.is_admin();
     let page = state
         .query(move |c| {
@@ -386,7 +392,17 @@ async fn library(
             if let Some(add) = add_instead(&me, &libraries[at]) {
                 return Ok(Some(Err(add)));
             }
-            shelf(c, &me, &libraries, at, &ask, &reading, notice.as_deref()).map(|h| Some(Ok(h)))
+            shelf(
+                c,
+                &me,
+                &libraries,
+                at,
+                &ask,
+                &reading,
+                notice.as_deref(),
+                note.as_ref(),
+            )
+            .map(|h| Some(Ok(h)))
         })
         .await;
     let page = match page {
@@ -398,6 +414,12 @@ async fn library(
         Some(Err(add)) => add,
         Some(Ok(page)) => page.into_response(),
     })
+}
+
+/// How a change made from a library page went (`?done=<op>`).
+async fn done_note(state: &AppState, me: &Viewer, query: Option<&str>) -> Option<ui::series::Note> {
+    let op = query_value(query, "done")?.parse().ok()?;
+    curate::outcome(state, me, op).await
 }
 
 /// What a library page asks for (see [`ui::library::Ask`]); a value it
@@ -441,6 +463,7 @@ async fn named_library(
     let ask = ask_of(query.as_deref())?;
     let notice = guest_notice(&state, &me).await?;
     let reading = reading_of(&state, &me).await?;
+    let note = done_note(&state, &me, query.as_deref()).await;
     state
         .query(move |c| {
             let libraries = libraries_for(c, &me)?;
@@ -451,7 +474,17 @@ async fn named_library(
             if let Some(add) = add_instead(&me, &libraries[at]) {
                 return Ok(add);
             }
-            Ok(shelf(c, &me, &libraries, at, &ask, &reading, notice.as_deref())?.into_response())
+            Ok(shelf(
+                c,
+                &me,
+                &libraries,
+                at,
+                &ask,
+                &reading,
+                notice.as_deref(),
+                note.as_ref(),
+            )?
+            .into_response())
         })
         .await
 }
@@ -470,6 +503,7 @@ fn add_instead(me: &Viewer, library: &Library) -> Option<Response> {
 /// One page of a library: every series of it (or of one collection) with
 /// how far the account is, filtered and sorted; then covers, authors and
 /// genres looked up only for what the page shows.
+#[allow(clippy::too_many_arguments)]
 fn shelf(
     c: &Catalog,
     me: &Viewer,
@@ -478,10 +512,16 @@ fn shelf(
     ask: &ui::library::Ask,
     reading: &[(i64, bool, i64, i64)],
     notice: Option<&str>,
+    note: Option<&ui::series::Note>,
 ) -> Result<Html<String>, Failure> {
     use std::collections::HashMap;
     use ui::library::{Entry, Tile};
     let library = &libraries[at];
+    let organise = curate::may_organise(me, &library.folder);
+    if ask.select.is_some() && !organise {
+        return Err(curate::refuse(me));
+    }
+    let cosplay = library.kind == libraries::Kind::Cosplay;
     let collections = c.collections(&library.folder)?;
     if let Some(name) = &ask.collection
         && !collections.iter().any(|(n, ..)| n == name)
@@ -505,7 +545,11 @@ fn shelf(
     // The banner and "Also reading": on the grid's first page, browsing
     // the whole library.
     let mut read_on = Vec::new();
-    if ask.view == ui::library::View::Grid && ask.page == 1 && ask.collection.is_none() {
+    if ask.view == ui::library::View::Grid
+        && ask.page == 1
+        && ask.collection.is_none()
+        && ask.select.is_none()
+    {
         let mut going: Vec<&Entry> = entries
             .iter()
             .filter(|e| last.contains_key(&e.id))
@@ -539,9 +583,35 @@ fn shelf(
     entries.retain(|e| ask.filter.keeps(e.reading));
     ask.sort.apply(&mut entries);
 
+    // A cosplay library browsed: its cosplayers as cards, over every set.
+    let mut people = Vec::new();
+    if cosplay && ask.stacks() && ask.select.is_none() && ask.page == 1 {
+        for (name, ..) in &collections {
+            let mut theirs: Vec<&Entry> = entries
+                .iter()
+                .filter(|e| e.collection.as_deref() == Some(name.as_str()))
+                .collect();
+            if theirs.is_empty() {
+                continue;
+            }
+            theirs.sort_by_key(|e| std::cmp::Reverse(e.added));
+            let mut covers = Vec::new();
+            for e in theirs.iter().take(3) {
+                covers.push((e.id, series_cover(c, e.id)?));
+            }
+            people.push(ui::library::Person {
+                name: name.clone(),
+                sets: theirs.len() as i64,
+                variants: theirs.iter().map(|e| e.books).sum(),
+                photos: theirs.iter().map(|e| e.pages).sum(),
+                covers,
+                latest: (theirs[0].name.clone(), theirs[0].books),
+            });
+        }
+    }
     // Browsing it all by title: the collections as stacks, then the series
-    // in none.
-    let stacks: Vec<_> = if ask.stacks() {
+    // in none (a cosplay library: every set, under its cosplayers).
+    let stacks: Vec<_> = if ask.stacks() && !(cosplay && ask.select.is_none()) {
         entries.retain(|e| e.collection.is_none());
         collections
     } else {
@@ -605,6 +675,9 @@ fn shelf(
         reading: &read_on,
         collections: &names,
         head: head.as_ref(),
+        organise,
+        note,
+        people: &people,
     })))
 }
 
@@ -1237,9 +1310,10 @@ async fn series(
     let q = q.as_deref();
     let select = query_value(q, "select").map(|v| Pick::parse(&v));
     let reversed = query_value(q, "order").as_deref() == Some("desc");
+    let variant = query_value(q, "v").and_then(|v| v.parse::<i64>().ok());
     let reading = reading_of(&state, &me).await?;
     let viewer = me.clone();
-    let (libraries, series, books, about, more_by) = state
+    let (libraries, series, books, about, more_by, photos) = state
         .query(move |c| {
             let series = series_for(c, &viewer, id)?;
             let numbers = c.book_numbers(id)?;
@@ -1269,7 +1343,21 @@ async fn series(
                 None => None,
             };
             let libraries = libraries_for(c, &viewer)?;
-            Ok((libraries, series, books, about, more_by))
+            // A cosplay set: its photos, for the grid.
+            let folder = libraries::library_of(&series.path);
+            let mut photos = Vec::new();
+            if select.is_none()
+                && libraries
+                    .iter()
+                    .any(|l| l.folder == folder && l.kind == libraries::Kind::Cosplay)
+            {
+                for (b, ..) in &books {
+                    if variant.is_none_or(|v| v == b.id) {
+                        photos.push((b.id, reader_pages(c, b.id)?));
+                    }
+                }
+            }
+            Ok((libraries, series, books, about, more_by, photos))
         })
         .await?;
     let folder = libraries::library_of(&series.path);
@@ -1312,6 +1400,8 @@ async fn series(
         organise: curate::may_organise(&me, folder),
         select,
         note: note.as_ref(),
+        photos: &photos,
+        variant: variant.filter(|v| volumes.iter().any(|x| x.id == *v)),
     })))
 }
 

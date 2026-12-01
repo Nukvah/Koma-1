@@ -125,6 +125,20 @@ try {
     await page.goto(base + '/', { waitUntil: 'load' });
   }
 
+  // Organise mode (U wave 6-0): Organise on the library, every cover a
+  // checkbox; then back.
+  {
+    const organise = page.locator('a[data-organise]').first();
+    if (await organise.count()) {
+      const at = Date.now();
+      await organise.click();
+      await page.waitForLoadState('load');
+      const p = await paints();
+      say('click to the next screen painted: organise mode', p.origin + p.fcp - at, page.url().replace(base, ''));
+      await page.goto(base + '/', { waitUntil: 'load' });
+    }
+  }
+
   // A click to the next screen painted: a series from the library (the
   // click's time, then the new page's first paint, on one clock).
   const clicked = Date.now();

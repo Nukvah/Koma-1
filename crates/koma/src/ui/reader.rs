@@ -172,6 +172,26 @@ impl PageImage {
         )
     }
 
+    /// The page small, in a grid of photos (a cosplay set): loaded when
+    /// near the view.
+    pub fn thumb(&self, alt: &str) -> Markup {
+        let avif = self
+            .variants
+            .iter()
+            .any(|(_, m)| m & Format::Avif.bit() != 0);
+        let sizes = "(max-width: 700px) 34vw, 200px";
+        html! {
+            picture {
+                @if avif {
+                    source type="image/avif" srcset=(self.srcset(Format::Avif)) sizes=(sizes);
+                }
+                source type="image/webp" srcset=(self.srcset(Format::Webp)) sizes=(sizes);
+                img src=(self.url()) srcset=(self.srcset(Format::Jpeg)) sizes=(sizes)
+                    width=(self.width) height=(self.height) alt=(alt) loading="lazy" decoding="async";
+            }
+        }
+    }
+
     /// The page as a `<picture>`: AVIF (only with AVIF variants: a page
     /// made before them would load its original there), WebP, then JPEG and
     /// the page itself.
@@ -374,6 +394,7 @@ fn dock(r: &Reader<'_>) -> Markup {
     html! {
         div class="rd-dock rd-bar" {
             div class="rd-thumbs" hidden {}
+            div class="rd-thumbs-track" hidden { span {} }
             div class="rd-row" {
                 (turn(&left, Icon::ChevronLeft, false))
                 div class="rd-scrub" dir=(dir) {
