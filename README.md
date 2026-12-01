@@ -67,8 +67,13 @@ and Highway, Copyright (c) the Highway Project Authors, both under the BSD
 3-Clause licence, for JPEG; libwebp, Copyright (c) 2010, Google Inc., under the BSD
 3-Clause licence; and rav1e (with its v_frame and av1-grain crates),
 Copyright (c) 2017-2023, the rav1e contributors, under the BSD 2-Clause
-licence, for AVIF. Every other dependency is under the MIT, Apache-2.0,
-BSD-2-Clause, BSD-3-Clause, Zlib or Unicode-3.0 licence; `cargo deny check` lists them.
+licence, for AVIF. AVIF pages are read with rav1d, Copyright (c) 2018-2024,
+VideoLAN, the dav1d authors and the Internet Security Research Group, under
+the BSD 2-Clause licence, and avif-decode, Copyright (c) 2021 its authors,
+under the BSD 3-Clause licence; avif-parse, which reads their boxes, is under
+the Mozilla Public License 2.0, its source unmodified on crates.io. Every
+other dependency is under the MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause,
+Zlib, Unicode-3.0 or CC0-1.0 licence; `cargo deny check` lists them.
 
 The interface's fonts, Inter Tight (Copyright 2022 The Inter Project
 Authors), Literata (Copyright 2017 The Literata Project Authors) and

@@ -54,6 +54,8 @@ fn cbz(path: &Path, pages: &[Vec<u8>], compression: Compression) {
     for (n, p) in pages.iter().enumerate() {
         let ext = if p.starts_with(b"\x89PNG") {
             "png"
+        } else if p.get(4..12) == Some(b"ftypavif") {
+            "avif"
         } else {
             "jpg"
         };
@@ -403,6 +405,122 @@ fn pages_made_before_avif_get_avif_ones_from_the_original() {
         }
         assert_eq!(got.len(), 3 * variants::widths_for(size.width).count());
     }
+    assert_eq!(scan(&lib, &data, &mut catalog).unwrap().variant_pages, 0);
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// A colour AVIF page through ravif, as a converter or a shop would make it.
+fn colour_avif(w: usize, h: usize) -> Vec<u8> {
+    let mut px = Vec::with_capacity(w * h);
+    for y in 0..h {
+        for x in 0..w {
+            px.push(ravif::RGB8::new((x % 256) as u8, 30, (y % 256) as u8));
+        }
+    }
+    ravif::Encoder::new()
+        .with_quality(100.0)
+        .with_speed(10)
+        .with_num_threads(Some(1))
+        .encode_rgb(ravif::Img::new(&px[..], w, h))
+        .unwrap()
+        .avif_file
+}
+
+/// The colour taken for the cover page `hash`: none if not tried, `Some(None)`
+/// if it could not be.
+fn cover_colour(db: &Path, hash: &blake3::Hash) -> Option<Option<String>> {
+    let conn = rusqlite::Connection::open(db).unwrap();
+    conn.query_row(
+        "SELECT colour FROM cover_colours WHERE hash = ?1",
+        [hash.as_bytes()],
+        |r| r.get(0),
+    )
+    .ok()
+}
+
+#[test]
+fn avif_pages_get_variants_and_their_cover_a_colour() {
+    let root = temp_root("avif-pages");
+    let lib = root.join("library");
+    cbz(
+        &lib.join("Moonforge/Moonforge v01.cbz"),
+        &[colour_avif(1000, 1500), colour_avif(900, 1350)],
+        Compression::Stored,
+    );
+    let data = root.join("data");
+    let mut catalog = Catalog::open(&db(&data)).unwrap();
+    let report = scan(&lib, &data, &mut catalog).unwrap();
+    assert_eq!(report.variant_pages, 2);
+    let blobs = BlobStore::new(&data);
+    let pages = all_pages(&catalog);
+    for (_, page) in &pages {
+        let got = catalog.variants_of(&page.hash).unwrap();
+        let size = page.size.unwrap();
+        // The thumbnail and the 720 copy, in each format.
+        for w in [variants::THUMB, 720] {
+            let h = variants::height_for(size.width, size.height, w);
+            for f in ["jpg", "webp", "avif"] {
+                assert!(got.contains(&(w, h, f.to_owned())), "{w} {f}: {got:?}");
+            }
+            let thumb = fs::read(blobs.variant_path(&page.hash, w, VERSION, "webp")).unwrap();
+            assert_eq!(size_of(&thumb), (w, h));
+        }
+    }
+    let cover = &pages[0].1.hash;
+    let colour = cover_colour(&db(&data), cover).unwrap().unwrap();
+    assert!(colour.starts_with('#') && colour.len() == 7, "{colour}");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn avif_pages_given_up_on_before_are_made_after_the_upgrade() {
+    let root = temp_root("avif-retry");
+    let lib = root.join("library");
+    cbz(
+        &lib.join("Moonforge/Moonforge v01.cbz"),
+        &[colour_avif(1000, 1500), png::page(60, 90, 3)],
+        Compression::Stored,
+    );
+    let data = root.join("data");
+    let mut catalog = Catalog::open(&db(&data)).unwrap();
+    scan(&lib, &data, &mut catalog).unwrap();
+    let blobs = BlobStore::new(&data);
+    let page = all_pages(&catalog)[0].1.clone();
+
+    // As a catalogue of schema 22 left it: the AVIF page given up on, its
+    // cover without a colour.
+    for (w, _, f) in catalog.variants_of(&page.hash).unwrap() {
+        fs::remove_file(blobs.variant_path(&page.hash, w, VERSION, &f)).unwrap();
+    }
+    catalog
+        .store_variants(
+            &page.hash,
+            VERSION,
+            (variants::FORMATS, variants::ALL_WIDTHS),
+            &[],
+            Some(&variants::Error::Unsupported("AVIF").to_string()),
+        )
+        .unwrap();
+    catalog.set_cover_colour(&page.hash, None).unwrap();
+    drop(catalog);
+    rusqlite::Connection::open(db(&data))
+        .unwrap()
+        .execute_batch("PRAGMA user_version = 22;")
+        .unwrap();
+    assert_eq!(cover_colour(&db(&data), &page.hash), Some(None));
+
+    // The upgrade forgets both; the next pass makes them.
+    let mut catalog = Catalog::open(&db(&data)).unwrap();
+    assert!(catalog.variants_of(&page.hash).unwrap().is_empty());
+    assert_eq!(cover_colour(&db(&data), &page.hash), None);
+    let report = scan(&lib, &data, &mut catalog).unwrap();
+    assert_eq!(report.variant_pages, 1);
+    assert_eq!(catalog.variants_of(&page.hash).unwrap().len(), 6);
+    assert!(matches!(
+        cover_colour(&db(&data), &page.hash),
+        Some(Some(_))
+    ));
+    // Done once: a page that failed for another reason stays as it was.
     assert_eq!(scan(&lib, &data, &mut catalog).unwrap().variant_pages, 0);
     let _ = fs::remove_dir_all(&root);
 }

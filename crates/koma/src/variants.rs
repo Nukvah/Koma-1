@@ -20,8 +20,9 @@
 //!
 //! Pages are hostile input: the size is checked against [`Limits`] before
 //! the pixels are decoded, and the decoder's allocations are capped too.
-//! JPEG, PNG, WebP, GIF (first frame) and BMP pages are decoded; others
-//! (AVIF, JPEG XL) get no variants for now and are served as they are.
+//! JPEG, PNG, WebP, GIF (first frame), BMP and AVIF pages are decoded
+//! (AVIF through rav1d, [`decode_avif`]); others (JPEG XL) get no variants
+//! for now and are served as they are.
 
 use std::fmt;
 use std::fs::{self, File};
@@ -238,7 +239,7 @@ pub fn decode(bytes: &[u8], limits: &Limits) -> Result<Pixels, Error> {
     let format = match image::guess_format(bytes) {
         Ok(f @ (ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::WebP)) => f,
         Ok(f @ (ImageFormat::Gif | ImageFormat::Bmp)) => f,
-        Ok(ImageFormat::Avif) => return Err(Error::Unsupported("AVIF")),
+        Ok(ImageFormat::Avif) => return decode_avif(bytes, limits),
         Ok(_) | Err(_) => {
             // JPEG XL has no magic number `image` knows.
             if bytes.starts_with(&[0xff, 0x0a]) || bytes.starts_with(b"\0\0\0\x0cJXL ") {
@@ -267,6 +268,85 @@ pub fn decode(bytes: &[u8], limits: &Limits) -> Result<Pixels, Error> {
     let mut image = DynamicImage::from_decoder(decoder).map_err(decode_error)?;
     image.apply_orientation(orientation);
     Ok(flatten(image))
+}
+
+/// An AVIF page's pixels, through rav1d. Its size is read from the AV1
+/// sequence header first, so that a page over [`Limits`] is refused before
+/// anything is decoded. The image's rotation and mirroring boxes (`irot`,
+/// `imir`) are not applied: page scans and converted books do not use them.
+fn decode_avif(bytes: &[u8], limits: &Limits) -> Result<Pixels, Error> {
+    // A panic in the parser or the decoder (avif-parse asserts in debug
+    // builds) is the page's error: covers are decoded outside `make_page`'s
+    // guard too.
+    let decoded = std::panic::catch_unwind(|| -> Result<avif_decode::Image, Error> {
+        let avif =
+            avif_parse::read_avif(&mut &bytes[..]).map_err(|e| Error::Decode(e.to_string()))?;
+        let meta = avif
+            .primary_item_metadata()
+            .map_err(|e| Error::Decode(e.to_string()))?;
+        let pixels = u64::from(meta.max_frame_width.get()) * u64::from(meta.max_frame_height.get());
+        if pixels > limits.max_pixels {
+            return Err(Error::Limit("too many pixels"));
+        }
+        // The decoder's planes (two bytes a sample above 8 bits), then RGBA
+        // in the same depth: about seven samples a pixel at most.
+        let sample = if meta.bit_depth > 8 { 2 } else { 1 };
+        if pixels * 7 * sample > limits.max_alloc {
+            return Err(Error::Limit("decoder memory"));
+        }
+        drop(avif);
+        avif_decode::Decoder::from_avif(bytes)
+            .and_then(avif_decode::Decoder::to_image)
+            .map_err(|e| Error::Decode(e.to_string()))
+    })
+    .unwrap_or_else(|_| Err(Error::Decode("the AVIF decoder failed".into())))?;
+    Ok(flatten(avif_image(decoded)?))
+}
+
+/// avif-decode's pixels as `image`'s, for [`flatten`].
+fn avif_image(image: avif_decode::Image) -> Result<DynamicImage, Error> {
+    use avif_decode::Image as A;
+    use image::{ImageBuffer, Luma, Rgb, Rgba};
+    fn buffer<P: image::Pixel, T, const N: usize>(
+        (buf, w, h): (Vec<T>, usize, usize),
+        channels: impl Fn(&T) -> [P::Subpixel; N],
+    ) -> Result<ImageBuffer<P, Vec<P::Subpixel>>, Error> {
+        let raw = buf.iter().flat_map(channels).collect();
+        ImageBuffer::from_raw(w as u32, h as u32, raw)
+            .ok_or_else(|| Error::Decode("AVIF pixels do not fit its size".into()))
+    }
+    Ok(match image {
+        A::Rgb8(i) => {
+            DynamicImage::ImageRgb8(buffer::<Rgb<u8>, _, 3>(i.into_contiguous_buf(), |p| {
+                [p.r, p.g, p.b]
+            })?)
+        }
+        A::Rgba8(i) => {
+            DynamicImage::ImageRgba8(buffer::<Rgba<u8>, _, 4>(i.into_contiguous_buf(), |p| {
+                [p.r, p.g, p.b, p.a]
+            })?)
+        }
+        A::Gray8(i) => {
+            DynamicImage::ImageLuma8(buffer::<Luma<u8>, _, 1>(i.into_contiguous_buf(), |p| {
+                [p.value()]
+            })?)
+        }
+        A::Rgb16(i) => {
+            DynamicImage::ImageRgb16(buffer::<Rgb<u16>, _, 3>(i.into_contiguous_buf(), |p| {
+                [p.r, p.g, p.b]
+            })?)
+        }
+        A::Rgba16(i) => {
+            DynamicImage::ImageRgba16(buffer::<Rgba<u16>, _, 4>(i.into_contiguous_buf(), |p| {
+                [p.r, p.g, p.b, p.a]
+            })?)
+        }
+        A::Gray16(i) => {
+            DynamicImage::ImageLuma16(buffer::<Luma<u16>, _, 1>(i.into_contiguous_buf(), |p| {
+                [p.value()]
+            })?)
+        }
+    })
 }
 
 fn decode_error(e: image::ImageError) -> Error {
@@ -308,7 +388,9 @@ fn flatten(image: DynamicImage) -> Pixels {
     }
     if is_neutral(&data) {
         let gray = data
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|p| luma(p[0], p[1], p[2]))
             .collect();
         Pixels {
@@ -334,7 +416,7 @@ fn over_white(v: u8, alpha: u8) -> u8 {
 
 /// Every pixel's channels within [`GRAY_TOLERANCE`] of each other.
 fn is_neutral(rgb: &[u8]) -> bool {
-    rgb.chunks_exact(3).all(|p| {
+    rgb.as_chunks::<3>().0.iter().all(|p| {
         let max = p[0].max(p[1]).max(p[2]);
         let min = p[0].min(p[1]).min(p[2]);
         max - min <= GRAY_TOLERANCE
@@ -451,7 +533,9 @@ fn encode_avif(data: &[u8], width: u32, height: u32, gray: bool) -> Result<Vec<u
     let rgb: Vec<ravif::RGB8> = if gray {
         data.iter().map(|&v| ravif::RGB8::new(v, v, v)).collect()
     } else {
-        data.chunks_exact(3)
+        data.as_chunks::<3>()
+            .0
+            .iter()
             .map(|p| ravif::RGB8::new(p[0], p[1], p[2]))
             .collect()
     };
@@ -1086,13 +1170,37 @@ mod tests {
     fn mean_rgb(bytes: &[u8]) -> [f64; 3] {
         let p = decode(bytes, &Limits::default()).unwrap();
         let mut sum = [0f64; 3];
-        for px in p.data.chunks_exact(3) {
+        for px in p.data.as_chunks::<3>().0 {
             for c in 0..3 {
                 sum[c] += f64::from(px[c]);
             }
         }
         let n = (p.data.len() / 3) as f64;
         sum.map(|s| s / n)
+    }
+
+    /// An AVIF `w` x `h` of `pixel(x, y)` RGBA, through ravif, in `depth`.
+    fn avif(
+        w: usize,
+        h: usize,
+        depth: ravif::BitDepth,
+        pixel: impl Fn(usize, usize) -> [u8; 4],
+    ) -> Vec<u8> {
+        let mut px = Vec::with_capacity(w * h);
+        for y in 0..h {
+            for x in 0..w {
+                let [r, g, b, a] = pixel(x, y);
+                px.push(ravif::RGBA8::new(r, g, b, a));
+            }
+        }
+        ravif::Encoder::new()
+            .with_quality(90.0)
+            .with_speed(10)
+            .with_bit_depth(depth)
+            .with_num_threads(Some(1))
+            .encode_rgba(ravif::Img::new(&px[..], w, h))
+            .unwrap()
+            .avif_file
     }
 
     fn components_of_jpeg(j: &[u8]) -> u8 {
@@ -1290,14 +1398,93 @@ mod tests {
         ));
         let mut avif = b"\0\0\0\x1cftypavif".to_vec();
         avif.resize(64, 0);
-        assert_eq!(
-            make(&avif, &Limits::default()).unwrap_err(),
-            Error::Unsupported("AVIF")
-        );
+        assert!(matches!(
+            make(&avif, &Limits::default()),
+            Err(Error::Decode(_))
+        ));
         assert_eq!(
             make(&[0xff, 0x0a, 0, 0], &Limits::default()).unwrap_err(),
             Error::Unsupported("JPEG XL")
         );
+    }
+
+    #[test]
+    fn avif_pages_get_variants() {
+        let page = avif(1000, 1500, ravif::BitDepth::Eight, |x, y| {
+            [(x % 256) as u8, (y % 256) as u8, 40, 255]
+        });
+        assert_eq!(
+            image::guess_format(&page).unwrap(),
+            ImageFormat::Avif,
+            "a made-up AVIF page"
+        );
+        let vs = make(&page, &Limits::default()).unwrap();
+        let got: Vec<_> = vs.iter().map(|v| (v.width, v.height)).collect();
+        for want in [(THUMB, 360), (720, 1080)] {
+            assert!(got.contains(&want), "{want:?} not in {got:?}");
+        }
+        // The same picture as the page, in each format.
+        let page_mean = mean_rgb(&page);
+        assert!((page_mean[2] - 40.0).abs() < 4.0, "{page_mean:?}");
+        for v in &vs {
+            let m = mean_rgb(&v.bytes);
+            for c in 0..3 {
+                assert!(
+                    (m[c] - page_mean[c]).abs() < 4.0,
+                    "{v:?}: {m:?} != {page_mean:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn avif_pages_in_ten_bits_gray_and_with_alpha() {
+        // Ten bits a sample: decoded to sixteen, brought back to eight.
+        let ten = avif(200, 300, ravif::BitDepth::Ten, |_, _| [200, 60, 30, 255]);
+        let p = decode(&ten, &Limits::default()).unwrap();
+        assert!(!p.gray);
+        let m = mean_rgb(&ten);
+        for (got, want) in m.into_iter().zip([200.0, 60.0, 30.0]) {
+            assert!((got - want).abs() < 4.0, "{m:?}");
+        }
+        // A gray page is gray.
+        let gray = avif(200, 300, ravif::BitDepth::Eight, |x, _| {
+            let v = (x % 256) as u8;
+            [v, v, v, 255]
+        });
+        let p = decode(&gray, &Limits::default()).unwrap();
+        assert!(p.gray);
+        assert_eq!(p.data.len(), 200 * 300);
+        // Transparency on white, like paper.
+        let clear = avif(200, 300, ravif::BitDepth::Eight, |_, _| [0, 0, 0, 0]);
+        let p = decode(&clear, &Limits::default()).unwrap();
+        assert!(p.data.iter().all(|&v| v > 245), "not white");
+    }
+
+    #[test]
+    fn avif_limits_come_before_decoding() {
+        let page = avif(1000, 1000, ravif::BitDepth::Eight, |_, _| [9, 9, 9, 255]);
+        let tight = Limits {
+            max_pixels: 999_999,
+            ..Limits::default()
+        };
+        assert_eq!(
+            decode(&page, &tight).err(),
+            Some(Error::Limit("too many pixels"))
+        );
+        let tiny_alloc = Limits {
+            max_alloc: 1024 * 1024,
+            ..Limits::default()
+        };
+        assert_eq!(
+            decode(&page, &tiny_alloc).err(),
+            Some(Error::Limit("decoder memory"))
+        );
+        // Cut short: an error, not a panic.
+        assert!(matches!(
+            decode(&page[..page.len() / 2], &Limits::default()),
+            Err(Error::Decode(_))
+        ));
     }
 
     #[test]

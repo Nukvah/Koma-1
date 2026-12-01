@@ -28,9 +28,8 @@ what the fluid pages already do.
 ## Left from M9
 
 - Wave 3: presets and the book converter, with kept originals and undo;
-  auto-convert for new uploads, a night window with Run now. It also brings
-  pages the worker cannot decode today (AVIF) into page copies and
-  thumbnails.
+  auto-convert for new uploads, a night window with Run now. (AVIF pages
+  already get page copies and thumbnails: the worker decodes them.)
 - Wave 4: the optimize sheet; the storage page.
 - The cosplay tidy for private libraries: it finds cosplay libraries by the
   first folder of their paths, which for a private one is `~name`.

@@ -5,7 +5,7 @@
 #   docker build --build-arg PROFILE=local -t koma .   # about twice as quick to build
 #   docker run --read-only --cap-drop ALL -p 8080:8080 koma serve
 
-FROM rust:1.97-alpine AS build
+FROM rust:1.98-alpine AS build
 WORKDIR /src
 COPY . .
 # The rust:alpine image ships musl-dev and gcc. On Alpine the native target is

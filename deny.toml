@@ -23,11 +23,16 @@ allow = [
     # rav1e (AVIF encoding).
     "BSD-2-Clause",
     "BSD-3-Clause",
+    # to_method (rav1d, AVIF decoding): public domain.
+    "CC0-1.0",
     # jpeg-encoder (test pages). Permissive; binaries must say they are
     # "based in part on the work of the Independent JPEG Group": README.md
     # does, for jpegli, built with libjpeg's headers.
     "IJG",
     "MIT",
+    # avif-parse (AVIF decoding: reads the file's boxes). Weak copyleft, per
+    # file: used unmodified from crates.io, where its source is.
+    "MPL-2.0",
     "Unicode-3.0",
     "Zlib",
 ]

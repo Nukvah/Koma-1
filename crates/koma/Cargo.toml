@@ -32,6 +32,10 @@ koma-webp = { path = "../koma-webp" }
 # AVIF through rav1e, pure Rust. Its assembly (feature `asm`, needs nasm on
 # x86_64) is on in the image; tests run without it.
 ravif = { version = "0.13", default-features = false }
+# AVIF pages decoded through rav1d (a Rust port of dav1d, its x86_64
+# assembly built with nasm); avif-parse reads a page's size first.
+avif-decode = { version = "3.0.0", default-features = false }
+avif-parse = "2.1"
 rusqlite = { version = "0.43", features = ["bundled", "collation"] }
 # The worker's priority (nice 19) and CPU time, without `unsafe`.
 rustix = { version = "1.1", default-features = false, features = ["std", "process", "time"] }
