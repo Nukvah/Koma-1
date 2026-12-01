@@ -440,14 +440,14 @@ async fn reading_of(
 }
 
 /// For a guest whose private libraries went to the trash when it was made
-/// one: what it is told on `/` and `/account` (see [`crate::pages::demotion_notice`]).
+/// one: what it is told on `/` and `/account` (see [`crate::ui::settings::demotion_notice`]).
 pub(crate) async fn guest_notice(state: &AppState, me: &Viewer) -> Result<Option<String>, Failure> {
     if me.role != crate::accounts::Role::Guest {
         return Ok(None);
     }
     let id = me.id;
     let d = state.accounts(move |a| Ok(a.demotion(id)?)).await?;
-    Ok(d.and_then(|d| crate::pages::demotion_notice(&d, crate::accounts::now())))
+    Ok(d.and_then(|d| crate::ui::settings::demotion_notice(&d, crate::accounts::now())))
 }
 
 /// `GET /l/<folder>`: one library, as a grid of covers (its collections as
@@ -1264,25 +1264,15 @@ pub(crate) fn percent_decode(s: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// `GET /a/<name>.<hash>.<ext>`: stylesheets, scripts and fonts (the
-/// prototype's and the new UI's, [`crate::ui::assets`]), cached for good
+/// `GET /a/<name>.<hash>.<ext>`: stylesheets, scripts and fonts
+/// ([`crate::ui::assets`]), cached for good
 /// (their URLs change with their content).
 async fn stylesheet(UrlPath(file): UrlPath<String>) -> Result<Response, Failure> {
     let url = format!("/a/{file}");
-    let (content_type, body) = if url == html::css_url() {
-        ("text/css; charset=utf-8", html::CSS.as_bytes())
-    } else if url == html::scroll_url() {
-        ("text/javascript; charset=utf-8", html::SCROLL_JS.as_bytes())
-    } else if url == crate::pages::account_js_url() {
-        (
-            "text/javascript; charset=utf-8",
-            crate::pages::ACCOUNT_JS.as_bytes(),
-        )
-    } else if let Some(asset) = crate::ui::assets::get(&url) {
-        (asset.content_type, asset.body)
-    } else {
+    let Some(asset) = crate::ui::assets::get(&url) else {
         return Err(Failure::NotFound);
     };
+    let (content_type, body) = (asset.content_type, asset.body);
     Ok((
         [
             (CONTENT_TYPE, content_type),

@@ -292,9 +292,48 @@ pub fn short_date(t: i64, now: i64) -> String {
     }
 }
 
-/// `now`, `5 min ago`, `yesterday`, then a date.
+/// `5 minutes ago`, `yesterday`, `2026-09-02`.
 pub fn ago(t: i64, now: i64) -> String {
-    crate::pages::ago(t, now)
+    let d = (now - t).max(0);
+    match d {
+        0..60 => "now".into(),
+        60..3600 => format!("{} min ago", d / 60),
+        3600..86_400 => {
+            let h = d / 3600;
+            format!("{h} hour{} ago", if h == 1 { "" } else { "s" })
+        }
+        86_400..172_800 => "yesterday".into(),
+        172_800..2_592_000 => format!("{} days ago", d / 86_400),
+        _ => crate::html::date(t),
+    }
+}
+
+/// What a guest is told about its private libraries, made a guest: who did
+/// it and when, how many and how big, until when the trash keeps them, and
+/// how to have them back. `None` once they are erased.
+pub fn demotion_notice(d: &crate::accounts::Demotion, now: i64) -> Option<String> {
+    let kept = match d.until {
+        Some(t) if t <= now => return None,
+        Some(t) => format!("until {}", crate::html::date(t)),
+        None => "until the trash is emptied".to_owned(),
+    };
+    Some(format!(
+        "{by} made you a guest on {on}: your {what} are in the trash {kept}, where nobody sees \
+         them. Ask {by} to make you a user again before then to have them back, or \
+         <a href=/takeout>take them out</a> meanwhile.",
+        by = crate::html::escape(&d.by),
+        on = crate::html::date(d.at),
+        what = how_much(d.libraries, d.series, d.size),
+    ))
+}
+
+/// "2 private libraries (34 series, 1.2 GB)".
+fn how_much(libraries: usize, series: usize, size: u64) -> String {
+    format!(
+        "{libraries} private librar{} ({series} series, {})",
+        if libraries == 1 { "y" } else { "ies" },
+        crate::html::human_size(size)
+    )
 }
 
 // The menu.
@@ -739,6 +778,15 @@ pub fn reading(p: &ReadingPage<'_>) -> Markup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn times_ago() {
+        assert_eq!(ago(1000, 1010), "now");
+        assert_eq!(ago(1000, 1000 + 300), "5 min ago");
+        assert_eq!(ago(0, 3 * 3600), "3 hours ago");
+        assert_eq!(ago(0, 90_000), "yesterday");
+        assert_eq!(ago(0, 5 * 86_400), "5 days ago");
+    }
 
     fn viewer(role: Role) -> Viewer {
         Viewer {

@@ -187,7 +187,7 @@ async fn account_with(
         done: note,
         error,
     });
-    let head = html! { script defer src=(crate::pages::account_js_url()) {} };
+    let head = html! { script defer src=(crate::ui::assets::account_js_url()) {} };
     let html = settings_page_with(state, me, &all, Here::Account, head, main).await?;
     Ok((status, Html(html)).into_response())
 }
@@ -838,7 +838,7 @@ async fn settings_with(
         done,
         error,
     });
-    let head = html! { script defer src=(crate::pages::account_js_url()) {} };
+    let head = html! { script defer src=(crate::ui::assets::account_js_url()) {} };
     let html = settings_page_with(state, me, &all, Here::Libraries, head, main).await?;
     Ok((status, Html(html)).into_response())
 }

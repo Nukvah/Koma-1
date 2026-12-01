@@ -1222,12 +1222,6 @@ fn main() {
         let (path, query) = target.split_once('?').unwrap_or((&target, ""));
         let (status, kind, body): (&str, &str, Vec<u8>) = if let Some(a) = assets::get(path) {
             ("200 OK", a.content_type, a.body.to_vec())
-        } else if path == koma::pages::account_js_url() {
-            (
-                "200 OK",
-                "text/javascript; charset=utf-8",
-                koma::pages::ACCOUNT_JS.as_bytes().to_vec(),
-            )
         } else if let Some(lib) = (path == "/l/manga")
             .then(|| {
                 let theme = query

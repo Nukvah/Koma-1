@@ -23,7 +23,7 @@ use axum::response::{Html, IntoResponse, Response};
 
 use crate::accounts::{Account, Accounts, Role};
 use crate::serve::{AppState, Failure};
-use crate::{b64, kept, log, pages, password, webauthn};
+use crate::{b64, kept, log, password, webauthn};
 
 /// Who may sign in through a proxy, from `--trust-header` and
 /// `--trust-proxy`.
@@ -160,13 +160,6 @@ impl Viewer {
     pub fn sees(&self, series_path: &str) -> bool {
         self.owner_of(crate::libraries::library_of(series_path))
             .is_none_or(|o| o == self.id)
-    }
-
-    pub fn me(&self) -> pages::Me<'_> {
-        pages::Me {
-            name: &self.name,
-            role: self.role,
-        }
     }
 }
 

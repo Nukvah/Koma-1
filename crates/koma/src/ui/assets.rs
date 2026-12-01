@@ -1,4 +1,4 @@
-//! The new UI's static files: its stylesheet and its fonts, each at a URL
+//! The UI's static files: its stylesheet, scripts and fonts, each at a URL
 //! named by its content (`/a/<name>.<hash>.<ext>`), so they are cached for
 //! good and a new version gets a new URL.
 
@@ -69,6 +69,11 @@ pub const ORGANISE_JS: &str = include_str!("../../assets/ui/organise.js");
 
 /// Adding files: reading the drop, the review, sending with Pause.
 pub const ADD_JS: &str = include_str!("../../assets/ui/add.js");
+
+/// The passkey script: signing in with one, adding one, and bringing what
+/// this browser kept before accounts along with the sign-in form. Every
+/// form works without it; passkeys need it.
+pub const ACCOUNT_JS: &str = include_str!("../../assets/ui/account.js");
 
 /// The shell's script: `/` to search, the theme picker, the drawer.
 pub const SHELL_JS: &str = include_str!("../../assets/ui/shell.js");
@@ -409,6 +414,14 @@ pub fn add_js_url() -> &'static str {
     &ADD_JS_URL
 }
 
+static ACCOUNT_JS_URL: LazyLock<String> =
+    LazyLock::new(|| named("account", "js", ACCOUNT_JS.as_bytes()));
+
+/// The passkey script's URL.
+pub fn account_js_url() -> &'static str {
+    &ACCOUNT_JS_URL
+}
+
 /// The fonts a page asks for before its stylesheet has said so: the
 /// interface's Latin, which almost every page shows at once. Named once:
 /// hashing a font on every page was most of a page's time.
@@ -467,6 +480,7 @@ static ASSETS: LazyLock<HashMap<String, Asset>> = LazyLock::new(|| {
         script(settings_js_url(), SETTINGS_JS),
         script(organise_js_url(), ORGANISE_JS),
         script(add_js_url(), ADD_JS),
+        script(account_js_url(), ACCOUNT_JS),
     ]
     .into_iter()
     .chain(fonts)
@@ -503,7 +517,8 @@ mod tests {
         assert_eq!(get(settings_js_url()).unwrap().body, SETTINGS_JS.as_bytes());
         assert_eq!(get(organise_js_url()).unwrap().body, ORGANISE_JS.as_bytes());
         assert_eq!(get(add_js_url()).unwrap().body, ADD_JS.as_bytes());
-        assert_eq!(ASSETS.len(), FONTS.len() + 11);
+        assert_eq!(get(account_js_url()).unwrap().body, ACCOUNT_JS.as_bytes());
+        assert_eq!(ASSETS.len(), FONTS.len() + 12);
         assert!(get("/a/ui.0000000000000000.css").is_none());
     }
 
