@@ -570,22 +570,18 @@ async fn a_drop_is_planned_filed_logged_and_undone() {
         let (status, add) = page_text(addr, "mirelle", "/add?l=manga");
         assert_eq!(status, 200);
         assert!(add.contains("data-add data-library=\"manga\""), "{add}");
-        let js = add
-            .split("<script defer src=\"")
-            .nth(1)
-            .unwrap()
-            .split('"')
-            .next()
-            .unwrap();
-        assert!(js.starts_with("/a/upload."), "{js}");
+        let rest = add.split("<script type=\"module\" src=\"/a/add.").nth(1).unwrap();
+        let js = format!("/a/add.{}", rest.split('"').next().unwrap());
+        let js = js.as_str();
+        assert!(js.starts_with("/a/add."), "{js}");
         assert_eq!(page_text(addr, "mirelle", js).0, 200);
         let (status, add) = page_text(addr, "mirelle", &format!("/add?s={}", academy.0.id));
         assert_eq!(status, 200);
         assert!(
-            add.contains(&format!("data-series={}", academy.0.id)),
+            add.contains(&format!("data-series=\"{}\"", academy.0.id)),
             "{add}"
         );
-        assert!(add.contains("add to · <b>~/Starfall Academy</b>"), "{add}");
+        assert!(add.contains("<h1>Add to Starfall Academy</h1>"), "{add}");
         assert_eq!(page_text(addr, "bram", "/add?l=manga").0, 403);
         assert_eq!(page_text(addr, "mirelle", "/add?l=nowhere").0, 404);
         let (status, log) = page_text(addr, "mirelle", "/uploads");

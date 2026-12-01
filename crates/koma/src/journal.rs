@@ -11,8 +11,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::catalog::{Catalog, Error, place_in_series, prune_series};
 
 /// Fields of a book that can be edited, as stored in `edits`.
-pub const FIELDS: [&str; 11] = [
+pub const FIELDS: [&str; 12] = [
     "title",
+    "language",
     "number",
     "kind",
     "summary",
@@ -67,7 +68,9 @@ pub(crate) fn apply_edits(conn: &Connection, book: i64) -> Result<(), Error> {
             continue;
         }
         let column = match field.as_str() {
-            "title" | "summary" | "number" | "kind" | "year" | "direction" => field.as_str(),
+            "title" | "summary" | "number" | "kind" | "year" | "direction" | "language" => {
+                field.as_str()
+            }
             "cover" => "cover_page",
             _ => continue,
         };
@@ -75,7 +78,7 @@ pub(crate) fn apply_edits(conn: &Connection, book: i64) -> Result<(), Error> {
             serde_json::Value::String(s) => s.into(),
             serde_json::Value::Number(n) if n.is_i64() => n.as_i64().unwrap_or_default().into(),
             serde_json::Value::Number(n) => n.as_f64().unwrap_or_default().into(),
-            _ if matches!(column, "title" | "summary") => String::new().into(),
+            _ if matches!(column, "title" | "summary" | "language") => String::new().into(),
             _ => rusqlite::types::Value::Null,
         };
         conn.execute(

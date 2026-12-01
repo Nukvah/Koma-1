@@ -60,6 +60,16 @@ pub const SETTINGS_CSS: &str = include_str!("../../assets/ui/settings.css");
 /// The settings pages' script: jobs live, Copy, a choice saved at once.
 pub const SETTINGS_JS: &str = include_str!("../../assets/ui/settings.js");
 
+/// The organise flows and adding files: Move, naming, fix-up, details, the drop.
+pub const ORGANISE_CSS: &str = include_str!("../../assets/ui/organise.css");
+
+/// The organise flows' script: a plan updated as the choice changes, what
+/// is ticked counted, the fields changed marked, lists as chips.
+pub const ORGANISE_JS: &str = include_str!("../../assets/ui/organise.js");
+
+/// Adding files: reading the drop, the review, sending with Pause.
+pub const ADD_JS: &str = include_str!("../../assets/ui/add.js");
+
 /// The shell's script: `/` to search, the theme picker, the drawer.
 pub const SHELL_JS: &str = include_str!("../../assets/ui/shell.js");
 
@@ -311,6 +321,7 @@ static CSS: LazyLock<String> = LazyLock::new(|| {
     css.push_str(SERIES_CSS);
     css.push_str(SEARCH_CSS);
     css.push_str(SETTINGS_CSS);
+    css.push_str(ORGANISE_CSS);
     css.push_str(READER_CSS);
     css
 });
@@ -383,6 +394,21 @@ pub fn settings_js_url() -> &'static str {
     &SETTINGS_JS_URL
 }
 
+static ORGANISE_JS_URL: LazyLock<String> =
+    LazyLock::new(|| named("organise", "js", ORGANISE_JS.as_bytes()));
+
+/// The organise flows' script's URL.
+pub fn organise_js_url() -> &'static str {
+    &ORGANISE_JS_URL
+}
+
+static ADD_JS_URL: LazyLock<String> = LazyLock::new(|| named("add", "js", ADD_JS.as_bytes()));
+
+/// The add-files script's URL.
+pub fn add_js_url() -> &'static str {
+    &ADD_JS_URL
+}
+
 /// The fonts a page asks for before its stylesheet has said so: the
 /// interface's Latin, which almost every page shows at once. Named once:
 /// hashing a font on every page was most of a page's time.
@@ -439,6 +465,8 @@ static ASSETS: LazyLock<HashMap<String, Asset>> = LazyLock::new(|| {
         script(search_js_url(), SEARCH_JS),
         script(epub_js_url(), EPUB_JS),
         script(settings_js_url(), SETTINGS_JS),
+        script(organise_js_url(), ORGANISE_JS),
+        script(add_js_url(), ADD_JS),
     ]
     .into_iter()
     .chain(fonts)
@@ -473,7 +501,9 @@ mod tests {
         assert_eq!(get(epub_js_url()).unwrap().body, EPUB_JS.as_bytes());
         assert_eq!(get(search_js_url()).unwrap().body, SEARCH_JS.as_bytes());
         assert_eq!(get(settings_js_url()).unwrap().body, SETTINGS_JS.as_bytes());
-        assert_eq!(ASSETS.len(), FONTS.len() + 9);
+        assert_eq!(get(organise_js_url()).unwrap().body, ORGANISE_JS.as_bytes());
+        assert_eq!(get(add_js_url()).unwrap().body, ADD_JS.as_bytes());
+        assert_eq!(ASSETS.len(), FONTS.len() + 11);
         assert!(get("/a/ui.0000000000000000.css").is_none());
     }
 

@@ -9,7 +9,9 @@
 //! `?sort=-added`, `?c=Moonforge`, `?theme=` as on the real page);
 //! `/collections` (`?l=manga`) the collections; `/s/4` a series
 //! (`?order=desc`, `?select`, `?select=unread`, `?marked` for the note
-//! after marking, `?reader` as an account that may not organise). Nothing
+//! after marking, `?reader` as an account that may not organise); `/move` (`?start`
+//! before a choice), `/naming`, `/fixup`, `/details` and `/add` the
+//! organise flows and adding files. Nothing
 //! here is a real page.
 
 use std::io::{BufRead, BufReader, Write};
@@ -21,7 +23,7 @@ use koma::libraries::Library;
 use koma::ui::icons::{Icon, icon};
 use koma::ui::parts::{State, Tone, done_note, state};
 use koma::ui::shell::{Here, Shell, page};
-use koma::ui::{Theme, assets};
+use koma::ui::{Theme, assets, organise};
 use maud::html;
 
 fn gallery(theme: Theme) -> String {
@@ -559,6 +561,240 @@ fn gate_page(path: &str) -> Option<String> {
     })
 }
 
+// The organise flows and adding files (wave 6), with made-up books.
+
+fn theme_of(query: &str) -> Theme {
+    query
+        .split('&')
+        .find_map(|p| p.strip_prefix("theme="))
+        .and_then(Theme::parse)
+        .unwrap_or_default()
+}
+
+fn places() -> Vec<organise::Place> {
+    [("manga", "Manga", "#FF8A65"), ("comics", "Comics", "#8EA2FF"), ("webtoon", "Webtoon", "#5DD39E"), ("~mira", "~mira", "#E58FE0")]
+        .into_iter()
+        .map(|(f, n, c)| organise::Place { folder: f.into(), name: n.into(), colour: c })
+        .collect()
+}
+
+fn move_preview(theme: Theme, query: &str) -> String {
+    use organise::{MovePage, PlanRow, Target};
+    let target = |id, name: &str, books, here| Target {
+        id,
+        name: name.into(),
+        collection: String::new(),
+        books,
+        here,
+        colour: "#FF8A65",
+    };
+    let targets = [
+        target(7, "Harbor of Lanterns · Deluxe", 6, false),
+        target(4, "Harbor of Lanterns", 12, true),
+    ];
+    let dir = "manga/Moonforge/Harbor of Lanterns";
+    let to = "manga/Moonforge/Harbor of Lanterns · Deluxe";
+    let rows: Vec<PlanRow> = [(8, false), (9, true), (10, false)]
+        .into_iter()
+        .map(|(n, clash)| PlanRow {
+            book: Some(n),
+            from: format!("{dir}/Harbor of Lanterns - Vol. {n:02}.cbz"),
+            to: format!(
+                "{to}/Harbor of Lanterns - Vol. {n:02}{}.cbz",
+                if clash { " (2)" } else { "" }
+            ),
+            clash,
+            skip: false,
+        })
+        .collect();
+    let planned = !query.contains("start");
+    let collections = ["Moonforge".to_owned(), "Seinen picks".to_owned()];
+    organise::move_page(&MovePage {
+        theme,
+        follow: false,
+        back: ("/s/4?select", "Harbor of Lanterns"),
+        heading: "Move 3 volumes",
+        sub: "Volumes 8, 9 and 10 of Harbor of Lanterns",
+        series: None,
+        books: &[8, 9, 10],
+        word: ("volume", "volumes"),
+        places: &places(),
+        library: "manga",
+        collections: &collections,
+        collection: "Moonforge",
+        name: "Harbor of Lanterns · Extras",
+        query: if planned { "harbor" } else { "" },
+        targets: &targets,
+        more: 0,
+        to: planned.then_some(7),
+        new: false,
+        plan: planned.then_some(Ok(&rows[..])),
+        size: 616_562_688,
+        error: None,
+    })
+    .into_string()
+}
+
+fn naming_preview(theme: Theme) -> String {
+    use organise::{NameRow, NamingPage};
+    let olds = ["low_tide_club_001.cbz", "Low Tide Club ep2 [EN].cbz", "LTC - 03 (digital).cbz", "Low Tide Club 10.5.cbz", "low tide club 12.cbz", "Low_Tide_Club_c13.cbz"];
+    let news = ["01", "02", "03", "10.5", "12", "13"];
+    let froms: Vec<String> = olds.iter().map(|o| format!("webtoon/Low Tide Club/{o}")).collect();
+    let tos: Vec<String> = news
+        .iter()
+        .map(|n| format!("webtoon/Low Tide Club/[Saltmarsh (Nami Oshiro)] Low Tide Club - Ch. {n} [EN].cbz"))
+        .collect();
+    let renames: Vec<NameRow> = froms
+        .iter()
+        .zip(&tos)
+        .enumerate()
+        .map(|(i, (f, t))| NameRow { book: i as i64 + 1, from: f, to: t, fixup: None })
+        .collect();
+    let same_from = "webtoon/Low Tide Club/[Saltmarsh (Nami Oshiro)] Low Tide Club - Ch. 11 [EN].cbz";
+    let same = [NameRow { book: 20, from: same_from, to: same_from, fixup: None }];
+    let fixups = [
+        NameRow { book: 30, from: "webtoon/Low Tide Club/low tide club extra.cbz", to: "", fixup: Some("no number, and not the series' only book") },
+        NameRow { book: 31, from: "webtoon/Low Tide Club/Low Tide Club 42 (fixed).cbz", to: "", fixup: Some("another file would also be [Saltmarsh (Nami Oshiro)] Low Tide Club - Ch. 42 [EN].cbz") },
+    ];
+    organise::naming_page(&NamingPage {
+        theme,
+        follow: false,
+        back: ("/s/4", "Low Tide Club"),
+        name: "Low Tide Club",
+        sub: "Webtoon · 61 books",
+        scope: ("s", "4"),
+        cosplay: false,
+        renames: &renames,
+        same: &same,
+        fixups: &fixups,
+        widest: Some("61, so two digits".into()),
+    })
+    .into_string()
+}
+
+fn fixup_preview(theme: Theme) -> String {
+    use organise::{FixCard, FixupPage, Why};
+    let cards = [
+        FixCard {
+            book: 30,
+            path: "webtoon/Low Tide Club/low tide club extra.cbz".into(),
+            place: "Webtoon / Low Tide Club".into(),
+            reason: "no number, and not the series' only book".into(),
+            why: Why::NoNumber,
+            cosplay: false,
+            fields: vec![
+                ("series", "Series", "Low Tide Club".into()),
+                ("number", "Number", String::new()),
+                ("kind", "Kind", "chapter".into()),
+                ("author", "Author", "Nami Oshiro".into()),
+                ("circle", "Circle", "Saltmarsh".into()),
+            ],
+            will_be: "[Saltmarsh (Nami Oshiro)] Low Tide Club - Ch. __ [EN].cbz".into(),
+        },
+        FixCard {
+            book: 31,
+            path: "webtoon/Low Tide Club/Low Tide Club 42 (fixed).cbz".into(),
+            place: "Webtoon / Low Tide Club".into(),
+            reason: "another file would also be [Saltmarsh (Nami Oshiro)] Low Tide Club - Ch. 42 [EN].cbz".into(),
+            why: Why::SameName,
+            cosplay: false,
+            fields: vec![
+                ("series", "Series", "Low Tide Club".into()),
+                ("number", "Number", "42".into()),
+                ("kind", "Kind", "chapter".into()),
+                ("author", "Author", "Nami Oshiro".into()),
+                ("circle", "Circle", "Saltmarsh".into()),
+            ],
+            will_be: "[Saltmarsh (Nami Oshiro)] Low Tide Club - Ch. 42 [EN] (2).cbz".into(),
+        },
+        FixCard {
+            book: 40,
+            path: "cosplay/IMG_set_0412.zip".into(),
+            place: "Cosplay".into(),
+            reason: "no cosplayer in the name".into(),
+            why: Why::NoCosplayer,
+            cosplay: true,
+            fields: vec![
+                ("cosplayer", "Cosplayer", String::new()),
+                ("set", "Set", "Lantern Festival".into()),
+                ("variant", "Variant", String::new()),
+                ("circle", "Circle", String::new()),
+            ],
+            will_be: "__ / Lantern Festival / IMG_set_0412.zip".into(),
+        },
+    ];
+    organise::fixup_page(&FixupPage {
+        theme,
+        follow: false,
+        back: ("/", "Library"),
+        cards: &cards,
+        counts: &[(Why::NoNumber, 1), (Why::SameName, 1), (Why::NoCosplayer, 1), (Why::Other, 0)],
+        why: None,
+        scope: "",
+        naming: Some("/naming?s=4"),
+        note: None,
+    })
+    .into_string()
+}
+
+fn details_preview(theme: Theme) -> String {
+    use organise::{DetailBook, DetailField, DetailsPage};
+    let book = |id: i64, colour: &str, pages| DetailBook {
+        id,
+        label: format!("Volume {id}"),
+        cover: None,
+        colour: Some(colour.into()),
+        pages,
+        size: 196_000_000,
+        format: ".cbz".into(),
+    };
+    let books = [book(8, "#355876", 204), book(9, "#2E4A62", 198), book(10, "#4A3B62", 194)];
+    let f = |name, label, value: Option<&str>, mixed| DetailField { name, label, value: value.map(str::to_owned), mixed };
+    let fields = [
+        f("title", "Title", None, "The Night Ferry; The Lamplighter; Salt and Ash"),
+        f("number", "Number", None, "8 · 9 · 10"),
+        f("kind", "Kind", Some("volume"), ""),
+        f("authors", "Authors", Some("Aoi Tsukimura"), ""),
+        f("publishers", "Circle or publisher", Some("Moonforge"), ""),
+        f("language", "Language", None, "EN; empty; EN"),
+        f("genres", "Genres", Some("Drama, Slice of life"), ""),
+        f("tags", "Tags", Some("harbour town, lanterns"), ""),
+        f("summary", "Summary", None, ""),
+        f("year", "Released", None, "2019; 2020; 2020"),
+        f("direction", "Reading direction", Some(""), ""),
+    ];
+    organise::details_page(&DetailsPage {
+        theme,
+        follow: false,
+        back: ("/s/4", "Harbor of Lanterns"),
+        heading: "Details · 3 books",
+        sub: "Harbor of Lanterns, Volume 8, Volume 9, Volume 10",
+        books: &books,
+        series: "Harbor of Lanterns",
+        fields: &fields,
+        pages: &[],
+        cover: 1,
+    })
+    .into_string()
+}
+
+fn add_preview(theme: Theme) -> String {
+    organise::add_page(&organise::AddPage {
+        theme,
+        follow: false,
+        back: ("/l/manga", "Manga"),
+        to: "Manga",
+        sub: "Dropped on the Manga library",
+        library: "manga",
+        library_name: "Manga",
+        series: None,
+        collection: None,
+        cosplay: false,
+        choices: &[],
+    })
+    .into_string()
+}
+
 fn main() {
     let addr = std::env::args()
         .nth(1)
@@ -621,6 +857,15 @@ fn main() {
                 "text/html; charset=utf-8",
                 series_preview(theme, query).into_bytes(),
             )
+        } else if let Some(html) = match path {
+            "/move" => Some(move_preview(theme_of(query), query)),
+            "/naming" => Some(naming_preview(theme_of(query))),
+            "/fixup" => Some(fixup_preview(theme_of(query))),
+            "/details" => Some(details_preview(theme_of(query))),
+            "/add" => Some(add_preview(theme_of(query))),
+            _ => None,
+        } {
+            ("200 OK", "text/html; charset=utf-8", html.into_bytes())
         } else if let Some(gate) = gate_page(path) {
             ("200 OK", "text/html; charset=utf-8", gate.into_bytes())
         } else if path == "/" {

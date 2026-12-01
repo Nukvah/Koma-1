@@ -250,7 +250,7 @@ async fn series_keep_ids_progress_and_edits_through_moves_and_the_trash() {
         // Moving and renaming the series: a plan first, then applied.
         let ask = format!("s={starfall}&l=manga&c={}&name={}", enc("Starfall Saga"), enc("Starfall Prime"));
         let plan = get(addr, "mirelle", &format!("/move?{ask}")).body;
-        assert!(plan.contains("<div class=from>manga/Starfall</div><div class=to>manga/Starfall Saga/Starfall Prime</div>"), "{plan}");
+        assert!(plan.contains("data-from=\"manga/Starfall\" data-to=\"manga/Starfall Saga/Starfall Prime\""), "{plan}");
         assert!(taken(&db, "manga/Starfall"), "a plan changes nothing");
         let r = post(addr, "mirelle", "/move", &ask);
         assert_eq!(r.status, 303);
@@ -274,7 +274,7 @@ async fn series_keep_ids_progress_and_edits_through_moves_and_the_trash() {
 
         // Moving a book where its name is taken: “(2)”, then undo.
         let plan = get(addr, "mirelle", &format!("/move?b={v03}&to={moonforge}")).body;
-        assert!(plan.contains("Starfall v03 (2).cbz") && plan.contains("class=warn"), "{plan}");
+        assert!(plan.contains("Starfall v03 (2).cbz") && plan.contains("fl-row clash"), "{plan}");
         let r = post(addr, "mirelle", "/move", &format!("b={v03}&to={moonforge}"));
         let moved = r.op();
         assert!(taken(&db, "manga/Moonforge/Starfall v03 (2).cbz"));
