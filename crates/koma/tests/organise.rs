@@ -454,6 +454,71 @@ async fn series_keep_ids_progress_and_edits_through_moves_and_the_trash() {
                 .body
                 .contains("The trash is empty")
         );
+
+        // The whole library deleted: asked first, then its series to the
+        // trash and the library gone; one undo brings it all back, its
+        // settings too.
+        let colour = || {
+            Catalog::open_read_only(&db)
+                .unwrap()
+                .library_setting("manga")
+                .unwrap()
+                .map(|l| (l.name, l.colour.0, l.direction.code()))
+        };
+        let before = colour();
+        assert!(before.is_some());
+        let page = get(addr, "mirelle", "/libraries?l=manga").body;
+        assert!(
+            page.contains("Delete library…") && page.contains("Its <b>2 series"),
+            "{page}"
+        );
+        assert_eq!(
+            post(
+                addr,
+                "bram",
+                "/libraries/remove",
+                "folder=manga&confirm=yes"
+            )
+            .status,
+            403
+        );
+        let r = post(
+            addr,
+            "mirelle",
+            "/libraries/remove",
+            "folder=manga&confirm=yes",
+        );
+        assert_eq!(r.location(), "/libraries?done=deleted", "{}", r.body);
+        assert_eq!(get(addr, "mirelle", "/l/manga").status, 404);
+        assert_eq!(get(addr, "mirelle", &format!("/s/{starfall}")).status, 404);
+        assert_eq!(colour(), None, "the row is gone");
+        let trash = get(addr, "mirelle", "/trash").body;
+        assert!(
+            trash.contains("Starfall Prime") && trash.contains("Moonforge"),
+            "{trash}"
+        );
+        let page = get(addr, "mirelle", "/libraries?done=deleted").body;
+        assert!(page.contains("The library is deleted."), "{page}");
+        let jobs = get(addr, "mirelle", "/jobs").body;
+        assert!(jobs.contains("Delete the library Manga"), "{jobs}");
+        let deleted = Catalog::open_read_only(&db).unwrap().last_op().unwrap();
+        let r = post(addr, "mirelle", &format!("/jobs/{deleted}/undo"), "");
+        assert_eq!(r.status, 303);
+        for _ in 0..100 {
+            if get(addr, "mirelle", &format!("/s/{starfall}")).status == 200 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        let page = get(addr, "mirelle", &format!("/s/{starfall}")).body;
+        assert!(page.contains("<h1>Starfall Prime</h1>"), "{page}");
+        assert_eq!(get(addr, "mirelle", &format!("/s/{moonforge}")).status, 200);
+        assert_eq!(colour(), before, "its settings back");
+        assert!(
+            get(addr, "mirelle", "/trash")
+                .body
+                .contains("The trash is empty")
+        );
     })
     .await
     .unwrap();

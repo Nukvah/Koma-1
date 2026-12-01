@@ -207,12 +207,15 @@ fn account_menu(s: &Shell<'_>) -> Markup {
             hr;
             (theme_picker(me.theme, me.follow, s.back))
             hr;
-            a class="menu-item" href="/account" { "Account and devices" }
-            @if me.role == Role::Admin {
-                a class="menu-item" href="/users" { "Users and libraries" }
-            } @else if me.role == Role::User {
-                a class="menu-item" href="/libraries" { "Your libraries" }
+            // The settings menu's own groups and entries, so the two
+            // never disagree.
+            @for (group, pages) in super::settings::groups(me.role) {
+                span class="menu-group" { (group) }
+                @for h in pages {
+                    a class="menu-item" href=(h.url()) { (h.label()) }
+                }
             }
+            hr;
             form method="post" action="/signout" {
                 button class="menu-item dim" type="submit" { "Sign out" }
             }
@@ -318,6 +321,55 @@ mod tests {
         assert!(!p.contains("href=\"/users\"") && !p.contains("href=\"/libraries\""));
         assert!(p.contains("href=\"/\" aria-current=\"page\""), "{p}");
         assert!(!p.contains("side-head"), "no libraries, no heading");
+    }
+
+    #[test]
+    fn the_account_menu_lists_the_settings_pages() {
+        for (role, has, hasnt) in [
+            (
+                Role::Admin,
+                vec!["/libraries", "/users", "/jobs", "/trash", "/uploads"],
+                vec![],
+            ),
+            (
+                Role::User,
+                vec!["/libraries", "/jobs", "/trash"],
+                vec!["/users"],
+            ),
+            (
+                Role::Guest,
+                vec!["/account", "/appearance", "/reading"],
+                vec!["/libraries", "/users"],
+            ),
+        ] {
+            let me = viewer(role);
+            let m = account_menu(&Shell {
+                title: "Starfall",
+                me: &me,
+                libraries: &[],
+                here: Here::Library,
+                query: "",
+                back: "/",
+                head: html! {},
+                list: None,
+                side: None,
+                main: html! {},
+            })
+            .into_string();
+            for href in has {
+                assert!(
+                    m.contains(&format!("href=\"{href}\"")),
+                    "{role:?} {href}: {m}"
+                );
+            }
+            for href in hasnt {
+                assert!(
+                    !m.contains(&format!("href=\"{href}\"")),
+                    "{role:?} {href}: {m}"
+                );
+            }
+            assert!(!m.contains("Users and libraries"), "{m}");
+        }
     }
 
     #[test]

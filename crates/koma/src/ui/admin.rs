@@ -41,6 +41,8 @@ pub struct LibrariesPage<'a> {
     pub open: Option<&'a str>,
     pub done: Option<&'a str>,
     pub error: Option<&'a str>,
+    /// How long the trash keeps things, in days (0: until emptied).
+    pub trash_days: i64,
 }
 
 /// `/library/manga`: where a library is.
@@ -108,7 +110,7 @@ pub fn libraries(p: &LibrariesPage<'_>) -> Markup {
                         }
                     }
                 }
-                @if let Some(r) = open { (editor(r, p.me_id)) }
+                @if let Some(r) = open { (editor(r, p.me_id, p.trash_days)) }
             }
         }
         @if p.may_make {
@@ -117,7 +119,7 @@ pub fn libraries(p: &LibrariesPage<'_>) -> Markup {
     }
 }
 
-fn editor(r: &LibraryRow, me: i64) -> Markup {
+fn editor(r: &LibraryRow, me: i64, trash_days: i64) -> Markup {
     let l = &r.library;
     let id = |s: &str| format!("lib-{s}");
     html! {
@@ -180,8 +182,8 @@ fn editor(r: &LibraryRow, me: i64) -> Markup {
                         button class="btn primary" type="submit" { "Save changes" }
                     }
                     a class="btn" href={ "/takeout?l=" (crate::libraries::encode_path_part(&l.folder)) } { "Take out…" }
-                    @if l.series == 0 && !l.folder.is_empty() {
-                        button class="btn danger" type="submit" formaction="/libraries/remove" { "Remove" }
+                    @if !l.folder.is_empty() {
+                        button class="btn danger" type="button" popovertarget="delete-library" { "Delete library…" }
                     }
                     span class="grow" {}
                     span class="dim small" { (plural(l.series, l.kind.words().series)) " · " (human_size(r.size)) }
@@ -194,6 +196,43 @@ fn editor(r: &LibraryRow, me: i64) -> Markup {
                 }
                 (who(r, me, &id("who")))
                 p class="dim small" { "Only the admin changes a shared library." }
+            }
+        }
+        @if r.editable && !l.folder.is_empty() { (delete_library(r, trash_days)) }
+    }
+}
+
+/// Asks before a library is deleted: its series go to the trash for the
+/// keep time (restorable there, or the whole change undone from Jobs);
+/// nothing is erased now, and a folder books were imported from is never
+/// touched.
+fn delete_library(r: &LibraryRow, trash_days: i64) -> Markup {
+    let l = &r.library;
+    let kept = match trash_days {
+        0 => "until the trash is emptied".to_owned(),
+        1 => "for a day".to_owned(),
+        d => format!("for {d} days"),
+    };
+    html! {
+        div id="delete-library" class="st-pop" popover {
+            form class="st-form" method="post" action="/libraries/remove" {
+                input type="hidden" name="folder" value=(l.folder);
+                input type="hidden" name="confirm" value="yes";
+                h2 { "Delete " (l.name) "?" }
+                @if l.series == 0 {
+                    p class="dim small" { "It is empty. It goes from the list of libraries; nothing else changes." }
+                } @else {
+                    p class="dim small" {
+                        "Its " b { (plural(l.series, l.kind.words().series)) " (" (human_size(r.size)) ")" }
+                        " go to the trash and are kept there " b { (kept) } ", then deleted for good. "
+                        "Until then you can restore them from the Trash, or undo the whole deletion from Jobs."
+                    }
+                    p class="dim small" { "Nothing is erased now, and a folder you imported books from is never touched." }
+                }
+                div class="st-foot" {
+                    button class="btn danger-fill" type="submit" { "Delete library" }
+                    button class="btn" type="button" popovertarget="delete-library" popovertargetaction="hide" { "Cancel" }
+                }
             }
         }
     }
