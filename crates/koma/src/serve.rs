@@ -298,6 +298,12 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/jobs", get(curate::jobs_page))
         .route("/jobs/events", get(curate::job_events))
+        .route("/jobs/converter", post(crate::optimise::converter_settings))
+        .route("/jobs/copies", post(crate::optimise::retry_copies))
+        .route(
+            "/convert",
+            get(crate::optimise::convert_page).post(crate::optimise::convert_apply),
+        )
         .route("/jobs/{id}/{action}", post(curate::job_action))
         .route("/add", get(crate::upload::add_page))
         .route("/uploads", get(crate::upload::log_page))

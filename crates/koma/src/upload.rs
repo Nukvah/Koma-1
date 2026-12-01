@@ -602,7 +602,33 @@ pub async fn commit(
         if n == 1 { "file" } else { "files" },
         lib.name
     );
-    let (op, done) = crate::curate::queue(&state, &me, "upload", payload, title).await?;
+    // The library converts its new uploads: a conversion of what this
+    // upload adds, queued behind it, before waiting on it.
+    let folder = lib.folder.clone();
+    let preset = state
+        .accounts(move |a| Ok(crate::convert::upload_preset(a, &folder)))
+        .await?;
+    let (op, done) = match preset {
+        Some(p) => {
+            let (id, by) = (me.id, me.name.clone());
+            let (payload, convert) = (payload.to_string(), lib.name.clone());
+            let op = state
+                .accounts(move |a| {
+                    let op = a.queue_op(id, &by, "upload", &payload, &title)?;
+                    let after = json!({ "after": op, "preset": p.as_str() }).to_string();
+                    let title = format!("Convert new books in {convert} to {}", p.pages());
+                    a.queue_op(id, &by, "convert", &after, &title)?;
+                    Ok(op)
+                })
+                .await?;
+            crate::log::info(
+                "serve: upload queued, then its conversion",
+                &[("change", &op.to_string()), ("by", &me.name)],
+            );
+            (op, crate::curate::wait(&state, op).await?)
+        }
+        None => crate::curate::queue(&state, &me, "upload", payload, title).await?,
+    };
     Ok(reply(
         StatusCode::OK,
         json!({

@@ -107,12 +107,7 @@ fn pack_one(
     // Written to a temporary file in the store, hashed as it goes.
     let (temp, file) = blobs.temp().map_err(|e| e.to_string())?;
     let written = (|| -> io::Result<Packed> {
-        let mut out = HashingWriter {
-            inner: BufWriter::new(file),
-            hash: blake3::Hasher::new(),
-            crc: crate::archive::crc32::Crc32::default(),
-            at: 0,
-        };
+        let mut out = HashingWriter::new(BufWriter::new(file));
         let mut members = Vec::with_capacity(pages.len());
         let mut offsets = Vec::with_capacity(pages.len());
         for (page, name) in pages.iter().zip(&names) {
@@ -168,12 +163,32 @@ fn pack_one(
 /// offset in it.
 type Packed = (blake3::Hash, u32, u64, Vec<(i64, u64)>);
 
-/// Writes through, hashing and counting the bytes.
-struct HashingWriter<W: Write> {
+/// Writes through, hashing and counting the bytes (also the converter's,
+/// [`crate::convert`]).
+pub(crate) struct HashingWriter<W: Write> {
     inner: W,
     hash: blake3::Hasher,
     crc: crate::archive::crc32::Crc32,
-    at: u64,
+    /// Bytes written so far.
+    pub(crate) at: u64,
+}
+
+impl<W: Write> HashingWriter<W> {
+    pub(crate) fn new(inner: W) -> Self {
+        Self {
+            inner,
+            hash: blake3::Hasher::new(),
+            crc: crate::archive::crc32::Crc32::default(),
+            at: 0,
+        }
+    }
+
+    /// Flushed: the BLAKE3 hash, the CRC-32 and the length of what was
+    /// written, and the writer.
+    pub(crate) fn finish(mut self) -> io::Result<(blake3::Hash, u32, u64, W)> {
+        self.inner.flush()?;
+        Ok((self.hash.finalize(), self.crc.finish(), self.at, self.inner))
+    }
 }
 
 impl<W: Write> Write for HashingWriter<W> {

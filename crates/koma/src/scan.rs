@@ -494,6 +494,7 @@ pub fn run_jobs(
                     catalog.rebuild_search()?;
                 }
                 let (version, min_width) = (variants::VERSION, variants::WIDTHS[0]);
+                variants::retry_failed(data, catalog)?;
                 if catalog.queue_missing_variants(version, min_width)?
                     + catalog.queue_missing_width(version, min_width, variants::THUMB)?
                     + catalog.queue_missing_format(
@@ -511,7 +512,12 @@ pub fn run_jobs(
             // that have none yet (new books, and every cover the first time
             // after schema 22).
             crate::colour::fill(library, &blobs, catalog, should_stop)?;
-            break;
+            // Then books waiting to be converted, one at a time: each one's
+            // page copies are made before the next.
+            match crate::convert::step(library, data, catalog, should_stop)? {
+                crate::convert::Step::Did => continue,
+                crate::convert::Step::Nothing | crate::convert::Step::Stopped => break,
+            }
         };
         if job.attempts > MAX_ATTEMPTS && job.kind == JobKind::Variants {
             variants::give_up_page(catalog, &job.path)?;
@@ -533,25 +539,41 @@ pub fn run_jobs(
             report.failed += 1;
             continue;
         }
-        match job.kind {
-            JobKind::Index => index_job(library, &blobs, catalog, &job.path, report)?,
+        // Whether the job was stopped between pages, or why it failed.
+        let ran: Result<bool, ScanError> = match job.kind {
+            JobKind::Index => {
+                index_job(library, &blobs, catalog, &job.path, report).map(|()| false)
+            }
             JobKind::Variants => {
                 // A job the worker died on runs one page at a time, so that
                 // the page that kills it is found (`variants::give_up_page`).
                 let one_at_a_time = job.attempts > 1;
-                let (end, pages) = variants::run_job(
+                variants::run_job(
                     library,
                     &blobs,
                     catalog,
                     &job.path,
                     should_stop,
                     one_at_a_time,
-                )?;
-                report.variant_pages += pages;
-                if end == variants::JobEnd::Stopped {
-                    catalog.release_job(job.id)?;
-                    break;
-                }
+                )
+                .map(|(end, pages)| {
+                    report.variant_pages += pages;
+                    end == variants::JobEnd::Stopped
+                })
+            }
+        };
+        match ran {
+            Ok(false) => {}
+            Ok(true) => {
+                catalog.release_job(job.id)?;
+                break;
+            }
+            // A disk or catalogue error: the job goes back in the queue,
+            // not counted as an attempt (the worker did not die on it), and
+            // the worker tries the queue again a little later.
+            Err(e) => {
+                let _ = catalog.release_job(job.id);
+                return Err(e);
             }
         }
         catalog.finish_job(job.id)?;

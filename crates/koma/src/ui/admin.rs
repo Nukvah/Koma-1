@@ -28,6 +28,8 @@ pub struct LibraryRow {
     pub queued: bool,
     /// Its owner's name, if private.
     pub owner: Option<String>,
+    /// The preset its new uploads are converted with, if any.
+    pub convert: Option<crate::convert::Preset>,
 }
 
 /// What `/libraries` shows.
@@ -173,6 +175,15 @@ fn editor(r: &LibraryRow, me: i64, trash_days: i64) -> Markup {
                         }
                     }
                     small { "The widths of the smaller copies kept of every large page. Fewer take less disk; the reader then loads the next larger one." }
+                }
+                label class="field" { "Convert new uploads"
+                    select name="convert" {
+                        option value="off" selected[r.convert.is_none()] { "Off" }
+                        @for p in crate::convert::Preset::ALL {
+                            option value=(p.as_str()) selected[r.convert == Some(p)] { (p.label()) " · " (p.pages()) }
+                        }
+                    }
+                    small { "Books added from now on are converted after their upload, a book at a time, in the night window when one is set on Jobs. The originals are kept for a while, with Undo." }
                 }
                 (who(r, me, &id("who")))
                 div class="st-foot" {
@@ -516,6 +527,10 @@ pub struct JobsPage<'a> {
     /// More changes than shown: a link to them all.
     pub more: bool,
     pub done: Option<Markup>,
+    /// The admin's converter settings and page copies.
+    pub converter: Option<crate::optimise::Converter>,
+    /// Failed page copies were just asked to be tried again.
+    pub retried: bool,
 }
 
 /// A job's state: `running`, `paused`, `waiting`, `done`, `failed` or
@@ -525,7 +540,11 @@ pub fn state_of(s: Option<&OpState>) -> &str {
 }
 
 /// `8 of 12 · about 40 s left`.
-fn progress_text(s: &OpState, now: i64) -> String {
+fn progress_text(s: &OpState, kind: &str, now: i64) -> String {
+    if kind == "convert" {
+        // In pages, with the book it is on or what it waits for.
+        return format!("{} of {} pages · {}", s.done, s.total, s.message);
+    }
     if s.total <= 0 {
         return "Starting".to_owned();
     }
@@ -559,7 +578,7 @@ fn job_now(j: &JobRow<'_>, now: i64) -> Markup {
                         (o.by) " · "
                         @match state {
                             "paused" => { "paused" },
-                            "waiting" => { "queued " (ago(o.created, now)) },
+                            "waiting" | "queued" => { "queued " (ago(o.created, now)) },
                             _ => { "started " (ago(j.state.map_or(o.created, |s| s.started), now)) },
                         }
                     }
@@ -573,6 +592,7 @@ fn job_now(j: &JobRow<'_>, now: i64) -> Markup {
                     @match state {
                         "running" => { (button("pause", "Pause", "btn")) (button("cancel", "Cancel", "btn")) },
                         "paused" => { (button("resume", "Resume", "btn primary")) (button("cancel", "Cancel", "btn")) },
+                        "queued" => { (button("now", "Run now", "btn primary")) (button("cancel", "Cancel", "btn")) },
                         _ => { (button("cancel", "Cancel", "btn")) },
                     }
                 }
@@ -580,7 +600,7 @@ fn job_now(j: &JobRow<'_>, now: i64) -> Markup {
             @if let Some(s) = j.state {
                 div class={ "bar" @if state == "paused" { " warn" } } style={ "--p:" (pct) } role="progressbar"
                     aria-valuenow=(pct) aria-valuemin="0" aria-valuemax="100" {}
-                p class="dim small" data-text { (progress_text(s, now)) }
+                p class="dim small" data-text data-pages[o.kind == "convert"] { (progress_text(s, &o.kind, now)) }
             } @else {
                 p class="dim small" data-text { "Starts when the worker is free." }
             }
@@ -651,6 +671,113 @@ pub fn jobs(p: &JobsPage<'_>) -> Markup {
             }
             @if p.more {
                 a class="st-more" href={ "/jobs?all" @if p.who != Who::Everyone { "&who=" (if p.who == Who::Mine { "mine" } else { "worker" }) } } { "Older changes" }
+            }
+        }
+        @if let Some(c) = &p.converter {
+            (converter(c))
+            (copies(&c.copies, p.retried))
+        }
+    }
+}
+
+/// The admin's converter settings: how long originals are kept, and the
+/// night window.
+fn converter(c: &crate::optimise::Converter) -> Markup {
+    let hours = |name: &'static str, at: u8| {
+        html! {
+            select name=(name) aria-label=(if name == "start" { "From" } else { "To" }) {
+                @for h in 0..24u8 {
+                    option value=(h) selected[h == at] { (format!("{h:02}:00")) }
+                }
+            }
+        }
+    };
+    let (start, end) = c.window.map_or((1, 6), |w| (w.start, w.end));
+    html! {
+        section class="st-card" id="converter" {
+            div class="st-card-head" {
+                h2 { "Converter" }
+                span class="dim small" { "Converts books to smaller pages: from a series' ⋯ menu, its select mode, or a library's new uploads." }
+            }
+            div class="st-line" {
+                div class="grow" {
+                    b { "Keep originals for" }
+                    p class="dim small" {
+                        @if c.kept.0 > 0 {
+                            (plural(c.kept.0, ("original", "originals"))) " kept · " (human_size(c.kept.1)) ". "
+                        }
+                        "Undo puts a book back as it was while its original is kept."
+                    }
+                }
+                form class="st-seg" method="post" action="/jobs/converter" {
+                    @for d in crate::convert::KEEP_CHOICES {
+                        button type="submit" name="days" value=(d) aria-pressed=(if d == c.days { "true" } else { "false" }) {
+                            @if d > 0 { (d) " days" } @else { "Until removed" }
+                        }
+                    }
+                }
+            }
+            form class="st-line" method="post" action="/jobs/converter" {
+                input type="hidden" name="tz" value="0" data-tz;
+                div class="grow" {
+                    b { "Night window" }
+                    p class="dim small" {
+                        @match &c.window {
+                            Some(w) => { "Conversions run from " (w.label()) ", your time when it was set. Run now on a waiting one starts it at once." },
+                            None => { "Off: conversions run whenever the worker is free. With a window they wait for the night." },
+                        }
+                    }
+                }
+                div class="st-acts" {
+                    (hours("start", start)) span class="dim" { "to" } (hours("end", end))
+                    button class="btn primary" type="submit" name="window" value="on" { @if c.window.is_some() { "Change" } @else { "Set window" } }
+                    @if c.window.is_some() {
+                        button class="btn" type="submit" name="window" value="off" { "Turn off" }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Page copies: how many are made, waiting or failed, and why.
+fn copies(c: &crate::catalog::CopyStatus, retried: bool) -> Markup {
+    let as_they_are = c.unsupported + c.narrow;
+    html! {
+        section class="st-card" id="copies" {
+            div class="st-card-head" {
+                h2 { "Page copies" }
+                span class="dim small" { "The smaller copies of every large page that the reader loads first." }
+            }
+            @if retried {
+                p class="note" role="status" { "Failed pages will be tried again at the worker's next look." }
+            }
+            dl class="st-facts" {
+                dt { "Pages" } dd { (c.pages) }
+                dt { "Copies made" } dd { (c.made) }
+                dt { "Waiting" } dd { (c.waiting) }
+                dt { "Failed" } dd { (c.failed) @if c.failed > 0 { span class="dim" { " · tried again after a day, then two, four and eight" } } }
+                @if as_they_are > 0 {
+                    dt { "Served as they are" } dd {
+                        (as_they_are)
+                        span class="dim" {
+                            @if c.narrow > 0 { " · " (c.narrow) " small enough already" }
+                            @if c.unsupported > 0 { " · " (c.unsupported) " JPEG XL, not read yet" }
+                        }
+                    }
+                }
+            }
+            @if !c.reasons.is_empty() {
+                ul class="st-reasons dim small" {
+                    @for (why, n) in &c.reasons {
+                        li { (n) " × " (why) }
+                    }
+                }
+            }
+            @if c.failed > 0 {
+                form class="st-foot" method="post" action="/jobs/copies" {
+                    button class="btn" type="submit" { "Try failed pages again" }
+                }
             }
         }
     }
@@ -1038,9 +1165,9 @@ mod tests {
             started: 1000,
             finished: None,
         };
-        assert_eq!(progress_text(&s, 1080), "8 of 12 · about 40 s left");
+        assert_eq!(progress_text(&s, "move", 1080), "8 of 12 · about 40 s left");
         assert_eq!(
-            progress_text(&s, 1000 + 8 * 60),
+            progress_text(&s, "move", 1000 + 8 * 60),
             "8 of 12 · about 4 min left"
         );
     }

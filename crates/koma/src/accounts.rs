@@ -142,7 +142,7 @@ const OPS: &str = "CREATE TABLE ops (
     kind      TEXT NOT NULL,          -- see crate::organise
     payload   TEXT NOT NULL,          -- JSON
     title     TEXT NOT NULL,          -- 'Move 3 books of Starfall to Starfall Zero'
-    control   TEXT NOT NULL DEFAULT '',  -- '', 'pause' or 'cancel'
+    control   TEXT NOT NULL DEFAULT '',  -- '', 'pause', 'cancel', or 'now' (run outside the night window)
     created   INTEGER NOT NULL
 );";
 
@@ -1266,7 +1266,8 @@ impl Accounts {
         st.query_map([limit as i64], Self::op_row)?.collect()
     }
 
-    /// Asks the worker to pause (`pause`), go on (``) or cancel (`cancel`).
+    /// Asks the worker to pause (`pause`), go on (``), cancel (`cancel`),
+    /// or run a conversion now, outside the night window (`now`).
     pub fn set_control(&self, id: i64, control: &str) -> Result<bool, Error> {
         Ok(self.conn.execute(
             "UPDATE ops SET control = ?2 WHERE id = ?1",
@@ -1292,6 +1293,31 @@ impl Accounts {
              ON CONFLICT (key) DO UPDATE SET value = ?1",
             [days.to_string().into_bytes()],
         )?;
+        Ok(())
+    }
+
+    /// A setting kept in `meta` as text (the converter's, M9 wave 3:
+    /// [`crate::convert::settings`]), if set.
+    pub fn setting(&self, key: &str) -> Result<Option<String>, Error> {
+        let v: Option<Vec<u8>> = self
+            .conn
+            .query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
+            .optional()?;
+        Ok(v.and_then(|v| String::from_utf8(v).ok()))
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<(), Error> {
+        self.conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2)
+             ON CONFLICT (key) DO UPDATE SET value = ?2",
+            params![key, value.as_bytes()],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_setting(&self, key: &str) -> Result<(), Error> {
+        self.conn
+            .execute("DELETE FROM meta WHERE key = ?1", [key])?;
         Ok(())
     }
 

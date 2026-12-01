@@ -31,9 +31,9 @@ use crate::log;
 pub const TRASH: &str = ".koma-trash";
 
 /// Kinds of change.
-pub const KINDS: [&str; 15] = [
+pub const KINDS: [&str; 16] = [
     "move", "series", "merge", "trash", "restore", "erase", "empty", "details", "undo", "rename",
-    "tidy", "upload", "import", "library", "drop",
+    "tidy", "upload", "import", "library", "drop", "convert",
 ];
 
 /// Changes that can be undone.
@@ -51,6 +51,7 @@ pub fn undoable(kind: &str) -> bool {
             | "upload"
             | "import"
             | "drop"
+            | "convert"
     )
 }
 
@@ -754,6 +755,18 @@ impl Run<'_> {
                     self.catalog.set_edits(b, &edits)?;
                 }
             }
+            "convert" => {
+                // Back to its kept original, bit for bit (checked first).
+                if let Some(b) = e.book
+                    && self.catalog.unconvert(b)?
+                {
+                    self.journal("unconvert", Some(b), e.series, &e.to, &e.from, None)?;
+                    if let Some(path) = self.catalog.book(b)?.map(|x| x.path) {
+                        self.catalog
+                            .enqueue(crate::catalog::JobKind::Variants, &path)?;
+                    }
+                }
+            }
             "add" => match e.book {
                 // An uploaded book goes to the trash, where it can be had back.
                 Some(b) => self.trash_book(b, crate::accounts::now())?,
@@ -1163,6 +1176,20 @@ fn can_undo(c: &Catalog, e: &Entry) -> Result<(), String> {
             }
         }
         "erase" => return Err("it was erased for good".into()),
+        // A converted book: its original still kept, and the book still
+        // the file the conversion made.
+        "convert" => {
+            let Some(b) = e.book else { return Ok(()) };
+            let kept = c.kept_original(b).map_err(|e| e.to_string())?;
+            let now = c.original(b).map_err(|e| e.to_string())?.map(|o| o.0);
+            match kept {
+                None => return Err(format!("the original of {} is no longer kept", e.to)),
+                Some(k) if Some(k.converted) != now => {
+                    return Err(format!("{} changed since it was converted", e.to));
+                }
+                Some(_) => {}
+            }
+        }
         _ => {}
     }
     Ok(())
@@ -1266,6 +1293,23 @@ pub fn run(library: &Path, data: &Path, catalog: &mut Catalog) -> bool {
         let Ok(Some(op)) = accounts.op(id) else {
             continue;
         };
+        // A conversion is queued here and converted between jobs
+        // (crate::convert::step), its pause and cancel looked at there.
+        if op.kind == "convert" {
+            crate::convert::take_up(catalog, &op);
+            continue;
+        }
+        // Undoing a conversion frees the converted file.
+        if op.kind == "undo"
+            && let Some(of) = serde_json::from_str::<Value>(&op.payload)
+                .ok()
+                .and_then(|p| p.get("op").and_then(Value::as_i64))
+            && catalog
+                .journal_of(of)
+                .is_ok_and(|j| j.iter().any(|e| e.action == "convert"))
+        {
+            erased = true;
+        }
         erased |= matches!(op.kind.as_str(), "erase" | "empty");
         imported |= op.kind == "import";
         if op.control == "cancel"

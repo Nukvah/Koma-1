@@ -242,10 +242,14 @@ impl Catalog {
         Ok(())
     }
 
-    /// Changes left running or paused (a restart, or a pause), oldest first.
+    /// Changes left running or paused (a restart, or a pause), oldest
+    /// first. Not conversions: the worker takes them up between jobs
+    /// (crate::convert).
     pub fn unfinished_ops(&self) -> Result<Vec<i64>, Error> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT id FROM ops WHERE state IN ('running', 'paused') AND id > 0 ORDER BY id",
+            "SELECT id FROM ops WHERE state IN ('running', 'paused') AND id > 0
+               AND id NOT IN (SELECT op FROM convert_queue)
+             ORDER BY id",
         )?;
         stmt.query_map([], |r| r.get(0))?.collect()
     }

@@ -14,7 +14,7 @@ pub use crate::archive::size::Size;
 
 pub use rusqlite::Error;
 
-const SCHEMA_VERSION: i64 = 23;
+const SCHEMA_VERSION: i64 = 24;
 
 /// A job claimed this many times without finishing is given up: the worker
 /// died on it each time (crash, out of memory), so it would only die again.
@@ -378,6 +378,58 @@ const MIGRATE_22_TO_23: &str =
     "DELETE FROM variant_pages WHERE error = 'no variants for AVIF pages';
      DELETE FROM cover_colours WHERE colour IS NULL;";
 
+/// Schema 23 to 24 (M9, wave 3): the book converter and its kept
+/// originals (crate::convert), and the page copies a failure is retried
+/// for (crate::variants).
+const CONVERTER: &str = "CREATE TABLE IF NOT EXISTS convert_queue (
+    op        INTEGER NOT NULL,       -- the change (accounts.db) converting it
+    book_id   INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    preset    TEXT NOT NULL,          -- crate::convert::Preset
+    pages     INTEGER NOT NULL,       -- its pages when queued, for progress
+    state     TEXT,                   -- NULL: to do; 'done'; 'left: <why>'
+    before    INTEGER,                -- its bytes, once converted
+    after     INTEGER,
+    PRIMARY KEY (op, book_id)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS convert_pages (
+    book_id   INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    number    INTEGER NOT NULL,       -- a page done for the conversion under way
+    source    BLOB NOT NULL,          -- its hash when it was done
+    hash      BLOB,                   -- its new bytes, blob <hash>.<format>; NULL: kept as it is
+    format    TEXT,
+    length    INTEGER,
+    PRIMARY KEY (book_id, number)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS kept_originals (
+    book_id   INTEGER PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
+    op        INTEGER NOT NULL,       -- the change that converted it
+    preset    TEXT NOT NULL,
+    original  BLOB NOT NULL,          -- the book's file before: blob <hash>.<ext>
+    original_ext TEXT NOT NULL,
+    original_crc INTEGER,
+    size      INTEGER NOT NULL,
+    mtime     INTEGER NOT NULL,
+    converted BLOB NOT NULL,          -- its file after: Undo only while the book still has it
+    at        INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS kept_pages (
+    book_id   INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    number    INTEGER NOT NULL,       -- the pages as they were, as in `pages`
+    hash      BLOB NOT NULL,
+    format    TEXT NOT NULL,
+    length    INTEGER NOT NULL,
+    offset    INTEGER,
+    file      TEXT,
+    width     INTEGER,
+    height    INTEGER,
+    PRIMARY KEY (book_id, number)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS variant_failures (
+    hash      BLOB PRIMARY KEY,       -- a page whose copies failed
+    tries     INTEGER NOT NULL,       -- how many times in a row
+    at        INTEGER NOT NULL        -- when last
+) WITHOUT ROWID;";
+
 /// Schema 19 to 20 (M9, wave 2c-2): every library a row, its settings and
 /// its owner, an account id (NULL: shared). The worker makes the rows
 /// (`Catalog::ensure_libraries`); until then a library with none is read
@@ -434,6 +486,29 @@ fn visible(column: &str, n: usize) -> String {
         "({column} IN (SELECT folder FROM libraries WHERE owner IS NULL OR owner = ?{n})
           OR ({column} NOT IN (SELECT folder FROM libraries) AND substr({column}, 1, 1) <> '~'))"
     )
+}
+
+/// How the error of a page whose format Koma-1 does not decode starts
+/// (`variants::Error::Unsupported`): it is not a failure to try again.
+const UNSUPPORTED: &str = "no variants for ";
+
+/// Where the page copies of present books stand, each page content once
+/// (the Jobs page shows it to the admin).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CopyStatus {
+    pub pages: i64,
+    /// Made (some may have none: none came out smaller than the page).
+    pub made: i64,
+    /// Not made yet.
+    pub waiting: i64,
+    /// Failed: tried again after a while, or when the admin asks.
+    pub failed: i64,
+    /// Of a format Koma-1 does not decode yet (JPEG XL): served as they are.
+    pub unsupported: i64,
+    /// No wider than the smallest copy: served as they are.
+    pub narrow: i64,
+    /// Why, with how many pages, most first.
+    pub reasons: Vec<(String, i64)>,
 }
 
 /// A set of BLAKE3 hashes, as bytes.
@@ -733,7 +808,7 @@ impl Catalog {
         match version {
             // From 7 on the catalogue is upgraded in place, one step at a
             // time: remaking page variants is too costly to start over.
-            7..=22 => {
+            7..=23 => {
                 let mut steps = String::new();
                 if version == 7 {
                     steps.push_str(&migrate_7_to_8());
@@ -827,6 +902,7 @@ impl Catalog {
                 if version <= 22 {
                     steps.push_str(MIGRATE_22_TO_23);
                 }
+                steps.push_str(CONVERTER);
                 self.conn.execute_batch(&format!(
                     "BEGIN; {steps} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 ))?;
@@ -844,7 +920,8 @@ impl Catalog {
                     + ORGANISE
                     + NAMING
                     + META
-                    + COVER_COLOURS;
+                    + COVER_COLOURS
+                    + CONVERTER;
                 self.conn.execute_batch(&format!(
                     "BEGIN; {drop} {schema} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 ))?;
@@ -1291,6 +1368,17 @@ impl Catalog {
             "UPDATE jobs SET running = 0, attempts = attempts - 1 WHERE id = ?1",
             [id],
         )?;
+        Ok(())
+    }
+
+    /// A job made progress (a page's copies stored): the worker did not die
+    /// on what it did, so its earlier attempts no longer count.
+    pub fn job_progressed(&self, kind: JobKind, path: &str) -> Result<(), Error> {
+        self.conn
+            .prepare_cached(
+                "UPDATE jobs SET attempts = 1 WHERE kind = ?1 AND path = ?2 AND attempts > 1",
+            )?
+            .execute(params![kind.as_str(), path])?;
         Ok(())
     }
 
@@ -2615,7 +2703,10 @@ impl Catalog {
         Ok((
             set("SELECT original FROM books WHERE original IS NOT NULL
                  UNION SELECT hash FROM pages WHERE offset IS NULL OR file IS NOT NULL
-                 UNION SELECT hash FROM chapters")?,
+                 UNION SELECT hash FROM chapters
+                 UNION SELECT original FROM kept_originals
+                 UNION SELECT hash FROM kept_pages WHERE offset IS NULL OR file IS NOT NULL
+                 UNION SELECT hash FROM convert_pages WHERE hash IS NOT NULL")?,
             set("SELECT hash FROM pages")?,
         ))
     }
@@ -2625,7 +2716,8 @@ impl Catalog {
     pub fn forget_unused_variants(&self) -> Result<(), Error> {
         self.conn.execute_batch(
             "DELETE FROM variants WHERE hash NOT IN (SELECT hash FROM pages);
-             DELETE FROM variant_pages WHERE hash NOT IN (SELECT hash FROM pages);",
+             DELETE FROM variant_pages WHERE hash NOT IN (SELECT hash FROM pages);
+             DELETE FROM variant_failures WHERE hash NOT IN (SELECT hash FROM pages);",
         )
     }
 
@@ -2804,7 +2896,83 @@ impl Catalog {
                                               formats = excluded.formats, widths = excluded.widths",
             params![hash.as_bytes(), version, error, formats, widths],
         )?;
+        // A failure is counted, to be tried again later
+        // ([`Catalog::retry_failed_pages`]); a format not decoded is not.
+        match error {
+            Some(e) if !e.starts_with(UNSUPPORTED) => tx.execute(
+                "INSERT INTO variant_failures (hash, tries, at) VALUES (?1, 1, ?2)
+                 ON CONFLICT (hash) DO UPDATE SET tries = tries + 1, at = ?2",
+                params![hash.as_bytes(), crate::accounts::now()],
+            )?,
+            _ => tx.execute(
+                "DELETE FROM variant_failures WHERE hash = ?1",
+                [hash.as_bytes()],
+            )?,
+        };
         tx.commit()
+    }
+
+    /// Forgets the failures of pages whose copies are to be tried again,
+    /// so the next look for pages lacking copies takes them: each failure
+    /// after 1, 2, 4 and 8 days, then no more; failures from before they
+    /// were counted at once; every failure if `all` (the admin asked). Not
+    /// pages of a format Koma-1 does not decode. Returns how many.
+    pub fn retry_failed_pages(&self, now: i64, all: bool) -> Result<usize, Error> {
+        self.conn.execute(
+            &format!(
+                "DELETE FROM variant_pages WHERE error IS NOT NULL AND error NOT LIKE '{UNSUPPORTED}%'
+                   AND (?2 OR hash NOT IN (SELECT hash FROM variant_failures)
+                        OR hash IN (SELECT hash FROM variant_failures
+                                    WHERE tries < 5 AND at + 86400 * (1 << (tries - 1)) <= ?1))"
+            ),
+            params![now, all],
+        )
+    }
+
+    /// Where the page copies of present books stand ([`CopyStatus`]).
+    pub fn copy_status(&self, version: i64, min_width: u32) -> Result<CopyStatus, Error> {
+        let (pages, made, waiting, failed, unsupported, narrow) = self.conn.query_row(
+            &format!(
+                "SELECT count(*), COALESCE(SUM(v.hash IS NOT NULL AND v.error IS NULL), 0),
+                   COALESCE(SUM(v.hash IS NULL AND (p.width IS NULL OR p.width > ?2)), 0),
+                   COALESCE(SUM(v.error IS NOT NULL AND v.error NOT LIKE '{UNSUPPORTED}%'), 0),
+                   COALESCE(SUM(v.error LIKE '{UNSUPPORTED}%'), 0),
+                   COALESCE(SUM(v.hash IS NULL AND p.width <= ?2), 0)
+                 FROM (SELECT DISTINCT pages.hash, pages.width FROM pages
+                       JOIN books ON books.id = pages.book_id WHERE books.gone IS NULL) p
+                 LEFT JOIN variant_pages v ON v.hash = p.hash AND v.version = ?1"
+            ),
+            params![version, min_width],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
+        )?;
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT v.error, count(*) FROM variant_pages v
+             WHERE v.error IS NOT NULL AND v.version = ?1 AND v.hash IN
+               (SELECT pages.hash FROM pages JOIN books ON books.id = pages.book_id
+                WHERE books.gone IS NULL)
+             GROUP BY v.error ORDER BY count(*) DESC LIMIT 8",
+        )?;
+        let reasons = stmt
+            .query_map([version], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        Ok(CopyStatus {
+            pages,
+            made,
+            waiting,
+            failed,
+            unsupported,
+            narrow,
+            reasons,
+        })
     }
 
     /// The version a page's variants were made with, if they were.
@@ -3040,7 +3208,7 @@ pub(crate) fn prune_series(tx: &rusqlite::Transaction<'_>) -> Result<(), Error> 
     Ok(())
 }
 
-fn hash_from_row(r: &rusqlite::Row<'_>, i: usize) -> Result<blake3::Hash, Error> {
+pub(crate) fn hash_from_row(r: &rusqlite::Row<'_>, i: usize) -> Result<blake3::Hash, Error> {
     let bytes: [u8; 32] = r.get(i)?;
     Ok(blake3::Hash::from_bytes(bytes))
 }
