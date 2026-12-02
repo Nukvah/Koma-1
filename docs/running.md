@@ -5,7 +5,7 @@ Koma-1 is one image with two long-running modes that share one folder,
 
 | In `/data` | Holds |
 |---|---|
-| `library/` | taken in once: books found here (CBZ, ZIP, CB7 (7z) and EPUB files, and folders of images) when the worker first starts are added, and the folder is not read again. It is never changed: delete it once the first scan is done, if you like. |
+| `library/` | taken in once: books found here (CBZ, ZIP, CB7 (7z), CBR (RAR), PDF and EPUB files, and folders of images) when the worker first starts are added, and the folder is not read again. It is never changed: delete it once the first scan is done, if you like. |
 | `koma.db`, `blobs/` | the catalogue, which is the library (every book's name, folder and series), and the blob store, which holds its bytes: every book's file (`<hash>.<ext>`, a hard link to where it came from where it can be), and the page copies |
 | `accounts.db` | the accounts |
 | `uploads/`, `logs/` | uploads waiting to be filed, and the monthly upload log (`uploads-YYYY-MM.log`) |

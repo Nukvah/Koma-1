@@ -30,7 +30,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::archive::page::{PageError, PageLimits, copy_page};
-use crate::archive::sevenz;
 use crate::archive::size::read_size;
 use crate::archive::zip::{self, Limits, Method};
 use crate::archive::{self};
@@ -668,7 +667,9 @@ fn index_from(
         Source::Archive if is_epub(rel) => {
             index_epub(&path, blobs).map(|(p, m, e)| (p, Vec::new(), m, e))
         }
-        Source::Archive if is_7z(rel) => plain(index_7z(&path, blobs)),
+        Source::Archive if let Some(format) = sandboxed(rel) => {
+            plain(index_sandboxed(&path, format, blobs))
+        }
         Source::Archive => plain(index_book(&path, blobs)),
         Source::Photos(listing) => {
             plain(index_photos(src_root, listing)).map(|(mut p, mut v, m, e)| {
@@ -955,11 +956,11 @@ fn folder_of(rel: &str) -> &str {
 }
 
 /// Book files: `.cbz`, `.zip` (photo sets are often kept as plain zips),
-/// 7z (`.cb7`, `.7z`), and EPUB.
+/// 7z (`.cb7`, `.7z`), RAR (`.cbr`, `.rar`), PDF and EPUB.
 fn is_archive(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(stem, ext)| {
         !stem.is_empty()
-            && ["cbz", "zip", "cb7", "7z", "epub"]
+            && ["cbz", "zip", "cb7", "7z", "cbr", "rar", "pdf", "epub"]
                 .iter()
                 .any(|e| ext.eq_ignore_ascii_case(e))
     })
@@ -971,9 +972,27 @@ pub fn is_epub(name: &str) -> bool {
         .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("epub"))
 }
 
-fn is_7z(name: &str) -> bool {
-    name.rsplit_once('.')
-        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("cb7") || ext.eq_ignore_ascii_case("7z"))
+/// The sandboxed decoder a book is read with, by its extension: 7z
+/// (`.cb7`, `.7z`), RAR (`.cbr`, `.rar`) and PDF.
+pub fn sandboxed(name: &str) -> Option<crate::sandbox::Format> {
+    let (_, ext) = name.rsplit_once('.')?;
+    let ext = ext.to_ascii_lowercase();
+    match ext.as_str() {
+        "cb7" | "7z" => Some(crate::sandbox::Format::SevenZ),
+        "cbr" | "rar" => Some(crate::sandbox::Format::Rar),
+        "pdf" => Some(crate::sandbox::Format::Pdf),
+        _ => None,
+    }
+}
+
+/// What a sandboxed read of the book at `path` may take.
+pub fn limits_for(format: crate::sandbox::Format, path: &Path) -> crate::sandbox::Limits {
+    match format {
+        crate::sandbox::Format::Pdf | crate::sandbox::Format::PdfCheck => {
+            crate::sandbox::Limits::pdf(fs::metadata(path).map_or(0, |m| m.len()))
+        }
+        _ => crate::sandbox::Limits::default(),
+    }
 }
 
 /// Books in a series named "Unsorted": loose files in the library root whose
@@ -1376,34 +1395,25 @@ fn index_epub(path: &Path, blobs: &BlobStore) -> Result<(Vec<Page>, MetaFiles, E
     ))
 }
 
-/// Indexes one 7z book (CB7): read once, front to back, every page
-/// decompressed into the blob store as it comes.
-fn index_7z(path: &Path, blobs: &BlobStore) -> Result<Indexed, String> {
-    let limits = PageLimits::default();
-    let wanted = |m: &sevenz::Member| -> Option<u64> {
-        if m.is_dir || archive::is_hidden(&m.name) {
-            None
-        } else if archive::is_page_name(&m.name) {
-            Some(limits.max_bytes)
-        } else if crate::video::is_video_name(&m.name) {
-            Some(crate::video::MAX_VIDEO_BYTES)
-        } else if crate::meta::layer_of(&m.name).is_some() {
-            Some(crate::meta::MAX_META_BYTES)
-        } else {
-            None
-        }
-    };
-    let file = File::open(path).map_err(|e| e.to_string())?;
+/// A 7z, RAR or PDF book, decoded once in the sandbox (M11), front to back
+/// (7z and RAR are often solid): every page and video goes to the blob
+/// store, a PDF's pages as the pictures [`crate::pdf`] makes of them.
+fn index_sandboxed(
+    path: &Path,
+    format: crate::sandbox::Format,
+    blobs: &BlobStore,
+) -> Result<Indexed, String> {
     let mut found: Vec<(String, blake3::Hash, u64)> = Vec::new();
     let mut meta_files = Vec::new();
     let mut temps = Vec::new();
-    let read = sevenz::read(
-        io::BufReader::new(file),
-        &sevenz::Limits::default(),
-        wanted,
-        |member, data| {
-            if let Some(layer) = crate::meta::layer_of(&member.name)
-                && !archive::is_page_name(&member.name)
+    let read = crate::sandbox::read(
+        format,
+        path,
+        true,
+        &limits_for(format, path),
+        |name, size, data| {
+            if let Some(layer) = crate::meta::layer_of(name)
+                && !archive::is_page_name(name)
             {
                 let mut bytes = Vec::new();
                 data.read_to_end(&mut bytes)?;
@@ -1418,17 +1428,17 @@ fn index_7z(path: &Path, blobs: &BlobStore) -> Result<Indexed, String> {
             };
             let length = io::copy(data, &mut tee)?;
             tee.out.flush()?;
-            if length != member.size {
+            if length != size {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "size differs from the archive's",
                 ));
             }
-            let format = format_of(&member.name);
+            let format = format_of(name);
             let hash = tee.hasher.finalize();
             blobs.commit(&temp, &hash, &format)?;
             temps.pop();
-            found.push((member.name.clone(), hash, length));
+            found.push((name.to_owned(), hash, length));
             Ok(())
         },
     );
@@ -1650,7 +1660,7 @@ mod tests {
         assert!(is_archive("a.CBZ"));
         assert!(is_archive("a.zip"));
         assert!(!is_archive(".cbz"));
-        assert!(!is_archive("a.cbr"));
+        assert!(is_archive("a.cbr"));
         assert_eq!(stem("x/Ch. 10.5.cbz"), "Ch. 10.5");
         assert_eq!(format_of("p/1.JPEG"), "jpg");
     }

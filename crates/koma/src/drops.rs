@@ -128,13 +128,11 @@ enum Sort {
     Video,
     Book,
     Meta,
-    /// Read from M11 on.
-    Rar,
     Other,
 }
 
 use crate::video::VIDEO_EXTENSIONS;
-const BOOK_EXTENSIONS: [&str; 5] = ["cbz", "zip", "cb7", "7z", "epub"];
+const BOOK_EXTENSIONS: [&str; 8] = ["cbz", "zip", "cb7", "7z", "cbr", "rar", "pdf", "epub"];
 
 fn extension(name: &str) -> Option<&str> {
     name.rsplit_once('.')
@@ -155,8 +153,6 @@ fn sort_of(name: &str) -> Sort {
         Sort::Book
     } else if has_extension(name, &VIDEO_EXTENSIONS) {
         Sort::Video
-    } else if has_extension(name, &["cbr", "rar"]) {
-        Sort::Rar
     } else {
         Sort::Other
     }
@@ -815,13 +811,6 @@ pub fn plan(drop: &Drop) -> Plan {
             continue;
         }
         match planner.sorts[i] {
-            Sort::Rar => {
-                planner
-                    .plan
-                    .refused
-                    .push((i, "CBR is read from M11 on: convert it to CBZ first".into()));
-                continue;
-            }
             Sort::Video if !drop.cosplay => {
                 planner
                     .plan
@@ -1213,7 +1202,7 @@ mod tests {
     fn sorts() {
         assert_eq!(sort_of("001.JPG"), Sort::Image);
         assert_eq!(sort_of("Starfall 01.cb7"), Sort::Book);
-        assert_eq!(sort_of("old.cbr"), Sort::Rar);
+        assert_eq!(sort_of("old.cbr"), Sort::Book);
         assert_eq!(sort_of("ComicInfo.xml"), Sort::Meta);
         assert_eq!(sort_of("clip.MOV"), Sort::Video);
         assert_eq!(sort_of("notes.txt"), Sort::Other);

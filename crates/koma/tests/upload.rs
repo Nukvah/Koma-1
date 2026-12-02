@@ -405,7 +405,7 @@ async fn a_drop_is_planned_filed_logged_and_undone() {
             ("Starfall/Starfall 01.cbz", 10),
             ("Starfall/Starfall 02.cbz", 10),
             ("Starfall/Starfall 03.cbz", 10),
-            ("Starfall/old.cbr", 10),
+            ("Starfall/trailer.mp4", 10),
         ];
         let items: Vec<Value> = items
             .iter()

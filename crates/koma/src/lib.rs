@@ -36,7 +36,9 @@ pub mod optimise;
 pub mod organise;
 pub mod pack;
 pub mod password;
+pub mod pdf;
 pub mod rename;
+pub mod sandbox;
 pub mod scan;
 pub mod search;
 pub mod serve;
@@ -64,6 +66,11 @@ pub fn run<I>(args: I, env: cli::Env) -> ExitCode
 where
     I: IntoIterator<Item = OsString>,
 {
+    let args: Vec<OsString> = args.into_iter().collect();
+    // The sandboxed decoder, run by the worker (not a command for people).
+    if args.first().is_some_and(|a| a == "decode") {
+        return sandbox::child(&args[1..]);
+    }
     match cli::parse(args, env) {
         Ok(Command::Serve {
             listen,

@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 sevenz-rust2 = { version = "0.27", default-features = false, features = ["compress"] }
+# RAR (CBR) archives for tests, written by rars (the reader Koma-1 uses).
+rars = { version = "0.13.2", default-features = false, features = ["write"] }
 
 [lints]
 workspace = true
