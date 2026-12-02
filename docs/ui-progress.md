@@ -356,3 +356,25 @@ screens differ from the drawings:
 - **A video that cannot be played** (some MKV and MOV) says so in its place,
   with Download.
 
+
+## Renaming and merging cosplayers
+
+A cosplayer spelt two ways (often only in capitals) was two cosplayers, and
+nothing could put them together for good: the tidy files every set by the
+cosplayer its file names spell, so a set moved to the other spelling, a set
+merged into the other's, or the cosplayer's folder renamed (organise mode)
+was moved back after each change. Mock-ups on the real pages approved; built
+as drawn, with these decisions:
+
+- **Where:** a cosplayer's page has **Rename or merge…** beside Add files;
+  the Cosplayers page has a note over the cards when names differ only in
+  capitals, whose **Merge them…** opens the same page with the spelling with
+  the most sets already typed.
+- **What it does:** each variant moves to the new cosplayer's folder, the
+  cosplayer in its file name written the new way, so the plan lists files,
+  not folders. The old spelling (in lower case: every capitalisation of it)
+  is remembered for the library, so the tidy, and the plan of files added
+  later, file it under the new name. A name another cosplayer has merges
+  them: a set both have becomes one, its variants side by side; a file name
+  already taken gets a “(2)”.
+- **Undo** (in Jobs) moves every file back and forgets the spelling.

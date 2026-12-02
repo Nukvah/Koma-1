@@ -596,12 +596,70 @@ fn pile_head(p: &Pile) -> Markup {
                         (icon(Icon::Play)) (super::parts::fit(&format!("Read on · {}", r.series)))
                     }
                 }
+                @if p.may_add && l.kind == crate::libraries::Kind::Cosplay {
+                    a class="btn" href=(rename_url(l, &p.name, None)) { "Rename or merge…" }
+                }
                 @if p.may_add {
                     a class="btn" href={ "/add?l=" (encode_path_part(&l.folder)) } { (icon(Icon::Upload)) "Add files" }
                 }
             }
         }
     }
+}
+
+/// The page renaming a collection (a cosplayer: or merging it), with a
+/// new name already typed (`into`).
+fn rename_url(l: &Library, name: &str, into: Option<&str>) -> String {
+    let mut url = format!(
+        "/many/move?l={}&c={}&rename=1",
+        encode_path_part(&l.folder),
+        encode_path_part(name)
+    );
+    if let Some(into) = into {
+        url.push_str(&format!(
+            "&to={}&how=into&into={}",
+            encode_path_part(&l.folder),
+            encode_path_part(into)
+        ));
+    }
+    url
+}
+
+/// `A, B and C`.
+fn and_list(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// Cosplayers of a library whose names differ only in capitals: each
+/// group's spellings, the one with the most sets first.
+fn same_cosplayers(piles: &[Pile]) -> Vec<Vec<&Pile>> {
+    let mut groups: Vec<Vec<&Pile>> = Vec::new();
+    for p in piles {
+        if p.library.kind != crate::libraries::Kind::Cosplay || !p.may_add {
+            continue;
+        }
+        let key = p.name.to_lowercase();
+        match groups
+            .iter_mut()
+            .find(|g| g[0].library.folder == p.library.folder && g[0].name.to_lowercase() == key)
+        {
+            Some(g) => g.push(p),
+            None => groups.push(vec![p]),
+        }
+    }
+    groups.retain(|g| g.len() > 1);
+    for g in &mut groups {
+        g.sort_by(|a, b| {
+            (b.series, b.books)
+                .cmp(&(a.series, a.books))
+                .then(a.name.cmp(&b.name))
+        });
+    }
+    groups
 }
 
 /// `/collections`: the collections of one library (`?l=`), or of all, as
@@ -638,6 +696,16 @@ pub fn collections_page(
         }
         p class="dim intro" {
             "A folder that holds series folders is a collection. It shows as a stack and opens to its series; it also comes first on the library page."
+        }
+        @for g in same_cosplayers(piles) {
+            @let names: Vec<&str> = g.iter().map(|p| p.name.as_str()).collect();
+            div class="note info same-person" {
+                (icon(Icon::Info))
+                span class="grow" {
+                    b { (and_list(&names)) } " differ only in capitals: they look like one cosplayer."
+                }
+                a href=(rename_url(&g[0].library, &g[g.len() - 1].name, Some(&g[0].name))) { "Merge them…" }
+            }
         }
         @if piles.is_empty() {
             (state(State {

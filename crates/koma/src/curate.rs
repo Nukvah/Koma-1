@@ -1171,8 +1171,11 @@ struct ManyData {
     series: Vec<(crate::catalog::Series, u64)>,
     notes: Vec<String>,
     plan: Option<Result<organise::Plan, String>>,
-    /// The payload of the change.
+    /// The kind and payload of the change.
+    kind: &'static str,
     payload: Value,
+    /// A cosplayer renamed: the cosplayer it merges into, if any.
+    merge_into: Option<String>,
 }
 
 async fn many_data(state: &AppState, me: &Viewer, ask: &ManyAsk) -> Result<ManyData, Failure> {
@@ -1263,8 +1266,85 @@ async fn many_data(state: &AppState, me: &Viewer, ask: &ManyAsk) -> Result<ManyD
             } else {
                 library != lib.folder || together
             };
-            let payload = json!({ "many": items });
-            let plan = asked.then(|| organise::plan(c, "series", &payload));
+            let mut kind = "series";
+            let mut payload = json!({ "many": items });
+            let mut merge_into = None;
+            // A cosplayer renamed: its variants, the cosplayer in their
+            // names changed too (the tidy files them by it), and the old
+            // spelling remembered; a name another has merges them.
+            if rename && lib.kind == crate::libraries::Kind::Cosplay {
+                let from = picked.collections.first().cloned().unwrap_or_default();
+                kind = "cosplayer";
+                payload = json!({ "library": lib.folder, "from": from, "to": into });
+                notes.clear();
+                let key = into.to_lowercase();
+                let same: Vec<&String> = collections
+                    .iter()
+                    .filter(|c| **c != from && c.to_lowercase() == key)
+                    .collect();
+                let target = same.iter().find(|c| ***c == into).or(same.first()).copied();
+                // Other spellings of either name go along (the spelling
+                // is remembered in lower case).
+                let also: Vec<String> = collections
+                    .iter()
+                    .filter(|c| {
+                        **c != from
+                            && Some(*c) != target
+                            && (c.to_lowercase() == from.to_lowercase() || c.to_lowercase() == key)
+                    })
+                    .cloned()
+                    .collect();
+                if let Some(target) = target {
+                    let sets_of = |who: &str| -> Result<Vec<String>, Failure> {
+                        let under = format!("{}/{who}/", lib.folder);
+                        Ok(c.series()?
+                            .into_iter()
+                            .filter(|s| s.path.starts_with(&under))
+                            .map(|s| s.name)
+                            .collect())
+                    };
+                    let theirs = sets_of(target)?;
+                    let mut mine = sets_of(&from)?;
+                    for a in &also {
+                        mine.extend(sets_of(a)?);
+                    }
+                    let both: Vec<String> = mine
+                        .iter()
+                        .filter(|m| theirs.iter().any(|t| t.eq_ignore_ascii_case(m)))
+                        .cloned()
+                        .collect();
+                    let mut n = format!(
+                        "Merging into {target} ({}): its sets and these go together.",
+                        crate::ui::library::plural(theirs.len() as i64, w.series)
+                    );
+                    match both.len() {
+                        0 => {}
+                        1 => n.push_str(&format!(
+                            " {} is in both: they become one set, the variants side by side.",
+                            both[0]
+                        )),
+                        _ => n.push_str(&format!(
+                            " {} are in both: each becomes one set, the variants side by side.",
+                            and_list(&both)
+                        )),
+                    }
+                    notes.push(n);
+                    merge_into = Some((*target).clone());
+                }
+                if !also.is_empty() {
+                    notes.push(format!(
+                        "{} {} only in capitals: {} to {into} too.",
+                        and_list(&also),
+                        if also.len() == 1 { "differs" } else { "differ" },
+                        if also.len() == 1 {
+                            "it goes"
+                        } else {
+                            "they go"
+                        }
+                    ));
+                }
+            }
+            let plan = asked.then(|| organise::plan(c, kind, &payload));
             Ok(ManyData {
                 lib,
                 places,
@@ -1273,7 +1353,9 @@ async fn many_data(state: &AppState, me: &Viewer, ask: &ManyAsk) -> Result<ManyD
                 series,
                 notes,
                 plan,
+                kind,
                 payload,
+                merge_into,
             })
         })
         .await
@@ -1294,7 +1376,9 @@ fn many_html(me: &Viewer, ask: &ManyAsk, d: &ManyData, error: Option<&str>) -> S
                 .map(|(s, _)| s.name.as_str()),
         )
         .collect();
+    let cosplay = d.lib.kind == crate::libraries::Kind::Cosplay;
     let heading = match (ask.rename, ask.picked.collections.first()) {
+        (true, Some(c)) if cosplay => format!("Rename or merge the {} {c}", w.collection.0),
         (true, Some(c)) => format!("Rename the {} {c}", w.collection.0),
         _ => format!(
             "Move {}",
@@ -1342,6 +1426,8 @@ fn many_html(me: &Viewer, ask: &ManyAsk, d: &ManyData, error: Option<&str>) -> S
         collections: &d.collections,
         notes: &d.notes,
         plan,
+        files: d.kind == "cosplayer",
+        merge_into: d.merge_into.as_deref(),
         series: d.series.len(),
         size: d.series.iter().map(|(_, b)| b).sum(),
         error,
@@ -1389,6 +1475,9 @@ pub async fn many_move_apply(
         .find(|p| p.folder == d.library)
         .map_or(d.library.clone(), |p| p.name.clone());
     let title = match (ask.rename, ask.picked.collections.first()) {
+        (true, Some(c)) if d.merge_into.is_some() => {
+            format!("Merge the {} {c} into {}", w.collection.0, ask.into)
+        }
         (true, Some(c)) => format!("Rename the {} {c} to {}", w.collection.0, ask.into),
         _ => {
             let to = if ask.together && !ask.into.is_empty() {
@@ -1402,7 +1491,7 @@ pub async fn many_move_apply(
             )
         }
     };
-    let (op, done) = queue(&state, &me, "series", d.payload.clone(), title).await?;
+    let (op, done) = queue(&state, &me, d.kind, d.payload.clone(), title).await?;
     let lib_url = d
         .places
         .iter()

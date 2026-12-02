@@ -755,6 +755,8 @@ fn many_preview(theme: Theme, query: &str) -> String {
         collections: &["Moonforge".to_owned(), "Night picks".to_owned()],
         notes: &notes,
         plan: planned.then_some(Ok(&rows[..])),
+        files: false,
+        merge_into: None,
         series: if rename { 3 } else { 5 },
         size: 9_321_000_000,
         error: None,

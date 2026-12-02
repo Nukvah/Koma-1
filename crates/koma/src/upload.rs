@@ -501,6 +501,22 @@ pub async fn plan(
                 }
             }
             let mut plan = drops::plan(&drop);
+            // A cosplayer renamed or merged: files spelling the old name
+            // go to the new one (as the tidy would file them).
+            if cosplay {
+                let renamed: std::collections::HashMap<String, String> =
+                    c.cosplayer_names(&lib.folder)?.into_iter().collect();
+                for j in &mut plan.jobs {
+                    if let Place::Folder {
+                        collection: Some(who),
+                        ..
+                    } = &mut j.place
+                        && let Some(name) = renamed.get(&who.to_lowercase())
+                    {
+                        *who = name.clone();
+                    }
+                }
+            }
             let in_library: Vec<(Series, i64)> = c.series_in_library(&lib.folder)?;
             let series_at = |path: &str| {
                 in_library

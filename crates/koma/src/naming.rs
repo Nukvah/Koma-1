@@ -358,6 +358,18 @@ pub fn cosplay_libraries(c: &Catalog) -> Result<Vec<String>, Error> {
 /// its set would also get keeps its own. Sets with no cosplayer in their
 /// name are left, for the fix-up queue.
 pub fn tidy_rows(c: &Catalog, folder: &str, kept: &HashSet<String>) -> Result<Vec<Row>, Error> {
+    let renamed: HashMap<String, String> = c.cosplayer_names(folder)?.into_iter().collect();
+    tidy_rows_named(c, folder, kept, &renamed)
+}
+
+/// [`tidy_rows`] with the cosplayers renamed or merged as `renamed` has
+/// them (a spelling in lower case: the name it is filed under).
+pub fn tidy_rows_named(
+    c: &Catalog,
+    folder: &str,
+    kept: &HashSet<String>,
+    renamed: &HashMap<String, String>,
+) -> Result<Vec<Row>, Error> {
     struct Found {
         id: i64,
         path: String,
@@ -383,6 +395,8 @@ pub fn tidy_rows(c: &Catalog, folder: &str, kept: &HashSet<String>) -> Result<Ve
             }
         };
         let n = names::cosplay_name(stem);
+        let who = clean(&n.cosplayer);
+        let who = renamed.get(&who.to_lowercase()).cloned().unwrap_or(who);
         found.push(Found {
             id,
             path: path.clone(),
@@ -390,7 +404,7 @@ pub fn tidy_rows(c: &Catalog, folder: &str, kept: &HashSet<String>) -> Result<Ve
             series,
             ext,
             circle: clean(&n.circle),
-            who: clean(&n.cosplayer),
+            who,
             set: clean(&n.set),
             variant: clean(&n.variant),
             file,

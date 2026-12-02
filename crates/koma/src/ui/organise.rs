@@ -486,6 +486,11 @@ pub struct ManyMovePage<'a> {
     /// What the plan says beside its rows: collections that meet.
     pub notes: &'a [String],
     pub plan: Option<Result<&'a [PlanRow], &'a str>>,
+    /// The plan moves files, not folders (a cosplayer renamed: the
+    /// cosplayer in each file's name changes too).
+    pub files: bool,
+    /// A cosplayer renamed into another's name: that cosplayer.
+    pub merge_into: Option<&'a str>,
     /// Series moved, and their bytes.
     pub series: usize,
     pub size: u64,
@@ -519,7 +524,8 @@ pub fn many_move_page(p: &ManyMovePage<'_>) -> Markup {
         }
         a class="btn" href=(p.back.0) { "Cancel" }
         button class="btn primary" type="submit" form="apply" disabled[rows.is_none() || moving == 0] {
-            @if p.rename.is_some() { "Rename the " (cw.0) } @else { "Move " (plural(moving as i64, sw)) }
+            @if let Some(m) = p.merge_into { "Merge into " (m) }
+            @else if p.rename.is_some() { "Rename the " (cw.0) } @else { "Move " (plural(moving as i64, sw)) }
         }
     };
     let where_to = html! {
@@ -534,7 +540,11 @@ pub fn many_move_page(p: &ManyMovePage<'_>) -> Markup {
                     "The " (cw.0) " " b { (old) } " becomes"
                     input name="into" value=(p.into) required autocomplete="off" data-live-text;
                 }
-                p class="small dim" { "Its folder gets the new name; every " (sw.0) " in it goes along. A name another " (cw.0) " has puts them together." }
+                @if p.files {
+                    p class="small dim" { "A name another " (cw.0) " has (capitals aside) merges the two. The " (cw.0) " in each file name changes too, and the old spelling is remembered: files added later as " (old) " go to the new name." }
+                } @else {
+                    p class="small dim" { "Its folder gets the new name; every " (sw.0) " in it goes along. A name another " (cw.0) " has puts them together." }
+                }
             } @else {
                 h2 { "Where to" }
                 div class="pills" role="group" aria-label="Library" {
@@ -570,7 +580,11 @@ pub fn many_move_page(p: &ManyMovePage<'_>) -> Markup {
             div class="fl-plan-head" {
                 h2 { "The plan " span class="dim" { "· a dry run, nothing has moved yet" } }
                 @if let Some(rows) = rows {
-                    span class="dim small" { (plural(rows.len() as i64, ("folder", "folders"))) " · moved whole, with every file in them" }
+                    @if p.files {
+                        span class="dim small" { (plural(rows.len() as i64, ("file", "files"))) " · each moved and renamed" }
+                    } @else {
+                        span class="dim small" { (plural(rows.len() as i64, ("folder", "folders"))) " · moved whole, with every file in them" }
+                    }
                 }
             }
             @match p.plan {
@@ -598,18 +612,22 @@ pub fn many_move_page(p: &ManyMovePage<'_>) -> Markup {
                         @for r in rows {
                             div class={ "fl-row" @if r.clash { " clash" } } data-from=(r.from) data-to=(r.to) {
                                 div class="fl-move" {
-                                    code class="fl-path" { (r.from) "/" }
+                                    code class="fl-path" { (r.from) @if !p.files { "/" } }
                                     span class="fl-arrow" { "→" }
                                     (path_change(&r.from, &r.to))
                                 }
                                 @if r.clash {
                                     div class="fl-clash" {
-                                        span { b { "A folder of that name is already there." } " This one is named with “(2)”: merge them after, from its page, if they are the same." }
+                                        @if p.files {
+                                            span { b { "A file of that name is already there." } " This one is named with “(2)”." }
+                                        } @else {
+                                            span { b { "A folder of that name is already there." } " This one is named with “(2)”: merge them after, from its page, if they are the same." }
+                                        }
                                     }
                                 }
                             }
                         }
-                        p class="small dim fl-foot" { "Reading progress, details and edits go with the books. One journaled change: Undo stays in Jobs while the folders are as it leaves them." }
+                        p class="small dim fl-foot" { "Reading progress, details and edits go with the books. One journaled change: Undo stays in Jobs while the " (if p.files { "files" } else { "folders" }) " are as it leaves them." }
                     }
                 }
             }

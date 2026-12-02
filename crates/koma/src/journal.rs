@@ -246,6 +246,41 @@ impl Catalog {
         Ok(())
     }
 
+    /// The cosplayers renamed or merged in a cosplay library: each
+    /// spelling (lower case) and the name it is filed under. None before
+    /// the worker made the table.
+    pub fn cosplayer_names(&self, library: &str) -> Result<Vec<(String, String)>, Error> {
+        let mut stmt = match self.conn.prepare_cached(
+            "SELECT spelling, name FROM cosplayer_names WHERE library = ?1 ORDER BY spelling",
+        ) {
+            Ok(s) => s,
+            Err(rusqlite::Error::SqliteFailure(_, Some(m))) if m.contains("no such table") => {
+                return Ok(Vec::new());
+            }
+            Err(e) => return Err(e),
+        };
+        stmt.query_map([library], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect()
+    }
+
+    /// Sets a cosplay library's names as a whole (a rename, or its undo).
+    pub fn set_cosplayer_names(
+        &mut self,
+        library: &str,
+        names: &[(String, String)],
+    ) -> Result<(), Error> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM cosplayer_names WHERE library = ?1", [library])?;
+        for (spelling, name) in names {
+            tx.execute(
+                "INSERT OR REPLACE INTO cosplayer_names (library, spelling, name) VALUES (?1, ?2, ?3)",
+                params![library, spelling, name],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Changes left running or paused (a restart, or a pause), oldest
     /// first. Not conversions: the worker takes them up between jobs
     /// (crate::convert).
