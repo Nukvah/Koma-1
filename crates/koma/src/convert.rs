@@ -479,7 +479,9 @@ impl Catalog {
         for &b in books {
             tx.execute(
                 "INSERT OR IGNORE INTO convert_queue (op, book_id, preset, pages)
-                 SELECT ?1, id, ?2, page_count FROM books WHERE id = ?3",
+                 SELECT ?1, id, ?2,
+                        page_count - (SELECT count(*) FROM videos WHERE book_id = books.id)
+                 FROM books WHERE id = ?3",
                 params![op, preset.as_str(), b],
             )?;
         }

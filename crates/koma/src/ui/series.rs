@@ -80,6 +80,9 @@ pub struct Volume {
     pub size: u64,
     pub progress: Progress,
     pub cover: Option<Cover>,
+    /// A photo set's videos (M10): how many, and their length in all
+    /// (milliseconds). `length` counts them with the photos.
+    pub videos: (i64, u64),
 }
 
 impl Volume {
@@ -250,8 +253,12 @@ pub struct SeriesPage<'a> {
     /// Select mode, and what it starts with picked.
     pub select: Option<Pick>,
     pub note: Option<&'a Note>,
-    /// A cosplay set: each variant's photos, in its books' order.
-    pub photos: &'a [(i64, Vec<crate::ui::reader::PageImage>)],
+    /// A cosplay set: each variant's photos and videos, in its books' order.
+    pub photos: &'a [(
+        i64,
+        Vec<crate::ui::reader::PageImage>,
+        Vec<crate::catalog::Video>,
+    )],
     /// The variant tab chosen (`?v=`), else all.
     pub variant: Option<i64>,
 }
@@ -408,7 +415,10 @@ fn summary(text: &str) -> Markup {
 fn banner(s: &SeriesPage<'_>, start: Start) -> Markup {
     let w = s.words();
     let (epubs, pictures): (Vec<&Volume>, Vec<&Volume>) = s.volumes.iter().partition(|v| v.epub);
-    let pages: i64 = pictures.iter().map(|v| v.length).sum();
+    let pages: i64 = pictures.iter().map(|v| v.length - v.videos.0).sum();
+    let (videos, video_ms) = pictures
+        .iter()
+        .fold((0, 0), |(n, ms), v| (n + v.videos.0, ms + v.videos.1));
     let cosplay = s.library.kind == crate::libraries::Kind::Cosplay;
     let page_word = if cosplay {
         ("photo", "photos")
@@ -444,6 +454,12 @@ fn banner(s: &SeriesPage<'_>, start: Start) -> Markup {
                         }
                         span class="chip glass" { (plural(s.volumes.len() as i64, w)) }
                         @if pages > 0 { span class="chip glass" { (plural(pages, page_word)) } }
+                        @if videos > 0 {
+                            span class="chip glass" {
+                                (plural(videos, ("video", "videos")))
+                                @if video_ms > 0 { " · " (crate::ui::reader::clock(video_ms)) }
+                            }
+                        }
                         @if chapters > 0 { span class="chip glass" { (plural(chapters, ("chapter", "chapters"))) } }
                         span class="chip glass" { (human_size(s.size())) }
                         @if !cosplay {
@@ -462,6 +478,7 @@ fn banner(s: &SeriesPage<'_>, start: Start) -> Markup {
                         span class="facts-line" {
                             (plural(s.volumes.len() as i64, w))
                             @if pages > 0 { " · " (plural(pages, page_word)) }
+                            @if videos > 0 { " · " (plural(videos, ("video", "videos"))) }
                             @if chapters > 0 { " · " (plural(chapters, ("chapter", "chapters"))) }
                             " · " (human_size(s.size()))
                             @if !cosplay {
@@ -683,8 +700,35 @@ fn variant_name(v: &Volume) -> String {
     }
 }
 
-/// A cosplay set's photos: a tab per variant (and All), then the photos in
-/// a grid, each opening in the reader.
+/// What a variant holds, in words: "52 photos · 1 video", "2 videos".
+fn holds(v: &Volume) -> String {
+    let photos = v.length - v.videos.0;
+    match (photos, v.videos.0) {
+        (p, 0) => plural(p, ("photo", "photos")),
+        (0, n) => plural(n, ("video", "videos")),
+        (p, n) => format!(
+            "{} · {}",
+            plural(p, ("photo", "photos")),
+            plural(n, ("video", "videos"))
+        ),
+    }
+}
+
+/// A video's tile (M10): a placeholder with a play mark and its length,
+/// until Koma-1 can take a frame for it.
+fn video_tile(href: &str, v: &crate::catalog::Video) -> Markup {
+    html! {
+        a class="vid" href=(href) aria-label={ "Video, " (v.name) } {
+            span class="vid-play" { (icon(Icon::Play)) }
+            @if let Some(ms) = v.duration_ms { span class="vid-len" { (crate::ui::reader::clock(ms)) } }
+        }
+    }
+}
+
+/// A cosplay set's photos and videos: a tab per variant (and All), then
+/// them in a grid in the set's order, each opening in the reader. With
+/// videos, a choice of photos and videos, photos or videos (no script: the
+/// radios hide the others).
 fn photos(s: &SeriesPage<'_>) -> Markup {
     let total: i64 = s.volumes.iter().map(|v| v.length).sum();
     let shown: Vec<&Volume> = s
@@ -693,32 +737,54 @@ fn photos(s: &SeriesPage<'_>) -> Markup {
         .filter(|v| s.variant.is_none_or(|id| v.id == id))
         .collect();
     let many = s.volumes.len() > 1;
+    let videos = s.volumes.iter().any(|v| v.videos.0 > 0);
     let tab = |id: Option<i64>| match id {
         Some(id) => s.with(&format!("v={id}")),
         None => s.with(""),
     };
     html! {
         section class="set" aria-label="Photos" {
-            @if many {
-                nav class="pills set-tabs" aria-label="Variants" {
-                    a class="pill" href=(tab(None)) aria-current=[s.variant.is_none().then_some("true")] {
-                        "All " span class="dim" { (crate::ui::library::thousands(total)) }
-                    }
-                    @for v in s.volumes {
-                        a class="pill" href=(tab(Some(v.id))) aria-current=[(s.variant == Some(v.id)).then_some("true")] {
-                            (variant_name(v)) " " span class="dim" { (crate::ui::library::thousands(v.length)) }
+            @if videos {
+                input type="radio" name="show" id="show-all" class="show-pick" checked;
+                input type="radio" name="show" id="show-photos" class="show-pick";
+                input type="radio" name="show" id="show-videos" class="show-pick";
+            }
+            div class="set-bar" {
+                @if many {
+                    nav class="pills set-tabs" aria-label="Variants" {
+                        a class="pill" href=(tab(None)) aria-current=[s.variant.is_none().then_some("true")] {
+                            "All " span class="dim" { (crate::ui::library::thousands(total)) }
                         }
+                        @for v in s.volumes {
+                            a class="pill" href=(tab(Some(v.id))) aria-current=[(s.variant == Some(v.id)).then_some("true")] {
+                                (variant_name(v)) " " span class="dim" { (crate::ui::library::thousands(v.length)) }
+                            }
+                        }
+                    }
+                }
+                @if videos {
+                    div class="seg set-show" role="group" aria-label="Show" {
+                        label for="show-all" { "Photos and videos" }
+                        label for="show-photos" { "Photos" }
+                        label for="show-videos" { "Videos" }
                     }
                 }
             }
             @for v in shown {
                 @if many && s.variant.is_none() {
-                    h2 class="set-head" { (variant_name(v)) " " span class="dim" { (plural(v.length, ("photo", "photos"))) } }
+                    h2 class="set-head" { (variant_name(v)) " " span class="dim" { (holds(v)) } }
                 }
                 div class="photos" {
-                    @if let Some((_, pages)) = s.photos.iter().find(|(b, _)| *b == v.id) {
-                        @for (i, p) in pages.iter().enumerate() {
-                            a href={ "/r/" (v.id) "/" (i + 1) } { (p.thumb(&format!("{} · {}", variant_name(v), i + 1))) }
+                    @if let Some((_, pages, vids)) = s.photos.iter().find(|(b, ..)| *b == v.id) {
+                        @for (i, m) in crate::pack::media_order(pages.len(), vids).into_iter().enumerate() {
+                            @match m {
+                                crate::pack::Media::Page(p) => {
+                                    a href={ "/r/" (v.id) "/" (i + 1) } { (pages[p].thumb(&format!("{} · {}", variant_name(v), i + 1))) }
+                                }
+                                crate::pack::Media::Video(j) => {
+                                    (video_tile(&format!("/r/{}/{}", v.id, i + 1), &vids[j]))
+                                }
+                            }
                         }
                     }
                 }
@@ -798,6 +864,7 @@ mod tests {
             size: 150_000_000,
             progress,
             cover: None,
+            videos: (0, 0),
         }
     }
 

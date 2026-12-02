@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Set with videos · Koma-1 UI</title>
+<!-- Canvas: 1440×1100, fluid to desktop QHD. M10 wave 2 draft. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0B0C10;color:#EDEEF2;font:14px/1.45 'Inter Tight',system-ui,sans-serif}
+a{color:#EDEEF2;text-decoration:none}
+button{font:inherit;color:inherit;border:0;cursor:pointer}
+.shell{display:flex;min-height:100vh}
+.side{flex:none;width:260px;padding:28px 16px;box-sizing:border-box;background:#0B0C10;display:flex;flex-direction:column;gap:22px}
+.brand{font-size:20px;font-weight:700;letter-spacing:-.02em;padding:0 12px}.brand i{font-style:normal;color:#8EA2FF}
+.nav{display:flex;flex-direction:column;gap:4px}.nav a{height:40px;padding:0 12px;display:flex;align-items:center;gap:12px;border-radius:12px;color:#C9CDD6}
+.nav a[aria-current]{background:#1A1D25;color:#EDEEF2;font-weight:600}
+.nav p{margin:0 0 6px;padding:0 12px;font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#9097A3}
+.dot{width:7px;height:7px;border-radius:50%}.n{margin-left:auto;color:#9097A3;font-size:12px}
+.main{flex:1;min-width:0}
+.head{padding:20px 40px 40px;background:linear-gradient(180deg,#22352F,#16201E)}
+.crumb{color:#9097A3;font-size:13px;margin:28px 0 24px;display:flex;gap:10px}.crumb b{color:#EDEEF2;font-weight:500}
+.search{width:520px;height:44px;border-radius:12px;background:rgba(11,12,16,.45);color:#9097A3;display:flex;align-items:center;padding:0 16px;box-sizing:border-box}
+.hero{display:flex;gap:40px;align-items:flex-end}
+.cover{width:236px;aspect-ratio:2/3;border-radius:16px;background:linear-gradient(160deg,#C08A9E,#4A2A3E)}
+h1{margin:0 0 14px;font-size:56px;font-weight:700;letter-spacing:-.04em}
+.tags{display:flex;gap:8px;margin-bottom:38px}.tag{padding:6px 12px;border-radius:999px;background:rgba(11,12,16,.4);font-size:13px;color:#C9CDD6}
+.tag.new{box-shadow:0 0 0 1.5px #8EA2FF;color:#EDEEF2}
+.acts{display:flex;gap:10px}.btn{height:48px;padding:0 20px;border-radius:999px;background:rgba(255,255,255,.12);display:inline-flex;align-items:center;gap:10px;font-weight:500;font-size:15px}
+.btn.light{background:#EDEEF2;color:#0B0C10;font-weight:600}
+.body{padding:24px 40px 80px}
+.tabs{display:flex;gap:8px;align-items:center;margin-bottom:24px}
+.pill{height:38px;padding:0 14px;border-radius:999px;background:#15171D;display:inline-flex;align-items:center;gap:8px;font-size:15px}
+.pill i{font-style:normal;color:#9097A3}.pill[aria-pressed=true]{background:#EDEEF2;color:#0B0C10;font-weight:600}.pill[aria-pressed=true] i{color:#5A5F6B}
+.seg{display:flex;padding:3px;border-radius:12px;background:#15171D}.seg span{padding:7px 12px;border-radius:9px;color:#9097A3}.seg span[aria-current]{background:#2A2E39;color:#EDEEF2;font-weight:600}
+h2{margin:28px 0 12px;font-size:16px}h2 i{font-style:normal;font-weight:400;color:#9097A3;font-size:13px}
+.photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.photos>*{aspect-ratio:2/3;border-radius:10px;position:relative;display:block}
+.vid{background:#15171D repeating-linear-gradient(135deg,transparent 0 10px,rgba(255,255,255,.025) 10px 20px);box-shadow:inset 0 0 0 1px #2A2E39;display:grid!important;place-items:center}
+.vid .play{width:52px;height:52px;border-radius:50%;background:rgba(237,238,242,.14);display:grid;place-items:center;padding-left:3px;box-sizing:border-box}
+.vid .len{position:absolute;left:8px;bottom:8px;padding:2px 8px;border-radius:999px;background:rgba(11,12,16,.8);font-size:12px;font-weight:600;font-variant-numeric:tabular-nums}
+.vid:hover{box-shadow:inset 0 0 0 2px #8EA2FF}
+.notes{margin-top:36px;max-width:900px;padding:16px 18px;border-radius:18px;background:#1C2033;color:#C9CDD6;font-size:13px}
+.notes b{color:#EDEEF2}.notes ul{margin:8px 0 0;padding-left:18px}.notes li{margin:4px 0}
+.draft{position:fixed;bottom:12px;left:12px;padding:6px 12px;border-radius:999px;background:#2A2416;color:#E8C468;font-size:12px;font-weight:600}
+</style>
+</head>
+<body>
+<div class="shell">
+<nav class="side"><a class="brand" href="#">koma<i>/</i>1</a>
+<div class="nav"><a href="#" aria-current="page">Library</a><a href="#">Recent</a><a href="#">Collections</a><a href="#">Ingest</a></div>
+<div class="nav"><p>Libraries</p><a href="#" aria-current="page"><span class="dot" style="background:#F2A541"></span>Cosplay<span class="n">12</span></a></div>
+</nav>
+<div class="main">
+<div class="head">
+<div class="search">Search titles, authors, tags</div>
+<div class="crumb">Cosplay / Mirelle / <b>Summer Beach</b></div>
+<div class="hero"><div class="cover"></div>
+<div><h1>Summer Beach</h1>
+<div class="tags"><span class="tag">3 variants</span><span class="tag">92 photos</span><span class="tag new">3 videos · 2:31</span><span class="tag">1.9 GB</span></div>
+<div class="acts"><button class="btn light">▷ View from the start</button><button class="btn">Select</button><button class="btn">Download all · 1.9 GB</button><button class="btn">···</button></div></div></div>
+</div>
+<div class="body">
+<div class="tabs"><button class="pill" aria-pressed="true">All <i>95</i></button><button class="pill">Clips <i>2</i></button><button class="pill">Sailor <i>40</i></button><button class="pill">Swimsuit <i>53</i></button>
+<span style="flex:1"></span><span class="seg" role="group" aria-label="Show"><span aria-current="true">Photos and videos</span><span>Photos</span><span>Videos</span></span></div>
+<h2>Clips <i>2 videos</i></h2>
+<div class="photos"><a class="vid" href="Reader.html" aria-label="Video, 1:05"><span class="play"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg></span><span class="len">1:05</span></a>
+<a class="vid" href="Reader.html" aria-label="Video, 0:38"><span class="play"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg></span><span class="len">0:38</span></a></div>
+<h2>Sailor <i>40 photos</i></h2>
+<div class="photos"><span style="background:#C08A9E"></span>
+<span style="background:#7A5A6E"></span>
+<span style="background:#8C5A86"></span>
+<span style="background:#8A6A9E"></span>
+<span style="background:#5A4A7A"></span>
+<span style="background:#9E7A8A"></span>
+<span style="background:#6E8CA8"></span>
+<span style="background:#8C5A86"></span>
+<span style="background:#8C5A86"></span>
+<span style="background:#B07A6A"></span>
+<span style="background:#5A4A7A"></span>
+<span style="background:#6B4A5A"></span>
+<span style="background:#7A5A6E"></span>
+<span style="background:#B07A6A"></span></div>
+<h2>Swimsuit <i>52 photos · 1 video</i></h2>
+<div class="photos"><span style="background:#C08A9E"></span>
+<span style="background:#6B4A5A"></span>
+<span style="background:#6B4A5A"></span>
+<span style="background:#A86A7A"></span>
+<span style="background:#7A5A6E"></span>
+<a class="vid" href="Reader.html" aria-label="Video, 0:48"><span class="play"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg></span><span class="len">0:48</span></a>
+<span style="background:#6E8CA8"></span>
+<span style="background:#8C5A86"></span>
+<span style="background:#7A5A6E"></span>
+<span style="background:#C08A9E"></span>
+<span style="background:#B07A6A"></span>
+<span style="background:#4A6E8C"></span>
+<span style="background:#7A5A6E"></span>
+<span style="background:#7A5A6E"></span></div>
+<div class="notes"><b>Videos on a set's page</b>
+<ul>
+<li>A video is a tile in its place among the photos: a placeholder with a play mark and its length, until Koma-1 can take a frame for it (later; no ffmpeg).</li>
+<li>Counts say photos and videos apart: "52 photos · 1 video"; a tab counts both. A variant of videos alone is a variant like any other.</li>
+<li><b>Photos and videos · Photos · Videos</b> filters the grid; it is remembered per set.</li>
+<li>A tile opens the reader on that video, which plays at once.</li>
+<li>A set whose first item is a video has a placeholder cover in the same style.</li>
+</ul></div>
+</div></div></div>
+<span class="draft">Draft · M10 wave 2</span>
+</body>
+</html>

@@ -389,6 +389,7 @@ fn series_preview(theme: Theme, query: &str) -> String {
                     _ => Progress::Unread { new: false },
                 },
                 cover: None,
+                videos: (0, 0),
             }
         })
         .collect();
@@ -631,13 +632,14 @@ fn set_preview(theme: Theme, query: &str) -> String {
             size: n as u64 * 4_200_000,
             progress: Progress::Unread { new: i == 0 },
             cover: None,
+            videos: (0, 0),
         })
         .collect();
     let variant = query
         .split('&')
         .find_map(|p| p.strip_prefix("v="))
         .and_then(|v| v.parse::<i64>().ok());
-    let photos: Vec<(i64, Vec<PageImage>)> = volumes
+    let photos: Vec<(i64, Vec<PageImage>, Vec<koma::catalog::Video>)> = volumes
         .iter()
         .filter(|v| variant.is_none_or(|x| x == v.id))
         .map(|v| {
@@ -650,7 +652,7 @@ fn set_preview(theme: Theme, query: &str) -> String {
                     variants: Vec::new(),
                 })
                 .collect();
-            (v.id, pages)
+            (v.id, pages, Vec::new())
         })
         .collect();
     let about = koma::catalog::SeriesAbout {
