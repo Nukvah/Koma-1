@@ -162,15 +162,16 @@ fn convert_7z(from: &Path, to: &Path) -> Result<(), String> {
                 return Ok(()); // the same name twice: the first one stays
             }
             let crc = checksum(&bytes);
-            out.write_all(&zipout::local_header(&name, crc, bytes.len() as u32))?;
+            let header = zipout::local_header(&name, crc, bytes.len() as u64);
+            out.write_all(&header)?;
             out.write_all(&bytes)?;
             members.push(Member {
                 name: name.clone(),
                 crc,
-                size: bytes.len() as u32,
+                size: bytes.len() as u64,
                 offset: at,
             });
-            at += 30 + name.len() as u64 + bytes.len() as u64;
+            at += header.len() as u64 + bytes.len() as u64;
             Ok(())
         },
     );
@@ -235,10 +236,10 @@ mod tests {
             members.push(Member {
                 name: (*name).into(),
                 crc,
-                size: data.len() as u32,
+                size: data.len() as u64,
                 offset: out.len() as u64,
             });
-            out.extend(zipout::local_header(name, crc, data.len() as u32));
+            out.extend(zipout::local_header(name, crc, data.len() as u64));
             out.extend(*data);
         }
         let at = out.len() as u64;

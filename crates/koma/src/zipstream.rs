@@ -7,8 +7,7 @@
 //! bytes (no times), so a download cut off resumes where it stopped.
 //!
 //! Stored, classic ZIP: any tool opens it; ZIP64 records only where an
-//! offset or the member count needs them (past 4 GiB in all). No member may
-//! reach 4 GiB itself.
+//! offset, a member's size or the member count needs them (past 4 GiB).
 
 use std::fs::File;
 use std::io::{self, Write};
@@ -62,7 +61,7 @@ pub struct Layout {
 
 impl Layout {
     /// The layout of a ZIP of `items`, in this order, or why there can be
-    /// none (a member of 4 GiB or more, or names twice).
+    /// none (names twice).
     pub fn new(items: Vec<Item>) -> Result<Layout, String> {
         let mut seen = std::collections::HashSet::new();
         let mut starts = Vec::with_capacity(items.len());
@@ -70,10 +69,7 @@ impl Layout {
         let mut members = Vec::with_capacity(items.len());
         let mut at = 0u64;
         for item in &items {
-            let size = u32::try_from(item.len)
-                .ok()
-                .filter(|&s| s < u32::MAX)
-                .ok_or_else(|| format!("{} is 4 GiB or more", item.name))?;
+            let size = item.len;
             if !seen.insert(item.name.to_lowercase()) {
                 return Err(format!("{} twice", item.name));
             }
@@ -288,14 +284,23 @@ mod tests {
     }
 
     #[test]
-    fn a_member_of_4_gib_is_refused() {
+    fn a_member_of_4_gib_gets_zip64_sizes_and_a_name_twice_is_refused() {
+        let len = u64::from(u32::MAX);
         let big = Item {
             name: "big.cbz".into(),
-            len: u64::from(u32::MAX),
+            len,
             crc: 0,
             source: Source::Bytes(Arc::new(Vec::new())),
         };
-        assert!(Layout::new(vec![big]).is_err());
+        let layout = Layout::new(vec![big]).unwrap();
+        // Its local header with a ZIP64 extra (20), its bytes, its directory
+        // entry with sizes and no offset (46 + 20), the ZIP64 end records
+        // (56 + 20) and the classic one (22).
+        let name = "big.cbz".len() as u64;
+        assert_eq!(
+            layout.len(),
+            30 + name + 20 + len + 46 + name + 20 + 56 + 20 + 22
+        );
         let twice = vec![Item::bytes("a", vec![1]), Item::bytes("A", vec![2])];
         assert!(Layout::new(twice).is_err());
     }

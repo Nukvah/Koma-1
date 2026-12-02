@@ -15,8 +15,9 @@ use crate::catalog::Size;
 /// File extensions treated as videos.
 pub const VIDEO_EXTENSIONS: [&str; 5] = ["mp4", "webm", "mkv", "mov", "m4v"];
 
-/// Largest video taken in a set (a stored ZIP's member is under 4 GiB).
-pub const MAX_VIDEO_BYTES: u64 = u32::MAX as u64;
+/// Largest video taken in a set: 128 GiB (a set's ZIP uses ZIP64 sizes
+/// for one of 4 GiB or more).
+pub const MAX_VIDEO_BYTES: u64 = 128 << 30;
 
 /// Whether a file name has a video's extension.
 pub fn is_video_name(name: &str) -> bool {

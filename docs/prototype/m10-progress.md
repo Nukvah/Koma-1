@@ -43,7 +43,15 @@ are designed first and approved by the owner before code (AGENTS.md).
   import): videos count with its images, and a folder of videos alone is a
   set too; then the worker packs them into the set's ZIP between the
   photos, like the images. An upload packs a set's videos with its photos,
-  also when there are no photos: no video is left a loose file.
+  also when there are no photos: no video is left a loose file. A video
+  over 8 MB is uploaded in 8 MB pieces written straight into the set's ZIP
+  at the offset the server has, so the bar moves and a dropped connection
+  costs one piece; its CRC goes into the local header after the last.
+- **Up to 128 GB.** A video may be up to 128 GB
+  ([`crate::video::MAX_VIDEO_BYTES`]); a member of 4 GiB or more gets its
+  sizes in ZIP64 fields ([`crate::archive::zipout`]), when uploading,
+  packing, converting and in series downloads. A takeout still leaves out a
+  set of 4 GiB or more (download it on its own).
 - **Headers** ([`video.rs`](../../crates/koma/src/video.rs)): the length and
   picture size from MP4, MOV and M4V (`moov/mvhd`, the first `tkhd` with a
   picture) and from WebM and MKV (EBML `Info` and the first video track),

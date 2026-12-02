@@ -37,6 +37,11 @@ impl Crc32 {
         }
     }
 
+    /// Goes on from a CRC `finish` gave for the bytes so far.
+    pub fn resume(crc: u32) -> Self {
+        Self(crc ^ 0xFFFF_FFFF)
+    }
+
     pub fn finish(self) -> u32 {
         self.0 ^ 0xFFFF_FFFF
     }

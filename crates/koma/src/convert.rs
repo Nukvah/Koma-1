@@ -1227,9 +1227,7 @@ fn write_book(
                     if e.encrypted || matches!(e.method, Method::Other(_)) {
                         return Ok(Err(format!("{} cannot be copied", e.name)));
                     }
-                    let size = u32::try_from(e.uncompressed_size).map_err(|_| {
-                        io::Error::new(io::ErrorKind::InvalidData, "a member over 4 GiB")
-                    })?;
+                    let size = e.uncompressed_size;
                     let offset = out.at;
                     out.write_all(&zipout::local_header(&e.name, e.crc32, size))?;
                     let limits = PageLimits {
@@ -1262,8 +1260,7 @@ fn write_book(
                     (e.name.clone(), b)
                 }
             };
-            let size = u32::try_from(bytes.len())
-                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "a member over 4 GiB"))?;
+            let size = bytes.len() as u64;
             let crc = crate::archive::crc32::checksum(&bytes);
             let offset = out.at;
             out.write_all(&zipout::local_header(&name, crc, size))?;
