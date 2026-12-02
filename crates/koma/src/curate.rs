@@ -325,7 +325,7 @@ pub async fn organise(
                     found.push((
                         book.id,
                         book.page_count,
-                        crate::scan::is_epub(&book.path),
+                        book.text,
                         s.path,
                         book.name,
                         label,
@@ -1066,7 +1066,7 @@ pub async fn many(
                     let books = c
                         .books(s.id)?
                         .into_iter()
-                        .map(|b| (b.id, b.page_count, crate::scan::is_epub(&b.path)))
+                        .map(|b| (b.id, b.page_count, b.text))
                         .collect();
                     Ok((s.id, s.name, books))
                 })

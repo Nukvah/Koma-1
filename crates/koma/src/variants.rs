@@ -242,8 +242,8 @@ pub fn decode(bytes: &[u8], limits: &Limits) -> Result<Pixels, Error> {
         Ok(ImageFormat::Avif) => return decode_avif(bytes, limits),
         Ok(_) | Err(_) => {
             // JPEG XL has no magic number `image` knows.
-            if bytes.starts_with(&[0xff, 0x0a]) || bytes.starts_with(b"\0\0\0\x0cJXL ") {
-                return Err(Error::Unsupported("JPEG XL"));
+            if is_jxl(bytes) {
+                return decode_jxl(bytes, limits);
             }
             return Err(Error::Unsupported("this kind of"));
         }
@@ -301,6 +301,51 @@ fn decode_avif(bytes: &[u8], limits: &Limits) -> Result<Pixels, Error> {
     })
     .unwrap_or_else(|_| Err(Error::Decode("the AVIF decoder failed".into())))?;
     Ok(flatten(avif_image(decoded)?))
+}
+
+/// A JPEG XL file: a bare codestream or the ISO BMFF container.
+pub fn is_jxl(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0xff, 0x0a]) || bytes.starts_with(b"\0\0\0\x0cJXL \r\n\x87\n")
+}
+
+/// A JPEG XL page's pixels, through jxl-oxide (pure Rust, M11): its size
+/// read from the header first, every allocation counted against
+/// [`Limits::max_alloc`], a panic the page's error. Its first frame,
+/// oriented, in the colour space its header asks for.
+fn decode_jxl(bytes: &[u8], limits: &Limits) -> Result<Pixels, Error> {
+    use image::{GrayAlphaImage, GrayImage, RgbImage, RgbaImage};
+    let decoded = std::panic::catch_unwind(|| -> Result<DynamicImage, Error> {
+        let tracker = jxl_oxide::AllocTracker::with_limit(
+            usize::try_from(limits.max_alloc).unwrap_or(usize::MAX),
+        );
+        let image = jxl_oxide::JxlImage::builder()
+            .alloc_tracker(tracker)
+            .read(bytes)
+            .map_err(|e| Error::Decode(e.to_string()))?;
+        if u64::from(image.width()) * u64::from(image.height()) > limits.max_pixels {
+            return Err(Error::Limit("too many pixels"));
+        }
+        if image.pixel_format().has_black() {
+            return Err(Error::Unsupported("a CMYK JPEG XL"));
+        }
+        let render = image
+            .render_frame(0)
+            .map_err(|e| Error::Decode(e.to_string()))?;
+        let mut stream = render.stream();
+        let (w, h, channels) = (stream.width(), stream.height(), stream.channels());
+        let mut data = vec![0u8; w as usize * h as usize * channels as usize];
+        stream.write_to_buffer(&mut data);
+        let wrong = || Error::Decode("JPEG XL pixels do not fit its size".into());
+        Ok(match channels {
+            1 => DynamicImage::ImageLuma8(GrayImage::from_raw(w, h, data).ok_or_else(wrong)?),
+            2 => DynamicImage::ImageLumaA8(GrayAlphaImage::from_raw(w, h, data).ok_or_else(wrong)?),
+            3 => DynamicImage::ImageRgb8(RgbImage::from_raw(w, h, data).ok_or_else(wrong)?),
+            4 => DynamicImage::ImageRgba8(RgbaImage::from_raw(w, h, data).ok_or_else(wrong)?),
+            _ => return Err(Error::Unsupported("this kind of JPEG XL")),
+        })
+    })
+    .unwrap_or_else(|_| Err(Error::Decode("the JPEG XL decoder failed".into())))?;
+    Ok(flatten(decoded))
 }
 
 /// avif-decode's pixels as `image`'s, for [`flatten`].
@@ -1445,10 +1490,84 @@ mod tests {
             make(&avif, &Limits::default()),
             Err(Error::Decode(_))
         ));
+        assert!(matches!(
+            make(&[0xff, 0x0a, 0, 0], &Limits::default()),
+            Err(Error::Decode(_))
+        ));
+    }
+
+    /// A lossless JPEG XL page (a bare codestream), RGB or gray.
+    fn jxl(w: usize, h: usize, gray: bool, pixel: impl Fn(usize, usize) -> [u8; 3]) -> Vec<u8> {
+        use zune_core::{bit_depth::BitDepth, colorspace::ColorSpace, options::EncoderOptions};
+        let data: Vec<u8> = (0..w * h)
+            .flat_map(|i| {
+                let p = pixel(i % w, i / w);
+                if gray { vec![p[0]] } else { p.to_vec() }
+            })
+            .collect();
+        let space = if gray {
+            ColorSpace::Luma
+        } else {
+            ColorSpace::RGB
+        };
+        let mut out = Vec::new();
+        zune_jpegxl::JxlSimpleEncoder::new(
+            &data,
+            EncoderOptions::new(w, h, space, BitDepth::Eight),
+        )
+        .encode(&mut out)
+        .unwrap();
+        out
+    }
+
+    #[test]
+    fn jxl_pages_get_variants() {
+        let page = jxl(1000, 1500, false, |x, y| {
+            [(x % 256) as u8, (y % 256) as u8, 40]
+        });
+        assert!(is_jxl(&page), "a made-up JPEG XL page");
+        let vs = make(&page, &Limits::default()).unwrap();
+        let got: Vec<_> = vs.iter().map(|v| (v.width, v.height)).collect();
+        for want in [(THUMB, 360), (720, 1080)] {
+            assert!(got.contains(&want), "{want:?} not in {got:?}");
+        }
+        // Lossless: the very pixels, then each copy close to them.
+        let p = decode(&page, &Limits::default()).unwrap();
+        assert_eq!((p.width, p.height, p.gray), (1000, 1500, false));
+        assert_eq!(&p.data[..6], &[0, 0, 40, 1, 0, 40]);
+        for v in &vs {
+            let m = mean_rgb(&v.bytes);
+            assert!((m[2] - 40.0).abs() < 4.0, "{v:?}: {m:?}");
+        }
+        // Gray stays gray.
+        let gray = jxl(200, 300, true, |x, _| [(x % 256) as u8; 3]);
+        let p = decode(&gray, &Limits::default()).unwrap();
+        assert!(p.gray);
+        assert_eq!(p.data.len(), 200 * 300);
+    }
+
+    #[test]
+    fn jxl_limits_come_before_decoding() {
+        let page = jxl(1000, 1000, false, |x, y| [x as u8, y as u8, 9]);
+        let tight = Limits {
+            max_pixels: 999_999,
+            ..Limits::default()
+        };
         assert_eq!(
-            make(&[0xff, 0x0a, 0, 0], &Limits::default()).unwrap_err(),
-            Error::Unsupported("JPEG XL")
+            decode(&page, &tight).err(),
+            Some(Error::Limit("too many pixels"))
         );
+        // Over its memory: the decoder's own error, not a blow-up.
+        let tiny_alloc = Limits {
+            max_alloc: 64 * 1024,
+            ..Limits::default()
+        };
+        assert!(matches!(decode(&page, &tiny_alloc), Err(Error::Decode(_))));
+        // Cut short: an error, not a panic.
+        assert!(matches!(
+            decode(&page[..page.len() / 2], &Limits::default()),
+            Err(Error::Decode(_))
+        ));
     }
 
     #[test]

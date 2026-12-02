@@ -1304,15 +1304,49 @@ fn index_epub(path: &Path, blobs: &BlobStore) -> Result<(Vec<Page>, MetaFiles, E
         &package_path,
         &read(&package_path).ok_or("EPUB package missing or unreadable")?,
     );
-    if package.fixed_layout {
-        return Err("fixed-layout EPUB: not read yet (comes in M11)".into());
-    }
     if package.spine.is_empty() {
         return Err("EPUB with no chapters".into());
     }
+    // Every page one picture (a comic, fixed-layout or not; M11): a book of
+    // pages, read like a CBZ. Anything else is read as text, a fixed-layout
+    // book with text too.
+    let limits = PageLimits::default();
+    let only: Option<Vec<String>> = package
+        .spine
+        .iter()
+        .map(|chapter| epub::only_picture(chapter, &read(chapter)?))
+        .collect();
+    if let Some(mut pictures) = only {
+        if let Some(cover) = &package.cover
+            && !pictures.contains(cover)
+            && find(cover).is_some()
+        {
+            pictures.insert(0, cover.clone());
+        }
+        pictures.dedup();
+        let mut pages = Vec::new();
+        for name in &pictures {
+            let entry = find(name).ok_or_else(|| format!("its page {name} is missing"))?;
+            if !archive::is_page_name(name) {
+                return Err(format!("its page {name} is not a picture Koma-1 reads"));
+            }
+            let page = page_of(&file, entry, pages.len() as i64, &limits, blobs)
+                .map_err(|e| format!("{name}: {e}"))?;
+            pages.push(page);
+        }
+        let meta_files = archive_meta_files(&file, &entries);
+        return Ok((
+            pages,
+            meta_files,
+            Epub {
+                chapters: Vec::new(),
+                toc: Vec::new(),
+                meta: package.meta,
+            },
+        ));
+    }
     // Pictures are the book's pages: the cover first, so it is the cover.
     // A picture that cannot be read is left out, not the book.
-    let limits = PageLimits::default();
     let mut pages = Vec::new();
     let mut pictures = HashMap::new();
     for name in package.images() {

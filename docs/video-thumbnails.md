@@ -111,3 +111,53 @@ Not tried: arm64, and the musl build in the Dockerfile.
   H.264 and HEVC alone have not been measured.
 - A fuzz target for the extended reader and for each decoder fed hostile
   frames, like `video_header` today.
+
+## Picking it up: where the code is
+
+For whoever builds this. Nothing here is started; the decision above
+(threers' H.264 and HEVC vendored, AV1 through rav1d, no VP8/VP9, MOV a
+placeholder) is the plan to follow.
+
+- **Reading the container.** `crates/koma/src/video.rs`: `probe(src, start,
+  len)` walks MP4 boxes (`mp4`, `mvhd`, `tkhd`) and Matroska elements
+  (`matroska`, `elements`, `vint`) through `ReadAt` over a region (a video
+  stored in a set's ZIP, or its own blob) and returns `Probe` (length,
+  picture size). Extend it, or add a sibling, to return the codec, its
+  configuration record (`avcC`, `hvcC`, `av1C` in `stsd`; `CodecPrivate`
+  in Matroska) and the offset and length of the first key frame (MP4:
+  `stss`/`stsz`/`stco`/`co64`/`stsc`; Matroska: the first `SimpleBlock`
+  with the key flag). Keep it bounded and panic-free like the rest: the
+  `video_header` fuzz target covers it (`fuzz/fuzz_targets/video_header.rs`).
+- **Decoding.** AV1: `rav1d` is already a dependency (through
+  `avif-decode`, see `variants::decode_avif`); feed it the `av1C` OBUs and
+  the frame. H.264 and HEVC: a new workspace crate (say `crates/koma-h26x`)
+  holding the vendored threers decoders, `#![forbid(unsafe_code)]`, MIT
+  notice kept, credited in the README's third-party notices. Untrusted
+  bytes: run the decode in the M11 sandbox (`crate::sandbox`, a new
+  `Format` whose child sends the frame's RGB as one framed member), like
+  PDF pages (`crate::pdf`), so a decoder bug fails one video, not the
+  worker.
+- **Making the tile.** Page copies are made in `variants.rs`
+  (`make(bytes, limits)` gives the thumbnail at `THUMB` = 240 px and the
+  widths in `WIDTHS`, in JPEG, WebP and AVIF; `make_page`/`run_job` store
+  them as `<hash>.<width>.v<VERSION>.<format>` next to the page's blob and
+  record them in `variants`/`variant_pages`, keyed by hash). A video's
+  frame can go the same way keyed by the video's BLAKE3 (`videos.hash`),
+  once decoded to pixels (`variants::Pixels`); add the videos lacking a
+  thumbnail to the queue the way `queue_missing_variants` does for pages.
+  `blobs::free_unused`/`Catalog::used_hashes` must then keep a video's
+  copies (add `SELECT hash FROM videos` to the `made` set).
+- **Showing it.** The placeholder tile is `ui::series::video_tile`
+  (`a.vid`, play mark and length); the reader shows a video in
+  `assets/ui/reader.js` (`film`, `vsrc`). Both take the thumbnail URL from
+  `variants::url(hash, width, format)` when the copy exists and keep the
+  placeholder otherwise. No new screen: the tile's design is in
+  `docs/UI/video/`.
+- **Toolchain.** threers needed Rust 1.99; the workspace is on 1.98
+  (`rust-version` in `Cargo.toml`, `FROM rust:1.98-alpine` in the
+  Dockerfile). Raise both together if the vendored code needs it.
+- **Checks to pass.** `cargo test -p koma`, clippy, `cargo deny check`, the
+  image budgets (`budgets.toml`: image 40 MiB, idle RAM 64 MiB), and a
+  test with made-up clips (generate them in the test with an encoder crate,
+  or commit tiny ones made from made-up pictures; never real footage).
+

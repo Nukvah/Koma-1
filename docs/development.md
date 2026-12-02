@@ -274,8 +274,13 @@ serving never resizes or transcodes (`koma::variants`):
   page's size is read from its AV1 sequence header (`avif-parse`) before
   anything is decoded; its `irot` and `imir` boxes are not applied. rav1d
   builds its assembly on x86_64 with `nasm`, tests included, so `nasm` is
-  needed to build at all there. JPEG XL pages get no variants yet; they are
-  served as they are.
+  needed to build at all there. JPEG XL pages (M11) are decoded with
+  `jxl-oxide` (pure Rust): their size from the header first, every
+  allocation counted against the decoder's memory limit, a panic the page's
+  error; CMYK ones are left out. Most browsers cannot show JPEG XL, so once
+  a JPEG XL page has copies the reader leaves the page itself out of its
+  sources and shows its largest copy instead (`PageImage::url`, `itself` in
+  `reader.js`); the book converter offers to make such pages AVIF.
 - Page copies that failed are tried again after 1, 2, 4 and 8 days
   (`variant_failures`, catalogue schema 24), or at once from Jobs' "Try
   failed pages again"; Jobs shows how many are made, waiting and failed.
@@ -637,8 +642,16 @@ language, date, description, series and position from EPUB 3
 its files and their order. That metadata is the weakest layer, under
 `ComicInfo.xml` and `metadata.json`. The contents come from the EPUB 3
 navigation document (its `epub:type="toc"` list), else the EPUB 2 NCX.
-Fixed-layout books (`rendition:layout` `pre-paginated`) are refused with a
-scan error until M11.
+
+An EPUB whose every page (spine document) is only one picture, an `<img>`
+or an SVG `<image>` with no text beside it (`epub::only_picture`), is a
+comic (M11), fixed-layout (`rendition:layout` `pre-paginated`) or not: its
+pictures in spine order, the cover first if the spine leaves it out, are its
+pages, it has no chapters, and it opens in the page reader like a CBZ (in
+its `page-progression-direction`). A picture missing or not a page format
+fails the book. Any other EPUB, fixed-layout with text too, is read as
+text. `Book::text` (it has chapters) is what the server goes by, not the
+file's extension.
 
 The book's pictures (JPEG, PNG, GIF, WebP) are its **pages**, the cover
 first, so covers, page variants, `/p/` and downloads work as for any book.
