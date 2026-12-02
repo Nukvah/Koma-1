@@ -31,8 +31,9 @@ use crate::log;
 pub const TRASH: &str = ".koma-trash";
 
 /// Kinds of change.
-pub const KINDS: [&str; 17] = [
+pub const KINDS: [&str; 18] = [
     "move",
+    "cosplayer",
     "series",
     "merge",
     "trash",
@@ -56,6 +57,7 @@ pub fn undoable(kind: &str) -> bool {
     matches!(
         kind,
         "move"
+            | "cosplayer"
             | "series"
             | "merge"
             | "trash"
@@ -283,6 +285,7 @@ pub fn plan(c: &Catalog, kind: &str, p: &Value) -> Result<Plan, String> {
                 out.remove_after = Some(from.path);
             }
         }
+        "cosplayer" => cosplayer_steps(c, p, &mut out, &mut taken)?,
         // One series folder, or several (`many`: each with where it goes).
         "series" => {
             let list = match p.get("many").and_then(Value::as_array) {
@@ -299,6 +302,150 @@ pub fn plan(c: &Catalog, kind: &str, p: &Value) -> Result<Plan, String> {
         _ => return Err(format!("no plan for {kind}")),
     }
     Ok(out)
+}
+
+/// What a cosplayer's rename (or merge) asks: the library's folder, the
+/// cosplayer's folder there, and the name it gets.
+fn cosplayer_ask(p: &Value) -> Result<(String, String, String), String> {
+    let text = |k: &str| {
+        p.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_owned()
+    };
+    let (library, from, to) = (text("library"), text("from"), text("to"));
+    if !safe_path(&library) || !safe_name(&from) {
+        return Err("not a cosplayer of a library".into());
+    }
+    if !safe_name(&to) {
+        return Err("a name, please: no “/”, not starting with “.”".into());
+    }
+    if to == from {
+        return Err(format!("{to} is its name already"));
+    }
+    Ok((library, from, to))
+}
+
+/// A cosplay library's names once `from` is renamed `to`: the spelling
+/// `from` (in any case) and every spelling filed under it go to `to`.
+pub fn cosplayer_names_after(
+    names: &[(String, String)],
+    from: &str,
+    to: &str,
+) -> Vec<(String, String)> {
+    let key = from.to_lowercase();
+    let mut out: Vec<(String, String)> = names
+        .iter()
+        .map(|(spelling, name)| {
+            let name = if name.to_lowercase() == key {
+                to.to_owned()
+            } else {
+                name.clone()
+            };
+            (spelling.clone(), name)
+        })
+        .filter(|(spelling, _)| *spelling != key)
+        .collect();
+    out.push((key, to.to_owned()));
+    out.sort();
+    out
+}
+
+/// The steps of a cosplayer renamed (or merged into another): every
+/// variant in its folder, and every one whose file names spell it (in any
+/// case), goes where the tidy will want it with the new name: in the new
+/// cosplayer's folder, the cosplayer in its file name changed too, a set
+/// of the same name there joined. A variant the tidy cannot name keeps its
+/// place in the folder; a file name taken gets a “(2)”.
+fn cosplayer_steps(
+    c: &Catalog,
+    p: &Value,
+    out: &mut Plan,
+    taken: &mut Vec<String>,
+) -> Result<(), String> {
+    use std::collections::{HashMap, HashSet};
+    let err = |e: crate::catalog::Error| e.to_string();
+    let (library, from, to) = cosplayer_ask(p)?;
+    let kept: HashSet<String> = c.kept_names().map_err(err)?.into_iter().collect();
+    let names = c.cosplayer_names(&library).map_err(err)?;
+    let before: HashMap<String, String> = names.iter().cloned().collect();
+    let after: HashMap<String, String> = cosplayer_names_after(&names, &from, &to)
+        .into_iter()
+        .collect();
+    let was: HashMap<i64, String> = crate::naming::tidy_rows_named(c, &library, &kept, &before)
+        .map_err(err)?
+        .into_iter()
+        .map(|r| (r.book, r.to))
+        .collect();
+    let rows = crate::naming::tidy_rows_named(c, &library, &kept, &after).map_err(err)?;
+    let old = format!("{library}/{from}/");
+    let new = format!("{library}/{to}/");
+    for r in rows {
+        let inside = r.from.starts_with(&old);
+        let wanted = if r.to.starts_with(&new) && r.to != r.from {
+            r.to.clone()
+        } else if inside {
+            format!("{new}{}", &r.from[old.len()..])
+        } else {
+            continue;
+        };
+        if !inside && was.get(&r.book) == Some(&r.to) {
+            continue;
+        }
+        // A name the tidy left as it was (another file would get the same
+        // one, or it is kept): the cosplayer in it changed all the same.
+        let wanted = respelt(&wanted, &to, r.photos, &after);
+        let (dest, clash) = free(c, &wanted, r.photos, taken);
+        taken.push(dest.clone());
+        out.steps.push(Step {
+            book: Some(r.book),
+            series: Some(r.series),
+            from: r.from,
+            to: dest,
+            photos: r.photos,
+            folder: false,
+            clash,
+            skip: false,
+        });
+    }
+    if out.steps.is_empty() {
+        return Err(format!("nothing of {from} to move"));
+    }
+    Ok(())
+}
+
+/// `path` with the cosplayer its file name spells written as `to`, if
+/// that spelling is filed under `to` (`names`, by lower case).
+fn respelt(
+    path: &str,
+    to: &str,
+    photos: bool,
+    names: &std::collections::HashMap<String, String>,
+) -> String {
+    let (dir, file) = path.rsplit_once('/').unwrap_or(("", path));
+    let stem = match file.rsplit_once('.') {
+        Some((s, _)) if !photos => s,
+        _ => file,
+    };
+    let who = crate::names::cosplay_name(stem).cosplayer;
+    let who = who.trim();
+    let filed =
+        who.eq_ignore_ascii_case(to) || names.get(&who.to_lowercase()).is_some_and(|n| n == to);
+    if who.is_empty() || who == to || !filed {
+        return path.to_owned();
+    }
+    match file.find(who) {
+        Some(at) => {
+            let file = format!("{}{to}{}", &file[..at], &file[at + who.len()..]);
+            if safe_name(&file) {
+                join(&[dir, &file])
+            } else {
+                path.to_owned()
+            }
+        }
+        None => path.to_owned(),
+    }
 }
 
 /// The step of a series folder moved to `library/collection/name` (from
@@ -467,6 +614,21 @@ impl Run<'_> {
             }
             self.done += 1;
         }
+        Ok(())
+    }
+
+    /// A cosplayer renamed or merged: its variants moved and renamed,
+    /// then the new name remembered for the tidy (and its undo journaled).
+    fn cosplayer(&mut self, p: &Value) -> Result<(), Stop> {
+        let (library, from, to) = cosplayer_ask(p).map_err(Stop::Failed)?;
+        let before = self.catalog.cosplayer_names(&library)?;
+        let plan = plan(self.catalog, "cosplayer", p).map_err(Stop::Failed)?;
+        self.moves(&plan)?;
+        let after = cosplayer_names_after(&before, &from, &to);
+        self.catalog.set_cosplayer_names(&library, &after)?;
+        let data = json!({ "names": before }).to_string();
+        self.journal("names", None, None, &library, &library, Some(data))?;
+        self.catalog.rebuild_search()?;
         Ok(())
     }
 
@@ -760,6 +922,15 @@ impl Run<'_> {
                     owner: data.get("owner").and_then(Value::as_i64),
                 };
                 self.catalog.restore_library_row(&settings)?;
+            }
+            // A cosplayer's rename: the names as they were.
+            "names" => {
+                let names: Vec<(String, String)> = data
+                    .get("names")
+                    .cloned()
+                    .and_then(|n| serde_json::from_value(n).ok())
+                    .unwrap_or_default();
+                self.catalog.set_cosplayer_names(&e.from, &names)?;
             }
             "edit" => {
                 if let (Some(b), Value::Object(before)) = (e.book, data) {
@@ -1250,6 +1421,7 @@ fn run_op(library: &Path, data: &Path, catalog: &mut Catalog, accounts: &Account
                 let plan = plan(run.catalog, &op.kind, &p).map_err(Stop::Failed)?;
                 run.moves(&plan)
             }
+            "cosplayer" => run.cosplayer(&p),
             "trash" => run.trash(&p),
             "restore" => run.restore(&ids(&p, "items")),
             "erase" => run.erase(&ids(&p, "items")),
@@ -1517,5 +1689,25 @@ mod tests {
         );
         assert_eq!(numbered("m/Starfall", 3, true), "m/Starfall (3)");
         assert_eq!(numbered("Set 01", 2, false), "Set 01 (2)");
+    }
+
+    #[test]
+    fn cosplayer_names_follow_a_rename() {
+        let s = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+        // A first rename: the spelling, in lower case.
+        assert_eq!(
+            cosplayer_names_after(&[], "MIRELLE", "Mirelle"),
+            vec![s("mirelle", "Mirelle")]
+        );
+        // Renamed again: what was filed under the old name follows.
+        assert_eq!(
+            cosplayer_names_after(&[s("mirele", "Mirelle")], "Mirelle", "Mirelle Rose"),
+            vec![s("mirele", "Mirelle Rose"), s("mirelle", "Mirelle Rose")]
+        );
+        // Back to a spelling renamed before: it is replaced, not doubled.
+        assert_eq!(
+            cosplayer_names_after(&[s("mirelle", "Mirelle Rose")], "Mirelle Rose", "MIRELLE"),
+            vec![s("mirelle", "MIRELLE"), s("mirelle rose", "MIRELLE")]
+        );
     }
 }

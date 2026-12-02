@@ -489,8 +489,16 @@ const VIDEOS: &str = "CREATE TABLE IF NOT EXISTS videos (
 CREATE INDEX IF NOT EXISTS videos_hash ON videos(hash);";
 
 /// Names to keep as they are (a tidy undone).
+/// Also the cosplayers renamed or merged: the name a spelling of a
+/// cosplayer (lower case) is filed under, in each cosplay library.
 const NAMING: &str = "CREATE TABLE IF NOT EXISTS name_keep (
     path      TEXT PRIMARY KEY        -- relative to the library
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS cosplayer_names (
+    library   TEXT NOT NULL,          -- the library's folder
+    spelling  TEXT NOT NULL,          -- as file names have it, in lower case
+    name      TEXT NOT NULL,          -- the cosplayer it is filed under
+    PRIMARY KEY (library, spelling)
 ) WITHOUT ROWID;";
 
 /// Schema 12 to 13: organising the library.
@@ -873,6 +881,8 @@ impl Catalog {
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         let catalog = Self::configure(conn)?;
         catalog.migrate()?;
+        // Tables added without a new schema version (each made if missing).
+        catalog.conn.execute_batch(NAMING)?;
         Ok(catalog)
     }
 
