@@ -330,6 +330,8 @@ pub fn metadata_json(d: &crate::catalog::StoredDetails, series: &str) -> String 
     put("groups", json!(d.publishers));
     put("genres", json!(d.genres));
     put("tags", json!(d.tags));
+    put("characters", json!(d.characters));
+    put("parodies", json!(d.works));
     put("year", d.year.map_or(Value::Null, |y| json!(y)));
     put("language", json!(d.language));
     put(

@@ -1434,11 +1434,13 @@ const TEXT_FIELDS: [(&str, &str); 5] = [
     ("year", "year"),
     ("language", "language"),
 ];
-const LIST_FIELDS: [(&str, &str); 4] = [
+const LIST_FIELDS: [(&str, &str); 6] = [
     ("authors", "authors"),
     ("publishers", "publishers"),
     ("genres", "genres"),
     ("tags", "tags"),
+    ("characters", "characters"),
+    ("works", "works"),
 ];
 
 /// A book's details as the form shows them: field → text.
@@ -1464,7 +1466,41 @@ fn form_values(d: &crate::catalog::StoredDetails) -> HashMap<&'static str, Strin
     v.insert("publishers", d.publishers.join(", "));
     v.insert("genres", d.genres.join(", "));
     v.insert("tags", d.tags.join(", "));
+    v.insert("characters", d.characters.join(", "));
+    v.insert("works", d.works.join(", "));
     v
+}
+
+/// A cosplay variant's details as the form shows them: what was not edited
+/// in the UI comes from its name, `[Photographer] Cosplayer - Set -
+/// Variant` (the scan reads names the manga way, which puts the
+/// photographer among the authors), else the cosplayer's folder. Saved,
+/// the cosplayers are the book's authors, the photographer its publisher
+/// and the variant its title.
+fn cosplay_values(
+    v: &mut HashMap<&'static str, String>,
+    name: &str,
+    series_path: &str,
+    edits: &[(String, String)],
+) {
+    let n = crate::names::cosplay_name(name);
+    let edited = |f: &str| edits.iter().any(|(k, _)| k == f);
+    if !edited("authors") {
+        let who = if n.cosplayer.is_empty() {
+            crate::libraries::collection_of(series_path)
+                .map(|c| c.rsplit('/').next().unwrap_or(c).to_owned())
+                .unwrap_or_default()
+        } else {
+            n.cosplayer
+        };
+        v.insert("authors", who);
+    }
+    if !edited("publishers") {
+        v.insert("publishers", n.circle);
+    }
+    if !edited("title") {
+        v.insert("title", n.variant);
+    }
 }
 
 struct DetailsData {
@@ -1476,6 +1512,10 @@ struct DetailsData {
     values: HashMap<&'static str, (Option<String>, Vec<String>)>,
     /// The first book's first pages, for the cover picker: (number, url).
     pages: Vec<(i64, String)>,
+    /// The books are variants of a set in a cosplay library.
+    cosplay: bool,
+    /// The books' names, as the cosplay fields were read from them.
+    names: Vec<String>,
 }
 
 async fn details_data(
@@ -1489,6 +1529,9 @@ async fn details_data(
             let mut found = Vec::new();
             let mut values: HashMap<&'static str, (Option<String>, Vec<String>)> = HashMap::new();
             let mut series = None;
+            let mut cosplay = false;
+            let mut names = Vec::new();
+            let libs = libraries(c, &viewer)?;
             for (i, id) in books.iter().enumerate() {
                 let book = c.book(*id)?.ok_or(Failure::NotFound)?;
                 let s = c.series_by_id(book.series_id)?.ok_or(Failure::NotFound)?;
@@ -1499,7 +1542,17 @@ async fn details_data(
                     return Err(refuse(&viewer));
                 }
                 let d = c.details(&book.path)?.unwrap_or_default();
-                for (k, v) in form_values(&d) {
+                let mut shown = form_values(&d);
+                if i == 0 {
+                    cosplay = libs.iter().any(|l| {
+                        l.folder == library_of(&s.path) && l.kind == crate::libraries::Kind::Cosplay
+                    });
+                }
+                if cosplay {
+                    cosplay_values(&mut shown, &book.name, &s.path, &c.edits(book.id)?);
+                }
+                names.push(book.name.clone());
+                for (k, v) in shown {
                     let e = values.entry(k).or_insert((None, Vec::new()));
                     if i == 0 {
                         e.0 = Some(v.clone());
@@ -1572,6 +1625,8 @@ async fn details_data(
                 series,
                 values,
                 pages,
+                cosplay,
+                names,
             })
         })
         .await
@@ -1610,6 +1665,16 @@ fn details_html(me: &Viewer, d: &DetailsData) -> String {
         value: d.values.get(name).and_then(|v| v.0.clone()),
         mixed: mixed.get(name).map_or("", String::as_str),
     };
+    let cosplay_fields = [
+        field("authors", "Cosplayer"),
+        field("publishers", "Photographer / Publisher"),
+        field("title", "Variant"),
+        field("characters", "Characters"),
+        field("works", "Original work"),
+        field("tags", "Tags"),
+        field("summary", "Summary"),
+        field("year", "Released"),
+    ];
     let fields = [
         field("title", "Title"),
         field("number", "Number"),
@@ -1648,7 +1713,9 @@ fn details_html(me: &Viewer, d: &DetailsData) -> String {
         sub: &sub,
         books: &d.books,
         series: &d.series.1,
-        fields: &fields,
+        fields: if d.cosplay { &cosplay_fields } else { &fields },
+        cosplay: d.cosplay,
+        names: &d.names,
         pages: &d.pages,
         cover,
     })
@@ -2196,6 +2263,57 @@ impl http_body::Body for Stream {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cosplay_variant_reads_its_name() {
+        let d = crate::catalog::StoredDetails {
+            // What the scan made of the name: the photographer as author.
+            authors: vec!["Lumen Studio".into()],
+            ..Default::default()
+        };
+        let mut v = form_values(&d);
+        cosplay_values(
+            &mut v,
+            "[Lumen Studio] Mirelle - Starfall Bunny - Bonus",
+            "cosplay/Mirelle/Starfall Bunny",
+            &[],
+        );
+        assert_eq!(v["authors"], "Mirelle");
+        assert_eq!(v["publishers"], "Lumen Studio");
+        assert_eq!(v["title"], "Bonus");
+        // No cosplayer in the name: the folder's.
+        let mut v = form_values(&d);
+        cosplay_values(
+            &mut v,
+            "Starfall Bunny",
+            "cosplay/Mirelle/Starfall Bunny",
+            &[],
+        );
+        assert_eq!(
+            (v["authors"].as_str(), v["publishers"].as_str()),
+            ("Mirelle", "")
+        );
+        // What was edited stays.
+        let edited = crate::catalog::StoredDetails {
+            authors: vec!["Solene".into(), "Mirelle".into()],
+            title: String::new(),
+            ..Default::default()
+        };
+        let mut v = form_values(&edited);
+        cosplay_values(
+            &mut v,
+            "[Lumen Studio] Mirelle - Starfall Bunny - Bonus",
+            "cosplay/Mirelle/Starfall Bunny",
+            &[
+                ("authors".into(), "[]".into()),
+                ("title".into(), "\"\"".into()),
+            ],
+        );
+        assert_eq!(
+            (v["authors"].as_str(), v["title"].as_str()),
+            ("Solene, Mirelle", "")
+        );
+    }
 
     /// The libraries' owners: tamsin (id 2) has `~tamsin/sketchbooks`,
     /// mirelle (1) `~mirelle`; `~bram/notes` is bram's (3).

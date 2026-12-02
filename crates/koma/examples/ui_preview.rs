@@ -1179,6 +1179,8 @@ fn details_preview(theme: Theme) -> String {
         books: &books,
         series: "Harbor of Lanterns",
         fields: &fields,
+        cosplay: false,
+        names: &[],
         pages: &[],
         cover: 1,
     })

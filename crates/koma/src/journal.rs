@@ -11,7 +11,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::catalog::{Catalog, Error, place_in_series, prune_series};
 
 /// Fields of a book that can be edited, as stored in `edits`.
-pub const FIELDS: [&str; 12] = [
+pub const FIELDS: [&str; 14] = [
     "title",
     "language",
     "number",
@@ -24,6 +24,8 @@ pub const FIELDS: [&str; 12] = [
     "publishers",
     "genres",
     "tags",
+    "characters",
+    "works",
 ];
 
 /// The `book_terms` kind of a list field.
@@ -33,6 +35,8 @@ fn term_kind(field: &str) -> Option<&'static str> {
         "publishers" => "publisher",
         "genres" => "genre",
         "tags" => "tag",
+        "characters" => "character",
+        "works" => "work",
         _ => return None,
     })
 }

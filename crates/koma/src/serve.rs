@@ -1311,8 +1311,24 @@ async fn series(
         .query(move |c| {
             let series = series_for(c, &viewer, id)?;
             let numbers = c.book_numbers(id)?;
+            let libraries = libraries_for(c, &viewer)?;
+            let cosplay = libraries.iter().any(|l| {
+                l.folder == libraries::library_of(&series.path)
+                    && l.kind == libraries::Kind::Cosplay
+            });
             let mut books = Vec::new();
-            for book in c.books(id)? {
+            for mut book in c.books(id)? {
+                // A variant renamed in its details goes by that name.
+                if cosplay
+                    && let Some(t) = c
+                        .edits(book.id)?
+                        .into_iter()
+                        .find(|(f, _)| f == "title")
+                        .and_then(|(_, v)| serde_json::from_str::<String>(&v).ok())
+                        .filter(|t| !t.trim().is_empty())
+                {
+                    book.name = t;
+                }
                 let cover = c.book_cover(book.id, html::COVER_WIDTH, variants::VERSION)?;
                 let (number, kind) = numbers.get(&book.id).cloned().unwrap_or_default();
                 let videos = c.videos_of(book.id)?;
@@ -1341,7 +1357,6 @@ async fn series(
                 }
                 None => None,
             };
-            let libraries = libraries_for(c, &viewer)?;
             // A cosplay set: its photos, for the grid.
             let folder = libraries::library_of(&series.path);
             let mut photos = Vec::new();
