@@ -21,7 +21,8 @@ are designed first and approved by the owner before code (AGENTS.md).
 
 - **No ffmpeg, no video thumbnails for now** (owner's choice): a video shows
   a placeholder tile with a play mark and its length. Koma-1 will get its
-  own frame extractor later; until then nothing in the image decodes video.
+  own frame extractor later ([video-thumbnails.md](../video-thumbnails.md));
+  until then nothing in the image decodes video.
 - **A video is never converted** and never re-encoded: it is served as it is.
   The browser plays what it can (MP4 with H.264 and WebM nearly everywhere;
   MKV and MOV depend on the browser).

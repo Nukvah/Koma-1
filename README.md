@@ -89,6 +89,7 @@ are in `crates/koma/assets/ui/`.
 - [docs/development.md](docs/development.md): building, testing, budgets, test libraries
 - [docs/naming.md](docs/naming.md): what Koma-1 reads from file names and metadata files
 - [docs/GOALS.md](docs/GOALS.md): what comes next
+- [docs/video-thumbnails.md](docs/video-thumbnails.md): the plan for video thumbnails without ffmpeg, and what was tried
 - [docs/ui-progress.md](docs/ui-progress.md): the UI rebuild (milestone U), wave by wave, and the decisions it took
 - [docs/UI/](docs/UI/README.md): the UI's design pages (Afterglow) and its colour themes
 - [docs/prototype/](docs/prototype/README.md): the prototype (M0 to M9), its roadmap, M9's log and its UI design pages
