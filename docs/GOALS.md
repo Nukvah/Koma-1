@@ -38,7 +38,7 @@ what the fluid pages already do.
   videos in a set played between photos. Video thumbnails wait for a frame
   extractor of Koma-1's own ([video-thumbnails.md](video-thumbnails.md));
   until then a placeholder tile.
-- Hostile formats and integrity (M11, under way: [prototype/m11-progress.md](prototype/m11-progress.md)): CBR, PDF (pages extracted once,
+- Hostile formats and integrity (M11, waves 1 to 5 done, wave 6 next: [prototype/m11-progress.md](prototype/m11-progress.md)): CBR, PDF (pages extracted once,
   the file kept as the original) and fixed-layout EPUB in a sandbox; JPEG XL
   (HEIC not for now); `koma scrub`.
 - Sync and offline (M12): a change feed, the download API, OPDS, offline

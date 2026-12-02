@@ -20,7 +20,7 @@ the UI shows).
 | 3 | PDF: read with `hayro` in the sandbox; a page that is one picture (a scan) keeps that picture, any other page is drawn once as an image; the `.pdf` kept as the original | done |
 | 4 | Fixed-layout EPUB: a book whose every page is one picture is read as a comic (its pictures in spine order); any other stays in the EPUB reader | done |
 | 5 | JPEG XL pages decoded (`jxl-oxide`), so they get page copies and thumbnails, with the offer to optimise them to AVIF | done |
-| 6 | Integrity: `koma scrub` (re-hash every blob, remove page copies of pages no longer in the library, check the journal against the disk); every parser fuzzed in CI; the exit check, a made-up corpus of malformed archives | planned |
+| 6 | Integrity: `koma scrub` (re-hash every blob, remove page copies of pages no longer in the library, check the journal against the disk); every parser fuzzed in CI; the exit check, a made-up corpus of malformed archives | **next**, not started in code |
 
 ## The libraries
 
@@ -77,6 +77,63 @@ sandbox: `jxl-oxide` is safe Rust, its size is checked before decoding and
 its allocations are capped, and a panic is caught as the page's error. So
 they get page copies and thumbnails, and the book converter makes them AVIF.
 Browsers that cannot show JPEG XL are given the largest copy in its place.
+
+## Wave 6: picking it up
+
+Waves 1 to 5 are done (PR 89: waves 1 to 3; PR 90: waves 4 and 5). Wave 6
+is next, for whoever takes over. What was worked out before stopping (a
+first draft of `scrub.rs` along these lines, not built or tested, is in the
+project's files, `m11/scrub.rs`):
+
+**`koma scrub`.** Today it is a stub (`Command::Scrub` in `cli.rs`, a log
+line in `lib.rs`). The plan:
+
+- It takes `--data` like `scan` and holds the worker's lock
+  (`open_for_writing` in `lib.rs`), so it runs with the worker stopped:
+  freeing blobs while the worker stores one would lose it. If the worker
+  holds the lock it says so and exits 1.
+- First `blobs::free_unused(data, catalog)`: it already removes blobs no
+  book needs and page copies of pages no longer in the library
+  (`Catalog::forget_unused_variants`, `used_hashes`, `BlobStore::sweep`).
+- Then it reads every content blob again (`blobs/ab/<hash>.<ext>`, one
+  dot; page copies, `<hash>.<width>.v<n>.<format>`, are named after their
+  page and skipped) and checks its BLAKE3 against its name. A mismatch is
+  a book changed in place (an imported file is a hard link to its blob) or
+  a bad disk. It is logged with the books it touches (a new
+  `Catalog::books_using(hash)`: books whose original, a page, a video or a
+  chapter has that hash, library and trash) and **not changed**.
+- Every hash in `used_hashes().0` with no blob on disk is logged as
+  missing, with its books.
+- "The journal against the disk": changes left running or paused
+  (`Catalog::unfinished_ops`) are counted and logged; the worker takes them
+  up when it starts. The library folder is not checked: it is taken in
+  once and may be deleted after (running.md), so the blobs are the truth.
+- One summary line (`scrub: done`, blobs, bytes, changed, missing,
+  unfinished, ms); exit 0 when clean, 3 when something changed or is
+  missing, like `scan`.
+- Tests: a data folder from `koma::scan::scan` on a made-up library; flip a
+  byte of a page blob and of an original, delete one, add an orphan copy;
+  scrub finds each and frees the orphan.
+
+**Fuzzing.** `fuzz/fuzz_targets/` has targets for ZIP, 7z, EPUB, metadata,
+names, page sizes, variants, video headers and WebAuthn; CI runs each for
+60 s seeded from the made-up library (`.github/workflows/ci.yml`, job
+`fuzz`). Add: `rar` (`rars` reading in memory, as `sandbox::rar` does),
+`pdf` (`koma::pdf::pages` on the bytes, `check` true and false), `jxl`
+(`variants::decode` on JPEG XL bytes), `epub_picture`
+(`epub::only_picture`), and `sandbox_frames` (the parent's frame reader,
+`sandbox::frames`, made `pub(crate)` or tested through a `#[doc(hidden)]`
+wrapper). Seed them from `koma_fixtures::rar::write`,
+`koma_fixtures::pdf::write` and a `zune-jpegxl` page.
+
+**The exit check.** A test (say `tests/malformed.rs`) that writes a made-up
+library of hostile books: cut and garbage CBZ, CB7, CBR, PDF and EPUB; a
+ZIP bomb (a tiny deflated page claiming gigabytes); members claiming sizes
+they do not have; a PDF with a page tree that loops; an EPUB whose spine
+points at itself; and a sandbox check that hangs and one that eats memory
+(`koma decode check-hang`, `check-memory`). One scan must finish, index
+the good books, fail each bad one with a reason, and leave the worker
+running. Then M11's exit is met.
 
 ## Decisions already taken
 
