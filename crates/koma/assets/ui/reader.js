@@ -84,11 +84,14 @@ const P = m => pages.p[m - 1];
 const isV = m => !!(pages && P(m) && P(m).v);
 const N = () => pages ? pages.p.length : total;
 const url = (p, w, f) => '/p/' + p.h + (w ? '.' + w + '.v' + pages.v + '.' : '.') + f;
+// A JPEG XL page with copies: most browsers cannot show it, so its largest
+// copy stands in for it.
+const itself = p => p.f !== 'jxl' || !p.s.some(([, m]) => m & ok);
 const srcset = p => {
   if (p.v) return '';
   const vs = p.s.filter(([w, m]) => m & ok && (!save || w === 720));
   const set = vs.map(([w, m]) => url(p, w, ext(m)) + ' ' + w + 'w');
-  if (!save || !vs.length) set.push(url(p, 0, p.f) + ' ' + p.w + 'w');
+  if ((!save || !vs.length) && itself(p)) set.push(url(p, 0, p.f) + ' ' + p.w + 'w');
   return set.join(', ');
 };
 // The smallest picture of a page, for thumbnails and the scrubber: the

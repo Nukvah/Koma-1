@@ -145,8 +145,8 @@ fn default_page(
     format: &str,
     limits: &Limits,
 ) -> Result<Option<(Vec<u8>, &'static str)>, variants::Error> {
-    // AVIF already: encoding it again only loses. JPEG XL: not decoded yet.
-    if matches!(format, "avif" | "jxl") {
+    // AVIF already: encoding it again only loses.
+    if format == "avif" {
         return Ok(None);
     }
     let pixels = match variants::decode(bytes, limits) {

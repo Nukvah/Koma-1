@@ -148,7 +148,20 @@ impl PageImage {
         }
     }
 
+    /// Whether a browser shows the page itself: not a JPEG XL page with
+    /// copies (most browsers do not read JPEG XL), whose largest copy
+    /// stands in for it.
+    fn shows_itself(&self) -> bool {
+        self.format != "jxl" || self.variants.is_empty()
+    }
+
     fn url(&self) -> String {
+        if !self.shows_itself()
+            && let Some(&(w, m)) = self.variants.iter().max_by_key(|(w, _)| *w)
+            && let Some(f) = Format::ALL.into_iter().find(|f| m & f.bit() != 0)
+        {
+            return variants::url(&self.hash, w, f);
+        }
         format!("/p/{}.{}", self.hash.to_hex(), self.format)
     }
 
@@ -160,7 +173,9 @@ impl PageImage {
             .filter(|(_, m)| m & format.bit() != 0)
             .map(|(w, _)| format!("{} {w}w", variants::url(&self.hash, *w, format)))
             .collect();
-        set.push(format!("{} {}w", self.url(), self.width));
+        if self.shows_itself() {
+            set.push(format!("{} {}w", self.url(), self.width));
+        }
         set.join(", ")
     }
 
@@ -888,6 +903,29 @@ pub fn pages_json(pages: &[PageImage], videos: &[crate::catalog::Video]) -> Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_jpeg_xl_page_shows_its_largest_copy() {
+        let page = |format: &str, variants| PageImage {
+            hash: blake3::hash(b"Starfall"),
+            format: format.into(),
+            width: 2000,
+            height: 3000,
+            variants,
+        };
+        let h = blake3::hash(b"Starfall").to_hex();
+        // Most browsers cannot show JPEG XL: its copies stand in for it.
+        let jxl = page("jxl", vec![(720, 3), (1440, 3)]);
+        assert!(jxl.url().contains(".1440.") && jxl.url().ends_with(".jpg"));
+        assert!(!jxl.srcset(Format::Jpeg).contains(&format!("{h}.jxl")));
+        // With no copies yet, and any other page: the page itself too.
+        assert_eq!(page("jxl", vec![]).url(), format!("/p/{h}.jxl"));
+        let png = page("png", vec![(720, 3)]);
+        assert!(
+            png.srcset(Format::Jpeg)
+                .ends_with(&format!("/p/{h}.png 2000w"))
+        );
+    }
 
     fn kv(k: &str, v: &str) -> (String, String) {
         (k.to_owned(), v.to_owned())

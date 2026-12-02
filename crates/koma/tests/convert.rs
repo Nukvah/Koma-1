@@ -314,3 +314,34 @@ fn a_cancelled_conversion_keeps_the_book_as_it_was() {
     assert_eq!(w.catalog.original(w.book).unwrap(), original);
     let _ = fs::remove_dir_all(&w.root);
 }
+
+#[test]
+fn a_jpeg_xl_page_is_optimised_to_avif() {
+    use koma::convert::{Preset, convert_page};
+    use zune_core::{bit_depth::BitDepth, colorspace::ColorSpace, options::EncoderOptions};
+    let (w, h) = (300usize, 400usize);
+    let rgb: Vec<u8> = (0..w * h)
+        .flat_map(|i| [(i % w) as u8, (i / w % 256) as u8, (i * 7 % 251) as u8])
+        .collect();
+    let mut page = Vec::new();
+    zune_jpegxl::JxlSimpleEncoder::new(
+        &rgb,
+        EncoderOptions::new(w, h, ColorSpace::RGB, BitDepth::Eight),
+    )
+    .encode(&mut page)
+    .unwrap();
+    let limits = koma::variants::Limits::default();
+    let (avif, ext) = convert_page(&page, "jxl", Preset::Default, &limits)
+        .unwrap()
+        .expect("smaller as AVIF");
+    assert_eq!(ext, "avif");
+    assert!(avif.len() < page.len());
+    let back = koma::variants::decode(&avif, &limits).unwrap();
+    assert_eq!((back.width, back.height), (300, 400));
+    // Lossless WebP leaves a JPEG XL page as it is.
+    assert!(
+        convert_page(&page, "jxl", Preset::Lossless, &limits)
+            .unwrap()
+            .is_none()
+    );
+}
