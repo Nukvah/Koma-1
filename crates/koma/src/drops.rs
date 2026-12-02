@@ -132,7 +132,7 @@ enum Sort {
 }
 
 use crate::video::VIDEO_EXTENSIONS;
-const BOOK_EXTENSIONS: [&str; 7] = ["cbz", "zip", "cb7", "7z", "cbr", "rar", "epub"];
+const BOOK_EXTENSIONS: [&str; 8] = ["cbz", "zip", "cb7", "7z", "cbr", "rar", "pdf", "epub"];
 
 fn extension(name: &str) -> Option<&str> {
     name.rsplit_once('.')

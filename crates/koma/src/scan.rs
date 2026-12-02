@@ -956,11 +956,11 @@ fn folder_of(rel: &str) -> &str {
 }
 
 /// Book files: `.cbz`, `.zip` (photo sets are often kept as plain zips),
-/// 7z (`.cb7`, `.7z`), RAR (`.cbr`, `.rar`) and EPUB.
+/// 7z (`.cb7`, `.7z`), RAR (`.cbr`, `.rar`), PDF and EPUB.
 fn is_archive(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(stem, ext)| {
         !stem.is_empty()
-            && ["cbz", "zip", "cb7", "7z", "cbr", "rar", "epub"]
+            && ["cbz", "zip", "cb7", "7z", "cbr", "rar", "pdf", "epub"]
                 .iter()
                 .any(|e| ext.eq_ignore_ascii_case(e))
     })
@@ -973,14 +973,25 @@ pub fn is_epub(name: &str) -> bool {
 }
 
 /// The sandboxed decoder a book is read with, by its extension: 7z
-/// (`.cb7`, `.7z`) and RAR (`.cbr`, `.rar`).
+/// (`.cb7`, `.7z`), RAR (`.cbr`, `.rar`) and PDF.
 pub fn sandboxed(name: &str) -> Option<crate::sandbox::Format> {
     let (_, ext) = name.rsplit_once('.')?;
     let ext = ext.to_ascii_lowercase();
     match ext.as_str() {
         "cb7" | "7z" => Some(crate::sandbox::Format::SevenZ),
         "cbr" | "rar" => Some(crate::sandbox::Format::Rar),
+        "pdf" => Some(crate::sandbox::Format::Pdf),
         _ => None,
+    }
+}
+
+/// What a sandboxed read of the book at `path` may take.
+pub fn limits_for(format: crate::sandbox::Format, path: &Path) -> crate::sandbox::Limits {
+    match format {
+        crate::sandbox::Format::Pdf | crate::sandbox::Format::PdfCheck => {
+            crate::sandbox::Limits::pdf(fs::metadata(path).map_or(0, |m| m.len()))
+        }
+        _ => crate::sandbox::Limits::default(),
     }
 }
 
@@ -1384,8 +1395,9 @@ fn index_epub(path: &Path, blobs: &BlobStore) -> Result<(Vec<Page>, MetaFiles, E
     ))
 }
 
-/// A 7z or RAR book, decoded once in the sandbox (M11), front to back
-/// (both are often solid): every page and video goes to the blob store.
+/// A 7z, RAR or PDF book, decoded once in the sandbox (M11), front to back
+/// (7z and RAR are often solid): every page and video goes to the blob
+/// store, a PDF's pages as the pictures [`crate::pdf`] makes of them.
 fn index_sandboxed(
     path: &Path,
     format: crate::sandbox::Format,
@@ -1398,7 +1410,7 @@ fn index_sandboxed(
         format,
         path,
         true,
-        &crate::sandbox::Limits::default(),
+        &limits_for(format, path),
         |name, size, data| {
             if let Some(layer) = crate::meta::layer_of(name)
                 && !archive::is_page_name(name)

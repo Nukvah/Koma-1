@@ -6,7 +6,7 @@ Where it is going: [DIRECTION.md](DIRECTION.md). Contributing: [AGENTS.md](AGENT
 
 **Status: the prototype (M0 to M9) is done, and its UI is rebuilt from the
 ground up (milestone U); what comes next is in [docs/GOALS.md](docs/GOALS.md).** What it does today:
-`koma worker` indexes a library of CBZ, ZIP, CB7, CBR and EPUB files and photo
+`koma worker` indexes a library of CBZ, ZIP, CB7, CBR, PDF and EPUB files and photo
 folders into SQLite and keeps it up to date, and `koma serve` shows it in a
 browser, in six colour themes, on a desktop, a tablet or a phone: libraries
 and collections as an endless grid or a sortable table, what was read and
@@ -71,7 +71,11 @@ licence, for AVIF. AVIF pages are read with rav1d, Copyright (c) 2018-2024,
 VideoLAN, the dav1d authors and the Internet Security Research Group, under
 the BSD 2-Clause licence, and avif-decode, Copyright (c) 2021 its authors,
 under the BSD 3-Clause licence; avif-parse, which reads their boxes, is under
-the Mozilla Public License 2.0, its source unmodified on crates.io. Every
+the Mozilla Public License 2.0, its source unmodified on crates.io. PDF pages
+are drawn with hayro, which includes the standard PDF fonts from PDFium,
+Copyright 2014 PDFium Authors (original code Copyright 2014 Foxit Software
+Inc.), and Adobe's CMap resources, Copyright 1990-2023 Adobe, both under the
+BSD 3-Clause licence. Every
 other dependency is under the MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause,
 Zlib, Unicode-3.0 or CC0-1.0 licence; `cargo deny check` lists them.
 

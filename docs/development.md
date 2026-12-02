@@ -130,8 +130,8 @@ It runs in the sandbox, below.
 
 ### The sandbox
 
-Formats whose decoders do real work on hostile bytes (7z and RAR; PDF later
-in M11) are read by `koma::sandbox`: the worker runs the binary again as
+Formats whose decoders do real work on hostile bytes (7z, RAR and PDF) are
+read by `koma::sandbox`: the worker runs the binary again as
 `koma decode <format> <file> …` (not a command for people), and the child
 opens its one file, then shuts itself in before it decodes anything:
 
@@ -163,6 +163,21 @@ names that are not Unicode (old RARs) are decoded from the code page they
 were written in. Its extractor says a member's size only after its bytes, so
 the child holds each wanted member (within its limit) until the extractor
 has checked it and moved on. Encrypted archives fail.
+
+PDF books are read with `hayro`, pure Rust, in the sandbox (`koma::pdf`):
+once, every page into the blob store as one picture, the `.pdf` kept as the
+original. A page that is one picture covering it, with nothing else visible
+(invisible OCR text is fine), is a scan: it keeps that picture, its JPEG
+bytes as they are when it is a plain JPEG (DCT only, grey or RGB, not
+inverted, no mask), else its pixels as a PNG. Any other page is drawn once,
+on white, 2,400 pixels on its longer side, as a PNG; the worker makes its
+page copies from that as from any page. Text in a font the PDF does not
+carry is drawn in the standard fonts built in. A PDF is held whole in the
+child, so its memory cap is 1 GiB plus the file (up to 4 GiB); its CPU time
+grows with it, a second for every 64 KiB (an hour at most). A file with no
+`%%EOF` in its last KiB is refused as cut off (`hayro` would mend it, short
+of pages); encrypted ones fail. `tests/pdf.rs` checks a scan, a drawn page
+and broken files, on PDFs `koma_fixtures::pdf` writes by hand.
 
 Pages are image members (`jpg`, `jpeg`, `png`, `webp`, `gif`, `avif`, `bmp`,
 `jxl`), skipping directories, encrypted members, hidden files and `__MACOSX`.
@@ -316,7 +331,7 @@ only reads it. Its connections plan each statement once (SQLite's query
 planner stability guarantee): otherwise a statement that carries a
 parameter into an ORDER BY or a join is planned again at every call.
 
-- A series is a folder, and each CBZ, ZIP, CB7, CBR or EPUB in it is a book. Books loose in
+- A series is a folder, and each CBZ, ZIP, CB7, CBR, PDF or EPUB in it is a book. Books loose in
   the library root group by the series their file name names (see
   [naming.md](naming.md)). Hidden files and symbolic links are skipped.
 - Each book's details (title, number, chapter or volume, authors, genres,
@@ -876,7 +891,7 @@ from the disk, so the plan the browser shows is the one the worker carries out.
   in the library, an upload of the viewer's for that library), with what failed in the browser.
 - The worker files a drop (`organise`, kind `upload`; `koma::filing`): each upload checked as ingest reads
   a book (the ZIP index, every page's size and CRC; an EPUB's container; a CBR read whole in the
-  sandbox, then filed as it is), a CB7 rewritten as a stored CBZ first, skipped when a file with the same bytes is in the folder already (sizes, then BLAKE3), numbered
+  sandbox, a PDF read through there (nothing drawn: ingest draws it), both then filed as they are), a CB7 rewritten as a stored CBZ first, skipped when a file with the same bytes is in the folder already (sizes, then BLAKE3), numbered
   `(2)` on a clash of names, moved in (a rename, or a copy synced to disk across drives), indexed at once
   (`scan::index_now`) and journaled as `add`. Undo sends each added book to the trash. A damaged archive
   says what is wrong: an index that points to the wrong places, a page cut off, or a page whose bytes

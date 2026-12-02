@@ -19,6 +19,7 @@ pub mod bulk;
 pub mod checksum;
 pub mod epub;
 pub mod library;
+pub mod pdf;
 pub mod png;
 pub mod rar;
 pub mod sevenz;

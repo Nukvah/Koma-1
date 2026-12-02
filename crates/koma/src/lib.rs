@@ -36,6 +36,7 @@ pub mod optimise;
 pub mod organise;
 pub mod pack;
 pub mod password;
+pub mod pdf;
 pub mod rename;
 pub mod sandbox;
 pub mod scan;

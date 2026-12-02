@@ -50,22 +50,28 @@ pub fn check(path: &Path, dropped_name: &str) -> Result<Checked, String> {
             Ok(Checked::Ready(path.to_path_buf()))
         }
         "cbr" | "rar" => {
-            check_rar(path)?;
+            check_sandboxed(path, crate::sandbox::Format::Rar, "CBR")?;
+            Ok(Checked::Ready(path.to_path_buf()))
+        }
+        "pdf" => {
+            check_sandboxed(path, crate::sandbox::Format::PdfCheck, "PDF")?;
             Ok(Checked::Ready(path.to_path_buf()))
         }
         _ => Err("not a book Koma-1 reads".into()),
     }
 }
 
-/// A CBR read whole in the sandbox, as ingest will: it must hold pages, each
-/// within its limit. It is filed as it is (M11: the file stays the original).
-fn check_rar(path: &Path) -> Result<(), String> {
+/// A CBR or a PDF read whole in the sandbox: it must hold pages. A CBR's
+/// are unpacked as ingest will, each within its limit; a PDF's are read
+/// through, not drawn (ingest draws them). It is filed as it is (M11: the
+/// file stays the original).
+fn check_sandboxed(path: &Path, format: crate::sandbox::Format, what: &str) -> Result<(), String> {
     let mut pages = 0usize;
     crate::sandbox::read(
-        crate::sandbox::Format::Rar,
+        format,
         path,
         false,
-        &crate::sandbox::Limits::default(),
+        &crate::scan::limits_for(format, path),
         |name, _, data| {
             if archive::is_page_name(name) {
                 pages += 1;
@@ -73,7 +79,7 @@ fn check_rar(path: &Path) -> Result<(), String> {
             io::copy(data, &mut io::sink()).map(|_| ())
         },
     )
-    .map_err(|e| format!("This CBR cannot be read: {e}"))?;
+    .map_err(|e| format!("This {what} cannot be read: {e}"))?;
     if pages == 0 {
         return Err("no pages in it".into());
     }
@@ -283,6 +289,24 @@ mod tests {
         fs::write(&p, &bytes).unwrap();
         let why = check(&p, "Starfall 03.cbz").unwrap_err();
         assert!(why.contains("index") && !why.contains("checksum"), "{why}");
+    }
+
+    #[test]
+    fn a_pdf_is_read_through_in_the_sandbox_and_filed_as_it_is() {
+        use koma_fixtures::pdf::{Page, write};
+        let d = dir("pdf");
+        let pdf = write(&[Page::Drawn("Starfall"), Page::Drawn("Moonforge")]);
+        fs::write(d.join("x.part"), &pdf).unwrap();
+        assert!(matches!(
+            check(&d.join("x.part"), "Starfall 07.pdf"),
+            Ok(Checked::Ready(p)) if p == d.join("x.part")
+        ));
+        fs::write(d.join("y.part"), &pdf[..pdf.len() - 30]).unwrap();
+        let why = check(&d.join("y.part"), "Starfall 08.pdf").unwrap_err();
+        assert!(
+            why.contains("This PDF cannot be read") && why.contains("cut off"),
+            "{why}"
+        );
     }
 
     #[test]

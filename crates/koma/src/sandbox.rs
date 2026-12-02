@@ -40,6 +40,26 @@ pub struct Limits {
     pub total_bytes: u64,
 }
 
+/// The largest PDF read: it is held whole in the child's memory.
+pub const MAX_PDF_BYTES: u64 = 4 << 30;
+
+impl Limits {
+    /// For a PDF of `size` bytes: room for the whole file besides what
+    /// drawing its pages takes, and time to draw them: a second more for
+    /// every 64 KiB, up to an hour (a 20 MB book of drawn pages, 10
+    /// minutes; a 200 MB one of scans, an hour).
+    pub fn pdf(size: u64) -> Self {
+        let base = Self::default();
+        let cpu = Duration::from_secs((300 + size / (64 << 10)).min(3600));
+        Self {
+            memory: base.memory + size.min(MAX_PDF_BYTES),
+            cpu,
+            wall: cpu * 2,
+            ..base
+        }
+    }
+}
+
 impl Default for Limits {
     fn default() -> Self {
         Self {
@@ -60,6 +80,11 @@ pub enum Format {
     SevenZ,
     /// A RAR (CBR), RAR 1.3 to 7.
     Rar,
+    /// A PDF: each page one picture ([`crate::pdf`]).
+    Pdf,
+    /// A PDF read through, nothing drawn: each page sent empty (an
+    /// upload's check).
+    PdfCheck,
     /// Checks of the sandbox itself (`koma decode check-…`): what the child
     /// may do, sent back as a `ComicInfo.xml`; a decoder that never ends;
     /// one that asks for too much memory.
@@ -73,6 +98,8 @@ impl Format {
         match self {
             Format::SevenZ => "7z",
             Format::Rar => "rar",
+            Format::Pdf => "pdf",
+            Format::PdfCheck => "pdf-check",
             Format::CheckWalls => "check-walls",
             Format::CheckHang => "check-hang",
             Format::CheckMemory => "check-memory",
@@ -83,6 +110,8 @@ impl Format {
         match s {
             "7z" => Some(Format::SevenZ),
             "rar" => Some(Format::Rar),
+            "pdf" => Some(Format::Pdf),
+            "pdf-check" => Some(Format::PdfCheck),
             "check-walls" => Some(Format::CheckWalls),
             "check-hang" => Some(Format::CheckHang),
             "check-memory" => Some(Format::CheckMemory),
@@ -351,6 +380,19 @@ fn child_run(args: &[OsString]) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         }
         Format::Rar => rar(file, videos, &mut out)?,
+        Format::Pdf | Format::PdfCheck => {
+            // Parsed whole: hayro reads a PDF from memory.
+            let mut bytes = Vec::new();
+            file.take(MAX_PDF_BYTES + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|e| format!("cannot read it: {e}"))?;
+            if bytes.len() as u64 > MAX_PDF_BYTES {
+                return Err("a PDF over 4 GiB".into());
+            }
+            crate::pdf::pages(bytes, format == Format::PdfCheck, |name, data| {
+                send(&mut out, name, data.len() as u64, &mut &data[..])
+            })?;
+        }
         Format::CheckWalls => {
             let opens = File::open(path).is_ok();
             let makes = File::create("koma-sandbox-check").is_ok();

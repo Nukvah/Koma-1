@@ -49,6 +49,10 @@ tokio = { version = "1.54", features = ["rt", "rt-multi-thread", "net", "signal"
 # RAR (CBR), in pure Rust; read only, in the sandbox (M11). Legacy (non-Unicode)
 # names decoded with chardetng and encoding_rs.
 rars = { version = "0.13.2", default-features = false, features = ["cjk-names"] }
+# PDF, in pure Rust; read only, in the sandbox (M11). Its default features
+# embed the 14 standard fonts (PDFium's, BSD-3-Clause) and Adobe's CMaps
+# (BSD-3-Clause), so text in fonts a PDF does not carry is drawn.
+hayro = "0.9.0"
 
 [features]
 # rav1e's assembly: several times faster AVIF encoding. The Dockerfile builds with it.
