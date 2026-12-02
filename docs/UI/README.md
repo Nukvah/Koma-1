@@ -62,6 +62,7 @@ The four directions considered for the library are kept for reference: `Main.htm
 | Organise | [Move · where to, then the plan as a dry run](organise/Move.html) | 1440×1000 |
 | Organise | [Naming standard · rename plan](organise/Rename.html) | 1440×1100 |
 | Organise | [Details · three volumes at once](organise/Details.html) | 1440×1100 |
+| Organise | [Details · a cosplay variant](organise/DetailsCosplay.html) | 1440×1150 |
 | Organise | [Fix-up queue](organise/FixUp.html) | 1440×1000 |
 | Organise | [Organising many at once (select mode on a library)](organise/Many.html) | 1440×1000 |
 | Organise | [Moving many at once, folder by folder](organise/ManyMove.html) | 1440×1000 |

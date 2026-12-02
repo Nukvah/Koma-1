@@ -271,6 +271,7 @@ fn metadata_json_wins_over_comic_info_and_lists_combine() {
             publishers: vec!["Moonforge Press".into()],
             genres: vec!["Mystery".into(), "comedy".into(), "Drama".into()],
             tags: vec!["lantern ♀".into(), "night".into(), "school".into()],
+            ..StoredDetails::default()
         }
     );
 }

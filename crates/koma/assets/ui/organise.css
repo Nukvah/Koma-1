@@ -272,6 +272,8 @@ label.pill .dot { width: 7px; height: 7px; border-radius: 50%; background: var(-
 .fl-facts dd { margin: 0; overflow-wrap: anywhere; }
 .fl-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .fl-grid .wide { grid-column: 1 / -1; }
+.fl-grid div.wide { display: flex; flex-direction: column; }
+.fl-facts dd.mono { font-size: 12px; overflow-wrap: anywhere; }
 .fl-grid .field input,
 .fl-grid .field select { height: 46px; }
 .fl-grid .field textarea { height: auto; min-height: 96px; padding: 12px 14px; line-height: 1.5; resize: vertical; font: inherit; font-size: 15px; }

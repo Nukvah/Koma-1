@@ -63,7 +63,7 @@ CREATE INDEX books_folder ON books(folder);
 CREATE INDEX books_gone_stamp ON books(size, mtime) WHERE gone IS NOT NULL;
 CREATE TABLE book_terms (
     book_id  INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
-    kind     TEXT NOT NULL,          -- 'author', 'publisher', 'genre' or 'tag'
+    kind     TEXT NOT NULL,          -- 'author', 'publisher', 'genre', 'tag'; edits add 'character', 'work'
     name     TEXT NOT NULL,
     pos      INTEGER NOT NULL,       -- order as given
     PRIMARY KEY (book_id, kind, pos)
@@ -861,6 +861,10 @@ pub struct StoredDetails {
     pub publishers: Vec<String>,
     pub genres: Vec<String>,
     pub tags: Vec<String>,
+    /// A cosplay set's characters and the works they come from: only ever
+    /// typed in the UI.
+    pub characters: Vec<String>,
+    pub works: Vec<String>,
 }
 
 const TERM_KINDS: [&str; 4] = ["author", "publisher", "genre", "tag"];
@@ -1221,6 +1225,8 @@ impl Catalog {
                 "author" => details.authors.push(name),
                 "publisher" => details.publishers.push(name),
                 "genre" => details.genres.push(name),
+                "character" => details.characters.push(name),
+                "work" => details.works.push(name),
                 _ => details.tags.push(name),
             }
         }
@@ -1947,7 +1953,8 @@ impl Catalog {
                     coalesce(group_concat(DISTINCT CASE WHEN t.kind IN ('author', 'publisher')
                                                    THEN t.name END), ''),
                     coalesce(group_concat(DISTINCT CASE WHEN t.kind = 'genre' THEN t.name END), ''),
-                    coalesce(group_concat(DISTINCT CASE WHEN t.kind = 'tag' THEN t.name END), ''),
+                    coalesce(group_concat(DISTINCT CASE WHEN t.kind IN ('tag', 'character', 'work')
+                                                   THEN t.name END), ''),
                     's', series.id
              FROM series JOIN books ON books.series_id = series.id AND books.gone IS NULL
              LEFT JOIN book_terms t ON t.book_id = books.id
