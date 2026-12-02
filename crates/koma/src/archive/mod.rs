@@ -76,6 +76,23 @@ pub fn pages(entries: &[zip::Entry]) -> Vec<&zip::Entry> {
     pages
 }
 
+/// The videos of an archive (a photo set's, M10) in their order, the same
+/// rules as pages.
+pub fn videos(entries: &[zip::Entry]) -> Vec<&zip::Entry> {
+    let mut videos: Vec<_> = entries
+        .iter()
+        .filter(|e| {
+            !e.is_dir()
+                && !e.encrypted
+                && !matches!(e.method, zip::Method::Other(_))
+                && !is_hidden(&e.name)
+                && crate::video::is_video_name(&e.name)
+        })
+        .collect();
+    videos.sort_by(|a, b| crate::natsort::compare_paths(&a.name, &b.name));
+    videos
+}
+
 #[cfg(test)]
 mod tests {
     use super::ReadAt;

@@ -788,8 +788,9 @@ pub fn finished(f: &Finished<'_>) -> String {
 }
 
 /// The book's pages for the reader's script: `{"v": variants version,
-/// "p": [{"h", "f", "w", "ht", "s": [[width, formats]]}]}`.
-pub fn pages_json(pages: &[PageImage]) -> String {
+/// "p": [{"h", "f", "w", "ht", "s": [[width, formats]]}],
+/// "vid": [{"h", "f", "at", "n", "d", "w", "ht"}]}`.
+pub fn pages_json(pages: &[PageImage], videos: &[crate::catalog::Video]) -> String {
     let p: Vec<serde_json::Value> = pages
         .iter()
         .map(|p| {
@@ -802,7 +803,23 @@ pub fn pages_json(pages: &[PageImage]) -> String {
             })
         })
         .collect();
-    serde_json::json!({ "v": variants::VERSION, "p": p }).to_string()
+    // A photo set's videos (M10): `at` photos come before each; served at
+    // `/v/<h>.<f>`; `d` its length in milliseconds, if known.
+    let vids: Vec<serde_json::Value> = videos
+        .iter()
+        .map(|v| {
+            serde_json::json!({
+                "h": v.hash.to_hex().to_string(),
+                "f": v.format,
+                "at": v.at,
+                "n": v.name,
+                "d": v.duration_ms,
+                "w": v.size.map(|s| s.width),
+                "ht": v.size.map(|s| s.height),
+            })
+        })
+        .collect();
+    serde_json::json!({ "v": variants::VERSION, "p": p, "vid": vids }).to_string()
 }
 
 #[cfg(test)]

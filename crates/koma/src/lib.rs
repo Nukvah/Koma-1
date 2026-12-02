@@ -48,6 +48,7 @@ pub mod ui;
 pub mod upload;
 pub mod uplog;
 pub mod variants;
+pub mod video;
 pub mod webauthn;
 pub mod zipstream;
 

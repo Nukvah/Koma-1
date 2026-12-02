@@ -776,6 +776,12 @@ impl Run<'_> {
                     && self.catalog.unconvert(b)?
                 {
                     self.journal("unconvert", Some(b), e.series, &e.to, &e.from, None)?;
+                    crate::scan::relocate_videos(
+                        &crate::blobs::BlobStore::new(self.data),
+                        self.catalog,
+                        b,
+                    )
+                    .map_err(|e| Stop::Failed(e.to_string()))?;
                     if let Some(path) = self.catalog.book(b)?.map(|x| x.path) {
                         self.catalog
                             .enqueue(crate::catalog::JobKind::Variants, &path)?;

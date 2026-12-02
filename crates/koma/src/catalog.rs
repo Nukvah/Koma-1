@@ -14,7 +14,7 @@ pub use crate::archive::size::Size;
 
 pub use rusqlite::Error;
 
-const SCHEMA_VERSION: i64 = 25;
+const SCHEMA_VERSION: i64 = 26;
 
 /// A job claimed this many times without finishing is given up: the worker
 /// died on it each time (crash, out of memory), so it would only die again.
@@ -469,6 +469,25 @@ const META: &str = "CREATE TABLE IF NOT EXISTS meta (
     value     TEXT NOT NULL
 ) WITHOUT ROWID;";
 
+/// Schema 25 to 26: the videos of photo sets (M10), between their photos.
+/// Not pages: nothing is made of them, they are served as they are.
+const VIDEOS: &str = "CREATE TABLE IF NOT EXISTS videos (
+    book_id  INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    number   INTEGER NOT NULL,       -- 0-based, in the set's order
+    at       INTEGER NOT NULL,       -- photos before it: it plays after page at - 1
+    name     TEXT NOT NULL,          -- its file name, as in the set
+    hash     BLOB NOT NULL,          -- BLAKE3 of the video's bytes
+    format   TEXT NOT NULL,          -- file extension: mp4, webm...
+    length   INTEGER NOT NULL,
+    offset   INTEGER,                -- byte offset in the book's original; NULL: in the blob store
+    file     TEXT,                   -- the file holding it (a photo folder's), before it is stored
+    duration INTEGER,                -- milliseconds, from its header; NULL: unknown
+    width    INTEGER,
+    height   INTEGER,
+    PRIMARY KEY (book_id, number)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS videos_hash ON videos(hash);";
+
 /// Names to keep as they are (a tidy undone).
 const NAMING: &str = "CREATE TABLE IF NOT EXISTS name_keep (
     path      TEXT PRIMARY KEY        -- relative to the library
@@ -587,6 +606,25 @@ pub struct Page {
     pub size: Option<Size>,
 }
 
+/// A video of a photo set (M10): where it plays among the photos, and where
+/// its bytes are, like a [`Page`]'s.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Video {
+    pub number: i64,
+    /// How many photos come before it.
+    pub at: i64,
+    pub name: String,
+    pub hash: blake3::Hash,
+    pub format: String,
+    pub length: u64,
+    /// Offset in the book file (or in `file`), or `None` in the blob store.
+    pub offset: Option<u64>,
+    /// The file holding it, relative to the library, when not the book file.
+    pub file: Option<String>,
+    pub duration_ms: Option<u64>,
+    pub size: Option<Size>,
+}
+
 /// A book's number and kind, as [`Catalog::book_numbers`] reads them.
 pub type BookNumber = (Option<f64>, Option<String>);
 
@@ -678,6 +716,53 @@ pub struct PageLocation {
 
 /// A book's original from columns `at` (`books.original`) and `at + 1`
 /// (`books.original_ext`).
+fn insert_videos(tx: &rusqlite::Transaction<'_>, book: i64, videos: &[Video]) -> Result<(), Error> {
+    let mut insert = tx.prepare_cached(
+        "INSERT INTO videos (book_id, number, at, name, hash, format, length, offset, file,
+                             duration, width, height)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+    )?;
+    for v in videos {
+        insert.execute(params![
+            book,
+            v.number,
+            v.at,
+            v.name,
+            v.hash.as_bytes(),
+            v.format,
+            v.length as i64,
+            v.offset.map(|o| o as i64),
+            v.file,
+            v.duration_ms.map(|d| d as i64),
+            v.size.map(|s| s.width),
+            v.size.map(|s| s.height),
+        ])?;
+    }
+    Ok(())
+}
+
+fn video_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Video> {
+    let size = match (r.get::<_, Option<u32>>(9)?, r.get::<_, Option<u32>>(10)?) {
+        (Some(width), Some(height)) => Some(Size { width, height }),
+        _ => None,
+    };
+    Ok(Video {
+        number: r.get(0)?,
+        at: r.get(1)?,
+        name: r.get(2)?,
+        hash: hash_from_row(r, 3)?,
+        format: r.get(4)?,
+        length: r.get::<_, i64>(5)? as u64,
+        offset: r.get::<_, Option<i64>>(6)?.map(|o| o as u64),
+        file: r.get(7)?,
+        duration_ms: r.get::<_, Option<i64>>(8)?.map(|d| d as u64),
+        size,
+    })
+}
+
+const VIDEO_COLUMNS: &str =
+    "number, at, name, hash, format, length, offset, file, duration, width, height";
+
 fn original_from_row(
     r: &rusqlite::Row<'_>,
     at: usize,
@@ -711,6 +796,8 @@ pub struct NewBook<'a> {
     pub size: u64,
     pub mtime: i64,
     pub pages: &'a [Page],
+    /// A photo set's videos.
+    pub videos: &'a [Video],
     /// An EPUB's chapters and contents; empty for a book of pages.
     pub chapters: &'a [Chapter],
     pub toc: &'a [TocRow],
@@ -833,7 +920,7 @@ impl Catalog {
         match version {
             // From 7 on the catalogue is upgraded in place, one step at a
             // time: remaking page variants is too costly to start over.
-            7..=24 => {
+            7..=25 => {
                 let mut steps = String::new();
                 if version == 7 {
                     steps.push_str(&migrate_7_to_8());
@@ -929,6 +1016,7 @@ impl Catalog {
                 }
                 steps.push_str(CONVERTER);
                 steps.push_str(OPTIMISE);
+                steps.push_str(VIDEOS);
                 self.conn.execute_batch(&format!(
                     "BEGIN; {steps} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 ))?;
@@ -948,7 +1036,8 @@ impl Catalog {
                     + META
                     + COVER_COLOURS
                     + CONVERTER
-                    + OPTIMISE;
+                    + OPTIMISE
+                    + VIDEOS;
                 self.conn.execute_batch(&format!(
                     "BEGIN; {drop} {schema} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 ))?;
@@ -1060,6 +1149,8 @@ impl Catalog {
                 ])?;
             }
         }
+        tx.execute("DELETE FROM videos WHERE book_id = ?1", [book_id])?;
+        insert_videos(&tx, book_id, book.videos)?;
         tx.execute("DELETE FROM chapters WHERE book_id = ?1", [book_id])?;
         tx.execute("DELETE FROM toc WHERE book_id = ?1", [book_id])?;
         {
@@ -2395,6 +2486,72 @@ impl Catalog {
         rows.collect()
     }
 
+    /// A book's videos, in order (M10).
+    pub fn videos_of(&self, book: i64) -> Result<Vec<Video>, Error> {
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT {VIDEO_COLUMNS} FROM videos WHERE book_id = ?1 ORDER BY number"
+        ))?;
+        let rows = stmt.query_map([book], video_from_row)?;
+        rows.collect()
+    }
+
+    /// Replaces a book's videos (its file was written again: their offsets moved).
+    pub fn set_videos(&mut self, book: i64, videos: &[Video]) -> Result<(), Error> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM videos WHERE book_id = ?1", [book])?;
+        insert_videos(&tx, book, videos)?;
+        tx.commit()
+    }
+
+    /// The books holding a video with this hash, and where to read it in
+    /// each, those inside an archive first.
+    pub fn video_by_hash(&self, hash: &blake3::Hash) -> Result<Vec<(i64, PageLocation)>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT books.id, COALESCE(videos.file, books.path), videos.format, videos.length,
+                    videos.offset, books.original, books.original_ext
+             FROM videos JOIN books ON books.id = videos.book_id AND books.gone IS NULL
+             WHERE videos.hash = ?1 ORDER BY videos.offset IS NULL, books.id",
+        )?;
+        let rows = stmt.query_map([hash.as_bytes()], |r| {
+            Ok((
+                r.get(0)?,
+                PageLocation {
+                    book_path: r.get(1)?,
+                    format: r.get(2)?,
+                    length: r.get::<_, i64>(3)? as u64,
+                    offset: r.get::<_, Option<i64>>(4)?.map(|o| o as u64),
+                    original: original_from_row(r, 5)?,
+                },
+            ))
+        })?;
+        rows.collect()
+    }
+
+    /// A photo folder's videos still read from their own files:
+    /// `(number, hash, format, file)`.
+    pub fn videos_in_files(
+        &self,
+        book: i64,
+    ) -> Result<Vec<(i64, blake3::Hash, String, String)>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT number, hash, format, file FROM videos
+             WHERE book_id = ?1 AND file IS NOT NULL AND offset IS NOT NULL ORDER BY number",
+        )?;
+        let rows = stmt.query_map([book], |r| {
+            Ok((r.get(0)?, hash_from_row(r, 1)?, r.get(2)?, r.get(3)?))
+        })?;
+        rows.collect()
+    }
+
+    /// A photo folder's video now in the blob store.
+    pub fn set_video_stored(&self, book: i64, number: i64) -> Result<(), Error> {
+        self.conn.execute(
+            "UPDATE videos SET offset = NULL WHERE book_id = ?1 AND number = ?2",
+            [book, number],
+        )?;
+        Ok(())
+    }
+
     /// Where to read a page with this hash, preferring one inside an archive.
     pub fn page_by_hash(&self, hash: &blake3::Hash) -> Result<Option<PageLocation>, Error> {
         self.conn
@@ -2753,6 +2910,7 @@ impl Catalog {
         Ok((
             set("SELECT original FROM books WHERE original IS NOT NULL
                  UNION SELECT hash FROM pages WHERE offset IS NULL OR file IS NOT NULL
+                 UNION SELECT hash FROM videos WHERE offset IS NULL OR file IS NOT NULL
                  UNION SELECT hash FROM chapters
                  UNION SELECT original FROM kept_originals
                  UNION SELECT hash FROM kept_pages WHERE offset IS NULL OR file IS NOT NULL

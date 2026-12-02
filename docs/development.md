@@ -136,7 +136,7 @@ folder, with the extension only breaking ties.
 ## Fuzzing
 
 Every parser of hostile input has a fuzz target in `fuzz/` (cargo-fuzz,
-nightly): `zip_index`, `sevenz`, `page_size`, `metadata`, `names`,
+nightly): `zip_index`, `sevenz`, `page_size`, `video_header`, `metadata`, `names`,
 `variants` (decoding, resizing and encoding a page), `epub` (the
 package, the contents, and the chapter cleaner, whose output must keep to
 its allowlist of tags and attributes) and `webauthn` (what a browser sends

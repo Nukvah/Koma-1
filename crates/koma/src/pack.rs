@@ -86,14 +86,20 @@ fn pack_one(
 ) -> Result<String, String> {
     let e = |e: rusqlite::Error| e.to_string();
     let pages = catalog.pages(id).map_err(e)?;
-    if pages.is_empty() {
+    let videos = catalog.videos_of(id).map_err(e)?;
+    if pages.is_empty() && videos.is_empty() {
         return Err("no pages".into());
     }
-    let own: Vec<String> = pages
+    // Photos and videos in the set's order: each video after `at` photos.
+    let order = media_order(pages.len(), &videos);
+    let own: Vec<String> = order
         .iter()
-        .map(|p| {
-            let file = p.file.as_deref().unwrap_or_default();
-            file.rsplit('/').next().unwrap_or(file).to_owned()
+        .map(|m| match *m {
+            Media::Page(i) => {
+                let file = pages[i].file.as_deref().unwrap_or_default();
+                file.rsplit('/').next().unwrap_or(file).to_owned()
+            }
+            Media::Video(i) => videos[i].name.clone(),
         })
         .collect();
     let names = member_names(&own);
@@ -108,24 +114,37 @@ fn pack_one(
     let (temp, file) = blobs.temp().map_err(|e| e.to_string())?;
     let written = (|| -> io::Result<Packed> {
         let mut out = HashingWriter::new(BufWriter::new(file));
-        let mut members = Vec::with_capacity(pages.len());
+        let mut members = Vec::with_capacity(order.len());
         let mut offsets = Vec::with_capacity(pages.len());
-        for (page, name) in pages.iter().zip(&names) {
-            let mut bytes = Vec::with_capacity(page.length as usize);
-            File::open(blobs.path(&page.hash, &page.format))?.read_to_end(&mut bytes)?;
-            if blake3::hash(&bytes) != page.hash || bytes.len() as u64 != page.length {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("page {} is not the bytes it was", page.number + 1),
-                ));
-            }
-            let size = u32::try_from(bytes.len())
-                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "a page over 4 GiB"))?;
-            let crc = checksum(&bytes);
+        let mut video_offsets = Vec::with_capacity(videos.len());
+        for (m, name) in order.iter().zip(&names) {
             let offset = out.at;
-            out.write_all(&zipout::local_header(name, crc, size))?;
-            offsets.push((page.number, out.at));
-            out.write_all(&bytes)?;
+            let (crc, size) = match *m {
+                Media::Page(i) => {
+                    let page = &pages[i];
+                    let mut bytes = Vec::with_capacity(page.length as usize);
+                    File::open(blobs.path(&page.hash, &page.format))?.read_to_end(&mut bytes)?;
+                    if blake3::hash(&bytes) != page.hash || bytes.len() as u64 != page.length {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("page {} is not the bytes it was", page.number + 1),
+                        ));
+                    }
+                    let size = u32::try_from(bytes.len()).map_err(|_| {
+                        io::Error::new(io::ErrorKind::InvalidData, "a page over 4 GiB")
+                    })?;
+                    let crc = checksum(&bytes);
+                    out.write_all(&zipout::local_header(name, crc, size))?;
+                    offsets.push((page.number, out.at));
+                    out.write_all(&bytes)?;
+                    (crc, size)
+                }
+                Media::Video(i) => {
+                    let (crc, size) = copy_video(blobs, &videos[i], name, &mut out)?;
+                    video_offsets.push((videos[i].number, out.at - u64::from(size)));
+                    (crc, size)
+                }
+            };
             members.push(Member {
                 name: name.clone(),
                 crc,
@@ -137,9 +156,15 @@ fn pack_one(
         out.write_all(&zipout::central_directory(&members, at, 0xFFFF_FFFF))?;
         out.inner.flush()?;
         out.inner.get_ref().sync_all()?;
-        Ok((out.hash.finalize(), out.crc.finish(), out.at, offsets))
+        Ok((
+            out.hash.finalize(),
+            out.crc.finish(),
+            out.at,
+            offsets,
+            video_offsets,
+        ))
     })();
-    let (hash, crc, size, offsets) = match written {
+    let (hash, crc, size, offsets, video_offsets) = match written {
         Ok(w) => w,
         Err(err) => {
             let _ = std::fs::remove_file(&temp);
@@ -154,14 +179,78 @@ fn pack_one(
         .find(|p| !catalog.path_taken(p).unwrap_or(true))
         .ok_or("no free name")?;
     catalog
-        .packed(id, &to, (&hash, ext, crc), size, &offsets)
+        .packed(id, &to, (&hash, ext, crc), size, (&offsets, &video_offsets))
         .map_err(e)?;
     Ok(to)
 }
 
-/// An archive written: its hash, its CRC-32, its size, and each page's
-/// offset in it.
-type Packed = (blake3::Hash, u32, u64, Vec<(i64, u64)>);
+/// An archive written: its hash, its CRC-32, its size, and each page's and
+/// video's offset in it.
+type Packed = (blake3::Hash, u32, u64, Vec<(i64, u64)>, Vec<(i64, u64)>);
+
+/// A member of a set in its order: a page or a video, by index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Media {
+    Page(usize),
+    Video(usize),
+}
+
+/// `pages` photos and the `videos` in the set's order: each video after
+/// `at` photos, videos at the same place in their own order.
+pub(crate) fn media_order(pages: usize, videos: &[crate::catalog::Video]) -> Vec<Media> {
+    let mut out = Vec::with_capacity(pages + videos.len());
+    let mut v = 0;
+    for p in 0..=pages {
+        while v < videos.len() && videos[v].at.max(0) as usize <= p {
+            out.push(Media::Video(v));
+            v += 1;
+        }
+        if p < pages {
+            out.push(Media::Page(p));
+        }
+    }
+    out.extend((v..videos.len()).map(Media::Video));
+    out
+}
+
+/// Writes a video blob as a stored member named `name`, streamed (a video
+/// can be gigabytes): read once for its CRC-32 and hash, then copied.
+/// Returns its CRC-32 and size.
+pub(crate) fn copy_video(
+    blobs: &BlobStore,
+    video: &crate::catalog::Video,
+    name: &str,
+    out: &mut impl Write,
+) -> io::Result<(u32, u32)> {
+    let path = blobs.path(&video.hash, &video.format);
+    let wrong = || {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} is not the bytes it was", video.name),
+        )
+    };
+    let size = u32::try_from(video.length)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "a video over 4 GiB"))?;
+    let crc = crate::blobs::crc_of(&path)?;
+    out.write_all(&zipout::local_header(name, crc, size))?;
+    let mut hasher = blake3::Hasher::new();
+    let mut file = File::open(&path)?.take(video.length + 1);
+    let mut buf = vec![0u8; 1 << 20];
+    let mut n = 0u64;
+    loop {
+        let got = file.read(&mut buf)?;
+        if got == 0 {
+            break;
+        }
+        hasher.update(&buf[..got]);
+        out.write_all(&buf[..got])?;
+        n += got as u64;
+    }
+    if n != video.length || hasher.finalize() != video.hash {
+        return Err(wrong());
+    }
+    Ok((crc, size))
+}
 
 /// Writes through, hashing and counting the bytes (also the converter's,
 /// [`crate::convert`]).

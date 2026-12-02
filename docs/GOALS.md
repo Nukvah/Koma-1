@@ -27,10 +27,6 @@ what the fluid pages already do.
 
 ## Left from M9
 
-- Wave 3: presets and the book converter, with kept originals and undo;
-  auto-convert for new uploads, a night window with Run now. (AVIF pages
-  already get page copies and thumbnails: the worker decodes them.)
-- Wave 4: the optimize sheet; the storage page.
 - The cosplay tidy for private libraries: it finds cosplay libraries by the
   first folder of their paths, which for a private one is `~name`.
 - Reading progress from an imported takeout (it is in the manifest, not
@@ -38,8 +34,9 @@ what the fluid pages already do.
 
 ## Later milestones (from the prototype's roadmap)
 
-- Photo sets and video (M10): videos in a set played between photos; video
-  thumbnails.
+- Photo sets and video (M10, under way: [prototype/m10-progress.md](prototype/m10-progress.md)):
+  videos in a set played between photos. Video thumbnails wait for a frame
+  extractor of Koma-1's own; until then a placeholder tile.
 - Hostile formats and integrity (M11): CBR, PDF (pages extracted once,
   the file kept as the original) and fixed-layout EPUB in a sandbox; HEIC
   and JPEG XL; `koma scrub`.
@@ -51,6 +48,6 @@ what the fluid pages already do.
 ## Open questions
 
 - Vertical writing in EPUBs (`writing-mode: vertical-rl`).
-- ffmpeg for video thumbnails: bigger than the image budget.
+- A frame extractor of Koma-1's own for video thumbnails (no ffmpeg).
 - AVIF conversion is lossy: is keeping originals for a set number of days
   enough?

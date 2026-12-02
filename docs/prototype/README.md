@@ -13,12 +13,14 @@ history.
 
 - The code as it was: the git tag `prototype` (`git checkout prototype`).
 - [ROADMAP.md](ROADMAP.md): the prototype's milestones, M0 to M13, as planned
-  then. M0 to M8 were done; M9 was done but for its waves 3 and 4.
+  then. M0 to M9 were done; M10 is under way.
 - [design/](design/README.md): the prototype's UI design pages, made under
   its size rules.
 - [m9-progress.md](m9-progress.md): M9 wave by wave, with the owner's
   decisions (managed storage, libraries and roles, one file per book,
   takeout, the corrections of wave 2F).
+- [m10-progress.md](m10-progress.md): M10 wave by wave: videos in photo
+  sets.
 
 What was left undone, and what comes next, is in [../GOALS.md](../GOALS.md).
 

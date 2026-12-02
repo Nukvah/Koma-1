@@ -71,3 +71,10 @@ path = "fuzz_targets/webauthn.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "video_header"
+path = "fuzz_targets/video_header.rs"
+test = false
+doc = false
+bench = false

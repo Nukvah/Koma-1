@@ -37,6 +37,7 @@ use crate::archive::{self};
 use crate::blobs::BlobStore;
 use crate::catalog::{
     self, Catalog, Chapter, Details, JobKind, MAX_ATTEMPTS, NewBook, Page, Place, Stamp, TocRow,
+    Video,
 };
 use crate::epub;
 use crate::log;
@@ -385,23 +386,29 @@ pub(crate) struct Listing {
     pub(crate) archives: Found,
     /// Page images.
     pub(crate) images: Found,
+    /// Videos (a photo set's, M10).
+    pub(crate) videos: Found,
     /// Metadata files (`ComicInfo.xml`, `metadata.json`).
     pub(crate) meta: Found,
 }
 
 impl Listing {
-    /// A photo folder holds images and nothing else that is read (no
-    /// archives, no subfolders): it is one book, each image a page. A series
-    /// folder with a `cover.jpg` next to its volumes is not one.
+    /// A photo folder holds images or videos and nothing else that is read
+    /// (no archives, no subfolders): it is one book, each image a page, its
+    /// videos between them. A series folder with a `cover.jpg` next to its
+    /// volumes is not one.
     ///
-    /// Its stamp is the total size of its images and metadata files and the
-    /// latest time of the folder and those files, so adding, removing or
-    /// overwriting one changes it.
+    /// Its stamp is the total size of its images, videos and metadata files
+    /// and the latest time of the folder and those files, so adding,
+    /// removing or overwriting one changes it.
     pub(crate) fn photo_stamp(&self, folder: &Metadata) -> Option<Stamp> {
-        if self.images.is_empty() || !self.archives.is_empty() || !self.dirs.is_empty() {
+        if (self.images.is_empty() && self.videos.is_empty())
+            || !self.archives.is_empty()
+            || !self.dirs.is_empty()
+        {
             return None;
         }
-        let files = || self.images.iter().chain(&self.meta);
+        let files = || self.images.iter().chain(&self.videos).chain(&self.meta);
         let size = files().map(|(_, m)| m.len()).sum();
         let mtime = files()
             .map(|(_, m)| mtime_ns(m))
@@ -417,6 +424,7 @@ pub(crate) fn list_folder(library: &Path, rel: &str) -> io::Result<Listing> {
         dirs: Vec::new(),
         archives: Vec::new(),
         images: Vec::new(),
+        videos: Vec::new(),
         meta: Vec::new(),
     };
     let dir = if rel.is_empty() {
@@ -450,6 +458,8 @@ pub(crate) fn list_folder(library: &Path, rel: &str) -> io::Result<Listing> {
             listing.archives.push((child, meta));
         } else if meta.is_file() && archive::is_page_name(name) {
             listing.images.push((child, meta));
+        } else if meta.is_file() && crate::video::is_video_name(name) {
+            listing.videos.push((child, meta));
         } else if meta.is_file() && crate::meta::layer_of(name).is_some() {
             listing.meta.push((child, meta));
         }
@@ -653,25 +663,29 @@ fn index_from(
         }
         return Ok(());
     }
-    let plain = |r: Result<(Vec<Page>, MetaFiles), String>| r.map(|(p, m)| (p, m, Epub::default()));
+    let plain = |r: Result<Indexed, String>| r.map(|(p, v, m)| (p, v, m, Epub::default()));
     let read = match &source {
-        Source::Archive if is_epub(rel) => index_epub(&path, blobs),
+        Source::Archive if is_epub(rel) => {
+            index_epub(&path, blobs).map(|(p, m, e)| (p, Vec::new(), m, e))
+        }
         Source::Archive if is_7z(rel) => plain(index_7z(&path, blobs)),
         Source::Archive => plain(index_book(&path, blobs)),
-        Source::Photos(listing) => plain(index_photos(src_root, listing)).map(|(mut p, m, e)| {
-            // Its images are named under `rel`, where it is in the library.
-            for page in &mut p {
-                if let Some(f) = &page.file
-                    && let Some(rest) = f.strip_prefix(src_rel)
-                {
-                    page.file = Some(format!("{rel}{rest}"));
-                }
-            }
-            (p, m, e)
-        }),
+        Source::Photos(listing) => {
+            plain(index_photos(src_root, listing)).map(|(mut p, mut v, m, e)| {
+                // Its files are named under `rel`, where it is in the library.
+                let under = |f: &mut Option<String>| {
+                    if let Some(rest) = f.as_deref().and_then(|f| f.strip_prefix(src_rel)) {
+                        *f = Some(format!("{rel}{rest}"));
+                    }
+                };
+                p.iter_mut().for_each(|page| under(&mut page.file));
+                v.iter_mut().for_each(|video| under(&mut video.file));
+                (p, v, m, e)
+            })
+        }
     };
     match read {
-        Ok((pages, mut meta_files, epub)) => {
+        Ok((pages, videos, mut meta_files, epub)) => {
             // Written next to an archive by Koma-1: over what is inside it.
             if matches!(source, Source::Archive)
                 && let Some(side) = sidecar_meta(src_root, src_rel)
@@ -692,6 +706,7 @@ fn index_from(
                     size: stamp.0,
                     mtime: stamp.1,
                     pages: &pages,
+                    videos: &videos,
                     chapters: &epub.chapters,
                     toc: &epub.toc,
                 },
@@ -752,6 +767,20 @@ pub fn store_blobs(
                     .set_page_stored(book, number)
                     .map_err(|e| e.to_string())?;
             }
+            for (number, hash, format, file) in
+                catalog.videos_in_files(book).map_err(|e| e.to_string())?
+            {
+                let name = file.rsplit('/').next().unwrap_or(&file);
+                let got = blobs
+                    .store_file(&path.join(name), &format)
+                    .map_err(|e| e.to_string())?;
+                if got != hash {
+                    return Err(format!("{file} changed since it was read"));
+                }
+                catalog
+                    .set_video_stored(book, number)
+                    .map_err(|e| e.to_string())?;
+            }
         }
         Ok(())
     })();
@@ -776,7 +805,10 @@ pub fn store_missing_blobs(
     for (book, rel) in catalog.books_lacking_blobs()? {
         // A photo folder has no original: only its pages still in files count.
         let photos = fs::symlink_metadata(library.join(&rel)).is_ok_and(|m| m.is_dir());
-        if photos && catalog.pages_in_files(book)?.is_empty() {
+        if photos
+            && catalog.pages_in_files(book)?.is_empty()
+            && catalog.videos_in_files(book)?.is_empty()
+        {
             continue;
         }
         let _ = store_blobs(library, &rel, &blobs, catalog, book);
@@ -820,6 +852,40 @@ pub fn index_now(
         return Err(format!("it could not be stored: {why}"));
     }
     Ok(id)
+}
+
+/// Finds a set's videos again in its book's file, once that file was written
+/// anew (converted, or its original had back): each video by its name and
+/// length, at its new offset. A video not found there stays where it was.
+pub fn relocate_videos(
+    blobs: &BlobStore,
+    catalog: &mut Catalog,
+    book: i64,
+) -> Result<(), ScanError> {
+    let mut videos = catalog.videos_of(book)?;
+    if videos.is_empty() {
+        return Ok(());
+    }
+    let Some((hash, ext)) = catalog.original(book)? else {
+        return Ok(());
+    };
+    let path = blobs.path(&hash, &ext);
+    let Ok(entries) = zip::read_file_index(&path, &Limits::default()) else {
+        return Ok(());
+    };
+    let found = archive::videos(&entries);
+    for v in &mut videos {
+        if let Some(e) = found.iter().find(|e| {
+            last_part(&e.name) == v.name
+                && e.uncompressed_size == v.length
+                && e.method == Method::Stored
+        }) {
+            v.offset = Some(e.data_offset);
+            v.file = None;
+        }
+    }
+    catalog.set_videos(book, &videos)?;
+    Ok(())
 }
 
 /// Where a book at `rel` belongs, as the scan would place it: its folder,
@@ -957,7 +1023,7 @@ const MAX_PHOTO_PAGES: usize = 10_000;
 
 /// Indexes a photo folder: each image is a page, read in place from its own
 /// file. `cover.*` comes first, then natural order.
-fn index_photos(library: &Path, listing: &Listing) -> Result<(Vec<Page>, MetaFiles), String> {
+fn index_photos(library: &Path, listing: &Listing) -> Result<Indexed, String> {
     let images = &listing.images;
     if images.len() > MAX_PHOTO_PAGES {
         return Err(format!("too many pages: over {MAX_PHOTO_PAGES}"));
@@ -995,6 +1061,46 @@ fn index_photos(library: &Path, listing: &Listing) -> Result<(Vec<Page>, MetaFil
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
+    let names: Vec<&str> = {
+        let mut o: Vec<&(String, Metadata)> = images.iter().collect();
+        o.sort_by(|(a, _), (b, _)| {
+            is_cover(b)
+                .cmp(&is_cover(a))
+                .then_with(|| crate::natsort::compare_paths(a, b))
+        });
+        o.into_iter().map(|(n, _)| n.as_str()).collect()
+    };
+    let mut found = listing.videos.iter().collect::<Vec<_>>();
+    found.sort_by(|(a, _), (b, _)| crate::natsort::compare_paths(a, b));
+    let videos = found
+        .into_iter()
+        .enumerate()
+        .map(|(number, (rel, meta))| {
+            if meta.len() > crate::video::MAX_VIDEO_BYTES {
+                return Err(format!("{}: video over limit: too large", last_part(rel)));
+            }
+            let mut file = File::open(library.join(rel)).map_err(|e| e.to_string())?;
+            let mut hasher = blake3::Hasher::new();
+            let read = io::copy(&mut (&mut file).take(meta.len() + 1), &mut hasher)
+                .map_err(|e| format!("{}: read error: {e}", last_part(rel)))?;
+            if read != meta.len() {
+                return Err(format!("{}: changed while being read", last_part(rel)));
+            }
+            let probe = crate::video::probe(&file, 0, read);
+            Ok(Video {
+                number: number as i64,
+                at: photos_before(&names, rel),
+                name: last_part(rel).to_owned(),
+                hash: hasher.finalize(),
+                format: format_of(rel),
+                length: read,
+                offset: Some(0),
+                file: Some(rel.clone()),
+                duration_ms: probe.duration_ms,
+                size: probe.size,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     let meta_files = listing
         .meta
         .iter()
@@ -1004,7 +1110,23 @@ fn index_photos(library: &Path, listing: &Listing) -> Result<(Vec<Page>, MetaFil
             Some((layer, fs::read(library.join(rel)).ok()?))
         })
         .collect();
-    Ok((pages, meta_files))
+    Ok((pages, videos, meta_files))
+}
+
+/// A book's pages, videos and metadata files, as read.
+type Indexed = (Vec<Page>, Vec<Video>, MetaFiles);
+
+/// How many of the photos (their names in reading order) come before the
+/// video `name`: the cover always, then natural order.
+fn photos_before(photos: &[&str], name: &str) -> i64 {
+    photos
+        .iter()
+        .enumerate()
+        .take_while(|(i, p)| {
+            (*i == 0 && is_cover(p))
+                || crate::natsort::compare_paths(p, name) == std::cmp::Ordering::Less
+        })
+        .count() as i64
 }
 
 /// `cover.jpg`, `Cover.PNG`… (any page extension).
@@ -1027,10 +1149,11 @@ pub(crate) fn mtime_ns(meta: &Metadata) -> i64 {
 
 /// Indexes one CBZ: every page hashed, stored pages located, compressed
 /// pages inflated into the blob store.
-fn index_book(path: &Path, blobs: &BlobStore) -> Result<(Vec<Page>, MetaFiles), String> {
+fn index_book(path: &Path, blobs: &BlobStore) -> Result<Indexed, String> {
     let entries = zip::read_file_index(path, &Limits::default()).map_err(|e| e.to_string())?;
     let pages = archive::pages(&entries);
-    if pages.is_empty() {
+    let videos = archive::videos(&entries);
+    if pages.is_empty() && videos.is_empty() {
         return Err("no pages".into());
     }
     let file = File::open(path).map_err(|e| e.to_string())?;
@@ -1042,7 +1165,62 @@ fn index_book(path: &Path, blobs: &BlobStore) -> Result<(Vec<Page>, MetaFiles), 
         .map(|(number, entry)| page_of(&file, entry, number as i64, &limits, blobs))
         .collect::<Result<Vec<_>, PageError>>()
         .map_err(|e| e.to_string())?;
-    Ok((pages, meta_files))
+    let names: Vec<&str> = archive::pages(&entries)
+        .iter()
+        .map(|e| e.name.as_str())
+        .collect();
+    let videos = videos
+        .iter()
+        .enumerate()
+        .map(|(number, entry)| video_of(&file, entry, number as i64, &names, blobs))
+        .collect::<Result<Vec<_>, PageError>>()
+        .map_err(|e| e.to_string())?;
+    Ok((pages, videos, meta_files))
+}
+
+/// One video of a zip set: read in place if stored (as Koma-1 packs sets),
+/// else inflated into the blob store. `pages`: the page names in order.
+pub(crate) fn video_of(
+    file: &File,
+    entry: &zip::Entry,
+    number: i64,
+    pages: &[&str],
+    blobs: &BlobStore,
+) -> Result<Video, PageError> {
+    let limits = PageLimits {
+        max_bytes: crate::video::MAX_VIDEO_BYTES,
+        ..PageLimits::default()
+    };
+    let format = format_of(&entry.name);
+    let length = entry.uncompressed_size;
+    let (hash, offset, probe) = match entry.method {
+        Method::Stored => {
+            let mut hasher = blake3::Hasher::new();
+            copy_page(file, entry, &limits, &mut hasher)?;
+            let probe = crate::video::probe(file, entry.data_offset, length);
+            (hasher.finalize(), Some(entry.data_offset), probe)
+        }
+        _ => {
+            let hash = inflate_to_blob(file, entry, &limits, blobs, &format)?;
+            let blob = File::open(blobs.path(&hash, &format))?;
+            (hash, None, crate::video::probe(&blob, 0, length))
+        }
+    };
+    Ok(Video {
+        number,
+        at: pages
+            .iter()
+            .filter(|p| crate::natsort::compare_paths(p, &entry.name) == std::cmp::Ordering::Less)
+            .count() as i64,
+        name: last_part(&entry.name).to_owned(),
+        hash,
+        format,
+        length,
+        offset,
+        file: None,
+        duration_ms: probe.duration_ms,
+        size: probe.size,
+    })
 }
 
 /// One page of a zip book: hashed in place if stored, else inflated into
@@ -1200,13 +1378,15 @@ fn index_epub(path: &Path, blobs: &BlobStore) -> Result<(Vec<Page>, MetaFiles, E
 
 /// Indexes one 7z book (CB7): read once, front to back, every page
 /// decompressed into the blob store as it comes.
-fn index_7z(path: &Path, blobs: &BlobStore) -> Result<(Vec<Page>, MetaFiles), String> {
+fn index_7z(path: &Path, blobs: &BlobStore) -> Result<Indexed, String> {
     let limits = PageLimits::default();
     let wanted = |m: &sevenz::Member| -> Option<u64> {
         if m.is_dir || archive::is_hidden(&m.name) {
             None
         } else if archive::is_page_name(&m.name) {
             Some(limits.max_bytes)
+        } else if crate::video::is_video_name(&m.name) {
+            Some(crate::video::MAX_VIDEO_BYTES)
         } else if crate::meta::layer_of(&m.name).is_some() {
             Some(crate::meta::MAX_META_BYTES)
         } else {
@@ -1260,6 +1440,35 @@ fn index_7z(path: &Path, blobs: &BlobStore) -> Result<(Vec<Page>, MetaFiles), St
         return Err("no pages".into());
     }
     found.sort_by(|a, b| crate::natsort::compare_paths(&a.0, &b.0));
+    let (moving, found): (Vec<_>, Vec<_>) = found
+        .into_iter()
+        .partition(|(name, ..)| crate::video::is_video_name(name));
+    let names: Vec<&str> = found.iter().map(|(n, ..)| n.as_str()).collect();
+    let videos = moving
+        .iter()
+        .enumerate()
+        .map(|(number, (name, hash, length))| {
+            let format = format_of(name);
+            let probe = File::open(blobs.path(hash, &format))
+                .map(|blob| crate::video::probe(&blob, 0, *length))
+                .unwrap_or_default();
+            Video {
+                number: number as i64,
+                at: names
+                    .iter()
+                    .filter(|p| crate::natsort::compare_paths(p, name) == std::cmp::Ordering::Less)
+                    .count() as i64,
+                name: last_part(name).to_owned(),
+                hash: *hash,
+                format,
+                length: *length,
+                offset: None,
+                file: None,
+                duration_ms: probe.duration_ms,
+                size: probe.size,
+            }
+        })
+        .collect();
     let pages = found
         .into_iter()
         .enumerate()
@@ -1279,7 +1488,7 @@ fn index_7z(path: &Path, blobs: &BlobStore) -> Result<(Vec<Page>, MetaFiles), St
             }
         })
         .collect();
-    Ok((pages, meta_files))
+    Ok((pages, videos, meta_files))
 }
 
 /// Metadata files found in a book, as `(layer, bytes)` for [`crate::meta::read`].

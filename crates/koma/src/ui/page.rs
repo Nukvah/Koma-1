@@ -13,7 +13,7 @@ use super::{Theme, assets};
 /// `data-no-prefetch`. Other browsers ignore it.
 pub const SPECULATION_RULES: &str = r#"{"prefetch":[{"where":{"and":[
 {"href_matches":"/*"},
-{"not":{"href_matches":["/a/*","/b/*","/d/*","/e/*","/p/*","/up/*","/takeout/*","/jobs/events","/signout","/healthz"]}},
+{"not":{"href_matches":["/a/*","/b/*","/d/*","/e/*","/p/*","/v/*","/up/*","/takeout/*","/jobs/events","/signout","/healthz"]}},
 {"not":{"selector_matches":"[data-no-prefetch],[download]"}}
 ]},"eagerness":"moderate"}]}"#;
 
