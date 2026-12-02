@@ -36,7 +36,8 @@ what the fluid pages already do.
 
 - Photo sets and video (M10, under way: [prototype/m10-progress.md](prototype/m10-progress.md)):
   videos in a set played between photos. Video thumbnails wait for a frame
-  extractor of Koma-1's own; until then a placeholder tile.
+  extractor of Koma-1's own ([video-thumbnails.md](video-thumbnails.md));
+  until then a placeholder tile.
 - Hostile formats and integrity (M11): CBR, PDF (pages extracted once,
   the file kept as the original) and fixed-layout EPUB in a sandbox; HEIC
   and JPEG XL; `koma scrub`.
@@ -48,6 +49,5 @@ what the fluid pages already do.
 ## Open questions
 
 - Vertical writing in EPUBs (`writing-mode: vertical-rl`).
-- A frame extractor of Koma-1's own for video thumbnails (no ffmpeg).
 - AVIF conversion is lossy: is keeping originals for a set number of days
   enough?
