@@ -1,0 +1,190 @@
+//! Videos in photo sets (M10, wave 1): a set's videos are in the catalogue
+//! between its photos, read in place from a stored ZIP or put in the blob
+//! store, packed with the photos of a photo folder (a folder of videos alone
+//! too), and their length and picture size read from the header.
+
+use std::fs;
+use std::path::PathBuf;
+
+use koma::blobs::BlobStore;
+use koma::catalog::{Catalog, Size, Video};
+use koma_fixtures::png;
+use koma_fixtures::zip::{Compression, ZipWriter};
+
+fn temp_root(name: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("koma-videos-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("data/library")).unwrap();
+    root
+}
+
+fn boxed(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let mut b = ((body.len() + 8) as u32).to_be_bytes().to_vec();
+    b.extend_from_slice(kind);
+    b.extend_from_slice(body);
+    b
+}
+
+/// A made-up MP4: `ms` long at time scale 1000, `w` × `h`; `seed` makes
+/// its bytes its own.
+fn mp4(ms: u32, w: u32, h: u32, seed: u8) -> Vec<u8> {
+    let mut mvhd = vec![0u8; 100];
+    mvhd[12..16].copy_from_slice(&1000u32.to_be_bytes());
+    mvhd[16..20].copy_from_slice(&ms.to_be_bytes());
+    let mut tkhd = vec![0u8; 84];
+    tkhd[76..80].copy_from_slice(&(w << 16).to_be_bytes());
+    tkhd[80..84].copy_from_slice(&(h << 16).to_be_bytes());
+    let moov = boxed(
+        b"moov",
+        &[
+            boxed(b"mvhd", &mvhd),
+            boxed(b"trak", &boxed(b"tkhd", &tkhd)),
+        ]
+        .concat(),
+    );
+    [
+        boxed(b"ftyp", b"isom\0\0\0\0"),
+        boxed(b"mdat", &vec![seed; 4096]),
+        moov,
+    ]
+    .concat()
+}
+
+fn summary(v: &[Video]) -> Vec<(String, i64, Option<u64>, Option<Size>)> {
+    v.iter()
+        .map(|v| (v.name.clone(), v.at, v.duration_ms, v.size))
+        .collect()
+}
+
+fn book(c: &Catalog, end: &str) -> i64 {
+    c.series()
+        .unwrap()
+        .iter()
+        .flat_map(|s| c.books(s.id).unwrap())
+        .find(|b| b.path.ends_with(end))
+        .unwrap_or_else(|| panic!("no book {end}"))
+        .id
+}
+
+fn bytes_at(data: &std::path::Path, c: &Catalog, id: i64, v: &Video) -> Vec<u8> {
+    let blobs = BlobStore::new(data);
+    match v.offset {
+        Some(at) => {
+            let (hash, ext) = c.original(id).unwrap().unwrap();
+            let file = fs::read(blobs.path(&hash, &ext)).unwrap();
+            file[at as usize..(at + v.length) as usize].to_vec()
+        }
+        None => fs::read(blobs.path(&v.hash, &v.format)).unwrap(),
+    }
+}
+
+#[test]
+fn a_sets_videos_are_kept_between_its_photos() {
+    let root = temp_root("sets");
+    let data = root.join("data");
+    let lib = data.join("library");
+    let clip = mp4(12_500, 1280, 720, 1);
+    let other = mp4(3_000, 640, 360, 2);
+    let deflated = mp4(4_000, 320, 240, 3);
+
+    // A photo folder: a cover, photos and a video between them.
+    let beach = lib.join("Cosplay/Mirelle/Summer Beach/Swimsuit");
+    fs::create_dir_all(&beach).unwrap();
+    fs::write(beach.join("cover.png"), png::page(60, 90, 1)).unwrap();
+    fs::write(beach.join("01.png"), png::page(60, 90, 2)).unwrap();
+    fs::write(beach.join("01b.mp4"), &clip).unwrap();
+    fs::write(beach.join("02.png"), png::page(60, 90, 3)).unwrap();
+    // A folder of videos alone.
+    let clips = lib.join("Cosplay/Mirelle/Summer Beach/Clips");
+    fs::create_dir_all(&clips).unwrap();
+    fs::write(clips.join("a.mp4"), &other).unwrap();
+    // A set's ZIP: a stored video first, a deflated one last.
+    let mut z = ZipWriter::new();
+    z.add("00 intro.mp4", &other, Compression::Stored);
+    z.add("01.png", &png::page(60, 90, 4), Compression::Stored);
+    z.add("02.png", &png::page(60, 90, 5), Compression::Stored);
+    z.add("99 outro.mp4", &deflated, Compression::Deflated);
+    fs::write(
+        lib.join("Cosplay/Mirelle/Summer Beach/Sailor.zip"),
+        z.finish(),
+    )
+    .unwrap();
+
+    let mut c = Catalog::open(&data.join("koma.db")).unwrap();
+    koma::scan::scan(&lib, &data, &mut c).unwrap();
+
+    let sailor = book(&c, "Sailor.zip");
+    let v = c.videos_of(sailor).unwrap();
+    assert_eq!(
+        summary(&v),
+        [
+            (
+                "00 intro.mp4".into(),
+                0,
+                Some(3_000),
+                Some(Size {
+                    width: 640,
+                    height: 360
+                })
+            ),
+            (
+                "99 outro.mp4".into(),
+                2,
+                Some(4_000),
+                Some(Size {
+                    width: 320,
+                    height: 240
+                })
+            ),
+        ]
+    );
+    assert!(v[0].offset.is_some(), "a stored video is read in place");
+    assert!(
+        v[1].offset.is_none(),
+        "a deflated one is put in the blob store"
+    );
+    assert_eq!(bytes_at(&data, &c, sailor, &v[0]), other);
+    assert_eq!(bytes_at(&data, &c, sailor, &v[1]), deflated);
+    assert_eq!(c.pages(sailor).unwrap().len(), 2);
+
+    let swimsuit = book(&c, "Swimsuit");
+    assert_eq!(
+        summary(&c.videos_of(swimsuit).unwrap()),
+        [(
+            "01b.mp4".into(),
+            2,
+            Some(12_500),
+            Some(Size {
+                width: 1280,
+                height: 720
+            })
+        )],
+        "after the cover and 01"
+    );
+    let only = book(&c, "Clips");
+    assert_eq!(c.pages(only).unwrap().len(), 0);
+    assert_eq!(c.videos_of(only).unwrap().len(), 1);
+
+    // Packed with their photos, in the set's order; the loose files go.
+    assert_eq!(koma::pack::pack_photo_books(&data, &mut c), 2);
+    koma::blobs::free_unused(&data, &c);
+    let swimsuit = book(&c, "Swimsuit.zip");
+    let v = c.videos_of(swimsuit).unwrap();
+    assert!(v[0].offset.is_some() && v[0].file.is_none());
+    assert_eq!(bytes_at(&data, &c, swimsuit, &v[0]), clip);
+    let (hash, ext) = c.original(swimsuit).unwrap().unwrap();
+    let entries = koma::archive::zip::read_file_index(
+        &BlobStore::new(&data).path(&hash, &ext),
+        &koma::archive::zip::Limits::default(),
+    )
+    .unwrap();
+    let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["001 cover.png", "002 01.png", "003 01b.mp4", "004 02.png"]
+    );
+    let only = book(&c, "Clips.zip");
+    let v = c.videos_of(only).unwrap();
+    assert_eq!(bytes_at(&data, &c, only, &v[0]), other);
+    let _ = fs::remove_dir_all(&root);
+}

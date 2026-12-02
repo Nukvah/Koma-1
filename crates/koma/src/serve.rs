@@ -345,6 +345,7 @@ pub fn router(state: AppState) -> Router {
         .route("/d/s/{series}", get(download_series))
         .route("/b/{book}", get(book_json))
         .route("/p/{file}", get(page_bytes))
+        .route("/v/{file}", get(video_bytes))
         .route("/healthz", get(healthz))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
@@ -1752,17 +1753,17 @@ fn reader_pages(c: &Catalog, book_id: i64) -> Result<Vec<ui::reader::PageImage>,
         .collect())
 }
 
-/// `GET /b/<book>`: the book's pages and their variants, for the reader's
-/// script (see [`html::reader_json`]).
+/// `GET /b/<book>`: the book's pages and their variants, and a photo set's
+/// videos, for the reader's script (see [`html::reader_json`]).
 async fn book_json(
     State(state): State<AppState>,
     Extension(me): Extension<Viewer>,
     UrlPath(book_id): UrlPath<i64>,
 ) -> Result<Response, Failure> {
-    let pages = state
+    let (pages, videos) = state
         .query(move |c| {
             book_for(c, &me, book_id)?;
-            reader_pages(c, book_id)
+            Ok((reader_pages(c, book_id)?, c.videos_of(book_id)?))
         })
         .await?;
     Ok((
@@ -1770,7 +1771,7 @@ async fn book_json(
             (CONTENT_TYPE, "application/json"),
             (CACHE_CONTROL, "no-cache"),
         ],
-        ui::reader::pages_json(&pages),
+        ui::reader::pages_json(&pages, &videos),
     )
         .into_response())
 }
@@ -2034,6 +2035,103 @@ async fn page_bytes(
         ),
     ];
     Ok((headers, bytes).into_response())
+}
+
+/// `GET /v/<hash>.<ext>`: a photo set's video as it is (M10), for anyone who
+/// may read a book holding it. Immutable like a page, and sent in byte
+/// ranges (`Range`, 206), as players ask, straight from its book's file.
+async fn video_bytes(
+    State(state): State<AppState>,
+    Extension(me): Extension<Viewer>,
+    UrlPath(file): UrlPath<String>,
+    headers: HeaderMap,
+) -> Result<Response, Failure> {
+    let (hex, ext) = file.split_once('.').ok_or(Failure::NotFound)?;
+    let hash = blake3::Hash::from_hex(hex).map_err(|_| Failure::NotFound)?;
+    let content_type = crate::video::content_type(ext).ok_or(Failure::NotFound)?;
+    let etag = format!("\"{hex}\"");
+    if headers
+        .get(IF_NONE_MATCH)
+        .is_some_and(|v| v.as_bytes() == etag.as_bytes())
+    {
+        return Ok((StatusCode::NOT_MODIFIED, [(ETAG, etag)]).into_response());
+    }
+    let ext = ext.to_owned();
+    let inner = Arc::clone(&state.inner);
+    // The file it is in, and where in it.
+    let (path, base, len) = state
+        .query(move |c| {
+            let place = c
+                .video_by_hash(&hash)?
+                .into_iter()
+                .find(|(book, _)| book_for(c, &me, *book).is_ok())
+                .map(|(_, place)| place)
+                .ok_or(Failure::NotFound)?;
+            if place.format != ext {
+                return Err(Failure::NotFound);
+            }
+            Ok(match (place.offset, &place.original) {
+                (Some(offset), Some((book, book_ext))) => {
+                    (inner.blobs.path(book, book_ext), offset, place.length)
+                }
+                (Some(offset), None) => (
+                    inside(&inner.library, &place.book_path)?,
+                    offset,
+                    place.length,
+                ),
+                (None, _) => (inner.blobs.path(&hash, &place.format), 0, place.length),
+            })
+        })
+        .await?;
+    let asked = headers.get(RANGE).and_then(|v| v.to_str().ok());
+    let (status, from, to) = match crate::zipstream::range(asked, len) {
+        Ok(None) => (StatusCode::OK, 0, len),
+        Ok(Some((from, to))) => (StatusCode::PARTIAL_CONTENT, from, to),
+        Err(crate::zipstream::Unsatisfiable) => {
+            return Ok((
+                StatusCode::RANGE_NOT_SATISFIABLE,
+                [(CONTENT_RANGE, format!("bytes */{len}"))],
+            )
+                .into_response());
+        }
+    };
+    let body = download::spawn(to - from, move |out| {
+        use std::io::{Read as _, Seek as _, SeekFrom};
+        let mut f = std::fs::File::open(&path)?;
+        f.seek(SeekFrom::Start(base + from))?;
+        let copied = io::copy(&mut f.take(to - from), out)?;
+        if copied != to - from {
+            return Err(io::Error::other(
+                "a video is shorter than the catalogue says",
+            ));
+        }
+        Ok(())
+    });
+    let mut response = (
+        status,
+        [
+            (CONTENT_TYPE, HeaderValue::from_static(content_type)),
+            (
+                CACHE_CONTROL,
+                HeaderValue::from_static("private, max-age=31536000, immutable"),
+            ),
+            (ACCEPT_RANGES, HeaderValue::from_static("bytes")),
+            (
+                ETAG,
+                HeaderValue::from_str(&etag).map_err(|e| Failure::Internal(e.to_string()))?,
+            ),
+        ],
+        axum::body::Body::new(body),
+    )
+        .into_response();
+    if status == StatusCode::PARTIAL_CONTENT {
+        response.headers_mut().insert(
+            CONTENT_RANGE,
+            HeaderValue::from_str(&format!("bytes {from}-{}/{len}", to - 1))
+                .map_err(|e| Failure::Internal(e.to_string()))?,
+        );
+    }
+    Ok(response)
 }
 
 /// A variant's width or version as written in a URL: digits only, no

@@ -1066,6 +1066,7 @@ pub fn convert_book(
         written.size,
         &written.pages,
     )?;
+    crate::scan::relocate_videos(blobs, catalog, book)?;
     catalog.enqueue(JobKind::Variants, &path)?;
     Ok(Outcome::Converted(size, written.size))
 }
@@ -1218,6 +1219,31 @@ fn write_book(
                         }
                     };
                     (name.clone(), bytes)
+                }
+                None if crate::video::is_video_name(&e.name) => {
+                    // A set's video (M10): streamed, never held whole.
+                    if e.encrypted || matches!(e.method, Method::Other(_)) {
+                        return Ok(Err(format!("{} cannot be copied", e.name)));
+                    }
+                    let size = u32::try_from(e.uncompressed_size).map_err(|_| {
+                        io::Error::new(io::ErrorKind::InvalidData, "a member over 4 GiB")
+                    })?;
+                    let offset = out.at;
+                    out.write_all(&zipout::local_header(&e.name, e.crc32, size))?;
+                    let limits = PageLimits {
+                        max_bytes: crate::video::MAX_VIDEO_BYTES,
+                        ..PageLimits::default()
+                    };
+                    if copy_page(&file, e, &limits, &mut out).is_err() {
+                        return Ok(Err(format!("{} cannot be copied", e.name)));
+                    }
+                    members.push(Member {
+                        name: e.name.clone(),
+                        crc: e.crc32,
+                        size,
+                        offset,
+                    });
+                    continue;
                 }
                 None => {
                     if e.encrypted || matches!(e.method, Method::Other(_)) {

@@ -133,7 +133,7 @@ enum Sort {
     Other,
 }
 
-const VIDEO_EXTENSIONS: [&str; 5] = ["mp4", "webm", "mkv", "mov", "m4v"];
+use crate::video::VIDEO_EXTENSIONS;
 const BOOK_EXTENSIONS: [&str; 5] = ["cbz", "zip", "cb7", "7z", "epub"];
 
 fn extension(name: &str) -> Option<&str> {
@@ -659,17 +659,12 @@ impl<'a> Planner<'a> {
         match u.what {
             UnitWhat::File(i) => self.file(i, place),
             UnitWhat::Media(media, extras) => {
-                if media.iter().any(|&i| self.sorts[i] == Sort::Image) {
-                    let name = self
-                        .title_override(&extras)
-                        .unwrap_or_else(|| u.trail.last().cloned().unwrap_or_default());
-                    self.pack(&name, media, extras, place);
-                } else {
-                    // Videos alone stay files in the set's folder; M10 shows them.
-                    for i in media {
-                        self.file(i, place.clone());
-                    }
-                }
+                // Photos, videos or both: one stored archive, the set's
+                // videos in it between its photos (M10).
+                let name = self
+                    .title_override(&extras)
+                    .unwrap_or_else(|| u.trail.last().cloned().unwrap_or_default());
+                self.pack(&name, media, extras, place);
             }
         }
     }

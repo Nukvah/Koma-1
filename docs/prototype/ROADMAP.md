@@ -243,7 +243,9 @@ Goal: cosplay libraries as first-class citizens.
   `.zip` *(proven)*.
 - Videos in a set or inside an archive (stored uncompressed, streamed with byte ranges),
   played between photos with the reader's bar as player controls *(proven)*.
-- Video thumbnails taken from a frame *(proven; needs ffmpeg, see open questions)*.
+- Video thumbnails taken from a frame *(proven; needs ffmpeg, see open questions)*. Owner's
+  choice: no ffmpeg; a placeholder tile until Koma-1 has its own frame extractor, later.
+  Progress: [m10-progress.md](m10-progress.md).
 
 Exit: a made-up set with photos and a video plays through and continues into the next set.
 
@@ -317,7 +319,6 @@ lossless JPEG XL archival and a dedicated phone layout.
 
 - **Vertical writing.** EPUB books read horizontally for now; Japanese books
   written vertically (`writing-mode: vertical-rl`) want their own reading.
-- **ffmpeg.** Video thumbnails need ffmpeg, which alone is bigger than the image budget.
-  Options: a separate optional media image, thumbnails only when ffmpeg is present, or no
-  video thumbnails.
+- **ffmpeg.** Settled for M10: no ffmpeg; videos show a placeholder tile, and Koma-1 gets
+  its own frame extractor later.
 - **AVIF originals.** Conversion is lossy. Is keeping originals for a set number of days enough?

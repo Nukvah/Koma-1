@@ -329,7 +329,8 @@ impl Catalog {
     pub fn photo_books(&self) -> Result<Vec<(i64, String)>, Error> {
         let mut stmt = self.conn.prepare(
             "SELECT id, path FROM books WHERE folder = path AND trash IS NULL
-             AND EXISTS (SELECT 1 FROM pages WHERE book_id = books.id AND file IS NOT NULL)
+             AND (EXISTS (SELECT 1 FROM pages WHERE book_id = books.id AND file IS NOT NULL)
+               OR EXISTS (SELECT 1 FROM videos WHERE book_id = books.id AND file IS NOT NULL))
              ORDER BY id",
         )?;
         stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -339,15 +340,15 @@ impl Catalog {
     /// A photo folder packed into one archive (M9, wave 2d-4): the book is
     /// at `to` now, its original `original` (`<hash>.<ext>` and CRC-32,
     /// `size` bytes),
-    /// and each page (by number) at its offset in it. Its id, progress and
-    /// edits stay.
+    /// and each page and video (by number) at its offset in it. Its id,
+    /// progress and edits stay.
     pub fn packed(
         &mut self,
         book: i64,
         to: &str,
         original: (&blake3::Hash, &str, u32),
         size: u64,
-        offsets: &[(i64, u64)],
+        (offsets, video_offsets): (&[Offset], &[Offset]),
     ) -> Result<(), Error> {
         {
             let tx = self.conn.transaction()?;
@@ -365,6 +366,12 @@ impl Catalog {
             for (number, offset) in offsets {
                 tx.execute(
                     "UPDATE pages SET offset = ?3, file = NULL WHERE book_id = ?1 AND number = ?2",
+                    params![book, number, *offset as i64],
+                )?;
+            }
+            for (number, offset) in video_offsets {
+                tx.execute(
+                    "UPDATE videos SET offset = ?3, file = NULL WHERE book_id = ?1 AND number = ?2",
                     params![book, number, *offset as i64],
                 )?;
             }
@@ -778,6 +785,9 @@ fn trash_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TrashItem> {
         at: r.get(9)?,
     })
 }
+
+/// A page's or video's number and its offset in its book's file.
+pub type Offset = (i64, u64);
 
 #[cfg(test)]
 mod tests {
