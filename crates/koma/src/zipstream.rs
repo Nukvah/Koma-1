@@ -297,7 +297,10 @@ mod tests {
         // entry with sizes and no offset (46 + 20), the ZIP64 end records
         // (56 + 20) and the classic one (22).
         let name = "big.cbz".len() as u64;
-        assert_eq!(layout.len(), 30 + name + 20 + len + 46 + name + 20 + 56 + 20 + 22);
+        assert_eq!(
+            layout.len(),
+            30 + name + 20 + len + 46 + name + 20 + 56 + 20 + 22
+        );
         let twice = vec![Item::bytes("a", vec![1]), Item::bytes("A", vec![2])];
         assert!(Layout::new(twice).is_err());
     }
