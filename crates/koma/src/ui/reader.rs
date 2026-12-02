@@ -644,6 +644,9 @@ pub struct UpNext<'a> {
     pub cover: Option<&'a Cover>,
     /// Where the account is in it, if it began it.
     pub at: Option<i64>,
+    /// Said instead of the series when it is in another one: the next set
+    /// of a cosplay library ("Next set · Mirelle").
+    pub elsewhere: Option<&'a str>,
 }
 
 impl UpNext<'_> {
@@ -761,7 +764,7 @@ pub fn finished(f: &Finished<'_>) -> String {
                             Some(n) => {
                                 h1 { (n.label) }
                                 p class="rd-end-facts" {
-                                    (f.series) " · "
+                                    (n.elsewhere.unwrap_or(f.series)) " · "
                                     @if n.epub { (plural(n.length, ("chapter", "chapters"))) } @else { (plural(n.length, ("page", "pages"))) }
                                     @if let Some(at) = n.at { " · at " @if n.epub { "chapter " } @else { "page " } (at) }
                                 }

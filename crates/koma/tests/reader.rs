@@ -234,3 +234,93 @@ async fn the_reader_page() {
     server.await.unwrap().unwrap();
     let _ = fs::remove_dir_all(&root);
 }
+
+/// M10's exit: the end of a set's last variant goes on into the next set,
+/// the cosplayer's next, then the next cosplayer's first; the last set
+/// goes back to its page.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_end_of_a_set_goes_on_into_the_next() {
+    let root = std::env::temp_dir().join(format!("koma-reader-sets-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("data")).unwrap();
+    let lib = root.join("library");
+    let small = |s| koma_fixtures::png::page(30, 45, s);
+    book(
+        &lib.join("cosplay/Mirelle/Summer Beach/Sailor.zip"),
+        &[small(1)],
+        None,
+    );
+    book(
+        &lib.join("cosplay/Mirelle/Summer Beach/Swimsuit.zip"),
+        &[small(2)],
+        None,
+    );
+    book(
+        &lib.join("cosplay/Mirelle/Winter Fair/Coat.zip"),
+        &[small(3), small(4)],
+        None,
+    );
+    book(&lib.join("cosplay/Nyx/Autumn/Leaf.zip"), &[small(5)], None);
+    book(&lib.join("cosplay/Nyx/Autumn/Rain.zip"), &[small(6)], None);
+    let paths = koma::cli::Paths {
+        library: lib,
+        data: root.join("data"),
+    };
+    let mut c = Catalog::open(&paths.data.join("koma.db")).unwrap();
+    koma::scan::scan(&paths.library, &paths.data, &mut c).unwrap();
+    let id = |end: &str| {
+        c.series()
+            .unwrap()
+            .iter()
+            .flat_map(|s| c.books(s.id).unwrap())
+            .find(|b| b.path.ends_with(end))
+            .unwrap_or_else(|| panic!("no book {end}"))
+            .id
+    };
+    let (sailor, swimsuit, winter, leaf, rain) = (
+        id("Sailor.zip"),
+        id("Swimsuit.zip"),
+        id("Winter Fair/Coat.zip"),
+        id("Leaf.zip"),
+        id("Rain.zip"),
+    );
+    drop(c);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(koma::serve::serve(
+        listener,
+        koma::serve::AppState::with_auth(
+            &paths,
+            koma::auth::Config::parse(Some("Remote-User"), Some("127.0.0.1")).unwrap(),
+        ),
+        async {
+            let _ = stopped.await;
+        },
+    ));
+    tokio::task::spawn_blocking(move || {
+        let start = |to: i64| format!("<a class=\"btn light big\" href=\"/r/{to}/1\" data-start>");
+        // A variant: the set's next one, as before.
+        let (_, end) = get(addr, &format!("/r/{sailor}/end"));
+        assert!(end.contains(&start(swimsuit)), "{end}");
+        // The set's last variant: the cosplayer's next set.
+        let (_, end) = get(addr, &format!("/r/{swimsuit}/end"));
+        assert!(end.contains(&start(winter)), "{end}");
+        assert!(end.contains("<h1>Winter Fair</h1>"), "{end}");
+        assert!(end.contains("Next set · Mirelle · 2 pages"), "{end}");
+        // The cosplayer's last set: the next cosplayer's first, its variant named.
+        let (_, end) = get(addr, &format!("/r/{winter}/end"));
+        assert!(end.contains(&start(leaf)), "{end}");
+        assert!(end.contains("<h1>Autumn · Leaf</h1>"), "{end}");
+        assert!(end.contains("Next set · Nyx"), "{end}");
+        // The library's last set: back to its page.
+        let (_, end) = get(addr, &format!("/r/{rain}/end"));
+        assert!(!end.contains("Next set"), "{end}");
+    })
+    .await
+    .unwrap();
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+    let _ = fs::remove_dir_all(&root);
+}

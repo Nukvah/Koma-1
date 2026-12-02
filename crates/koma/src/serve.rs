@@ -1583,6 +1583,35 @@ async fn reader_at(
     Ok(auth::see_other(&to))
 }
 
+/// The set after `series` in a cosplay library, in the library's order
+/// (natural, by path: the cosplayer's next set, else the next cosplayer's
+/// first), with its first variant; the viewer must see it.
+fn next_set(
+    c: &Catalog,
+    viewer: &Viewer,
+    series: &catalog::Series,
+    library: &Library,
+) -> Result<Option<(catalog::Series, catalog::Book)>, Failure> {
+    let mut sets: Vec<catalog::Series> = c
+        .series()?
+        .into_iter()
+        .filter(|s| libraries::library_of(&s.path) == library.folder)
+        .collect();
+    sets.sort_by(|a, b| crate::natsort::compare_paths(&a.path, &b.path));
+    let Some(at) = sets.iter().position(|s| s.id == series.id) else {
+        return Ok(None);
+    };
+    for s in sets.into_iter().skip(at + 1) {
+        if series_for(c, viewer, s.id).is_err() {
+            continue;
+        }
+        if let Some(b) = c.books(s.id)?.into_iter().next() {
+            return Ok(Some((s, b)));
+        }
+    }
+    Ok(None)
+}
+
 /// Other series the account is reading on the end page.
 const OTHERS_AT_THE_END: usize = 2;
 
@@ -1626,7 +1655,25 @@ async fn finished(
                 library.kind.words().book
             };
             let cover = c.book_cover(book_id, html::COVER_WIDTH, variants::VERSION)?;
-            let next_book = books.get(index + 1).cloned();
+            let mut next_book = books.get(index + 1).cloned();
+            // A cosplay set's last variant goes on into the next set: the
+            // cosplayer's next, else the next cosplayer's first (M10).
+            let mut next_label = next_book.as_ref().map(|_| labels[index + 1].clone());
+            let mut elsewhere = None;
+            if next_book.is_none()
+                && library.kind == libraries::Kind::Cosplay
+                && let Some((s, b)) = next_set(c, &viewer, &series, &library)?
+            {
+                let variants = c.books(s.id)?.len();
+                let by = s.path.rsplit('/').nth(1).unwrap_or_default();
+                elsewhere = Some(format!("Next set · {by}"));
+                next_label = Some(if variants > 1 {
+                    format!("{} · {}", s.name, label_of(c, &b)?)
+                } else {
+                    s.name.clone()
+                });
+                next_book = Some(b);
+            }
             let next_cover = match &next_book {
                 Some(b) => c.book_cover(b.id, html::COVER_WIDTH, variants::VERSION)?,
                 None => None,
@@ -1660,15 +1707,29 @@ async fn finished(
                 ));
             }
             Ok((
-                book, series, rtl, done, index, labels, words, cover, next_book, next_cover, others,
+                book, series, rtl, done, index, labels, words, cover, next_book, next_label,
+                elsewhere, next_cover, others,
             ))
         })
         .await?;
-    let (book, series, rtl, done, index, labels, words, cover, next_book, next_cover, others) =
-        page;
+    let (
+        book,
+        series,
+        rtl,
+        done,
+        index,
+        labels,
+        words,
+        cover,
+        next_book,
+        next_label,
+        elsewhere,
+        next_cover,
+        others,
+    ) = page;
     let next = next_book.as_ref().map(|b| ui::reader::UpNext {
         id: b.id,
-        label: &labels[index + 1],
+        label: next_label.as_deref().unwrap_or_default(),
         length: b.page_count,
         epub: crate::scan::is_epub(&b.path),
         cover: next_cover.as_ref(),
@@ -1677,6 +1738,7 @@ async fn finished(
             .find(|r| r.0 == b.id)
             .map(|r| r.2)
             .filter(|&at| at > 1 && at < b.page_count),
+        elsewhere: elsewhere.as_deref(),
     });
     let others: Vec<ui::reader::Other<'_>> = others
         .iter()
