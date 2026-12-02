@@ -7,13 +7,16 @@
 //! the server has (the `.part` file's length), so after a dropped connection
 //! the browser asks where the server got to and carries on from there. A
 //! pack is a stored ZIP built on the server as its images arrive, one image
-//! at a time: an image cut off on the way is dropped and sent again.
+//! at a time: an image cut off on the way is dropped and sent again. A big
+//! member (a video) comes in pieces instead, written straight into the ZIP
+//! (its CRC goes into the local header after the last piece), so a dropped
+//! connection costs one piece, not the video.
 //!
 //! Nothing here trusts the browser: names are checked, sizes are capped, and
 //! an upload is seen only by the account that started it.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -24,9 +27,11 @@ use crate::archive::zipout::{self, Member};
 use crate::drops;
 
 /// Largest file one upload may be.
-pub const MAX_FILE: u64 = 64 * 1024 * 1024 * 1024;
+pub const MAX_FILE: u64 = 256 * 1024 * 1024 * 1024;
 /// Largest image (or metadata file) in a pack, as for pages at ingest.
 pub const MAX_PAGE: u64 = 256 * 1024 * 1024;
+/// Largest video in a pack, as at ingest.
+pub const MAX_VIDEO: u64 = crate::video::MAX_VIDEO_BYTES;
 /// Most images in one pack.
 pub const MAX_PAGES: usize = 50_000;
 /// An upload untouched this long is swept away.
@@ -74,8 +79,22 @@ pub struct Upload {
     pub batch: String,
     /// A pack's images so far, in the order they came.
     pub members: Vec<Member>,
+    /// The member being sent in pieces.
+    pub pending: Option<Pending>,
     /// All of it has arrived.
     pub done: bool,
+}
+
+/// A member being sent in pieces, already in the ZIP after the last one
+/// taken.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pending {
+    pub name: String,
+    /// Its size, as declared.
+    pub size: u64,
+    /// Its bytes so far, and their CRC.
+    pub received: u64,
+    pub crc: u32,
 }
 
 #[derive(Debug)]
@@ -129,6 +148,23 @@ fn new_id() -> String {
         .collect()
 }
 
+/// The most bytes the member `name` may have.
+fn largest(name: &str) -> u64 {
+    if crate::video::is_video_name(name) {
+        MAX_VIDEO
+    } else {
+        MAX_PAGE
+    }
+}
+
+fn too_big(name: &str) -> String {
+    if crate::video::is_video_name(name) {
+        format!("{name}: larger than 128 GB")
+    } else {
+        format!("{name}: larger than 256 MB")
+    }
+}
+
 /// The name a pack member gets: its base name, if it is an image, a video or
 /// a metadata file and can be a file name.
 pub fn member_name(name: &str) -> Option<String> {
@@ -177,7 +213,7 @@ impl Staging {
         batch: &str,
     ) -> Result<Upload, Error> {
         if kind == Kind::File && size > MAX_FILE {
-            return Err(Error::Refused("larger than 64 GB".into()));
+            return Err(Error::Refused("larger than 256 GB".into()));
         }
         if name.is_empty() || name.len() > 1024 || name.chars().any(char::is_control) {
             return Err(Error::Refused("not a file name".into()));
@@ -197,6 +233,7 @@ impl Staging {
                 .take(40)
                 .collect(),
             members: Vec::new(),
+            pending: None,
             done: false,
         };
         File::create(self.part(&u.id))?;
@@ -303,31 +340,19 @@ impl Staging {
         Ok(len)
     }
 
-    /// Adds one image (or metadata file) to a pack. The image is taken
-    /// whole or not at all.
+    /// Adds one image, video or metadata file to a pack. It is taken whole
+    /// or not at all.
     pub fn add_member(
         &self,
         u: &mut Upload,
         name: &str,
         body: &mut dyn Read,
     ) -> Result<usize, Error> {
-        if u.kind != Kind::Pack || u.done {
-            return Err(Error::Refused("not a pack in progress".into()));
-        }
-        let name = member_name(name).ok_or_else(|| {
-            Error::Refused(format!("{name}: not an image, a video or a metadata file"))
-        })?;
-        if u.members.iter().any(|m| m.name.eq_ignore_ascii_case(&name)) {
-            return Err(Error::Duplicate);
-        }
-        if u.members.len() >= MAX_PAGES {
-            return Err(Error::Refused(format!(
-                "a pack holds at most {MAX_PAGES} files"
-            )));
-        }
-        // The image first goes to its own file: its size and CRC must be in
+        let name = self.may_add(u, name)?;
+        // The member first goes to its own file: its size and CRC must be in
         // the local header before its bytes.
-        let page = self.dir.join(format!("{}.page", u.id));
+        let page = self.page(&u.id);
+        let max = largest(&name);
         let mut crc = Crc32::default();
         let mut size: u64 = 0;
         {
@@ -344,31 +369,160 @@ impl Staging {
                     }
                 };
                 size += n as u64;
-                if size > MAX_PAGE {
+                if size > max {
                     let _ = fs::remove_file(&page);
-                    return Err(Error::Refused(format!("{name}: larger than 256 MB")));
+                    return Err(Error::Refused(too_big(&name)));
                 }
                 crc.update(&buf[..n]);
                 out.write_all(&buf[..n])?;
             }
         }
-        let crc = crc.finish();
-        // Whatever follows the last member taken is from an image cut off
-        // before: written over.
-        let end = u.members.last().map_or(0, |m| {
-            m.offset + 30 + m.name.len() as u64 + u64::from(m.size)
+        u.pending = None;
+        self.take_page(u, name, crc.finish(), size)
+    }
+
+    /// Adds a piece of a big member (a video) to a pack: `body` holds its
+    /// bytes from `at` on, of `size` in all. Returns the bytes the server
+    /// has of it, and the pack's member count once the last piece is in.
+    /// A piece cut off keeps what came before the cut.
+    pub fn add_piece(
+        &self,
+        u: &mut Upload,
+        name: &str,
+        at: u64,
+        size: u64,
+        body: &mut dyn Read,
+    ) -> Result<(u64, Option<usize>), Error> {
+        let name = self.may_add(u, name)?;
+        if size == 0 || size > largest(&name) {
+            return Err(Error::Refused(too_big(&name)));
+        }
+        let offset = self.end_of_members(u);
+        let start = offset + zipout::header_len(&name, size);
+        let same = u
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.name == name && p.size == size);
+        if !same {
+            if at != 0 {
+                return Err(Error::Offset(0));
+            }
+            let zip = OpenOptions::new().write(true).open(self.part(&u.id))?;
+            zip.set_len(offset)?;
+            let mut zip = OpenOptions::new().append(true).open(self.part(&u.id))?;
+            zip.write_all(&zipout::local_header(&name, 0, size))?;
+            u.pending = Some(Pending {
+                name: name.clone(),
+                size,
+                received: 0,
+                crc: 0,
+            });
+        }
+        let p = u.pending.as_mut().expect("set above");
+        if at != p.received {
+            return Err(Error::Offset(p.received));
+        }
+        // Whatever is past what was counted came from a write not saved.
+        let zip = OpenOptions::new().write(true).open(self.part(&u.id))?;
+        zip.set_len(start + p.received)?;
+        let mut out = OpenOptions::new().append(true).open(self.part(&u.id))?;
+        let mut crc = Crc32::resume(p.crc);
+        let mut buf = vec![0u8; 256 * 1024];
+        let mut len = p.received;
+        let mut cut = false;
+        loop {
+            let n = match body.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => {
+                    cut = true;
+                    break;
+                }
+            };
+            if len + n as u64 > size {
+                // Not counted, so cut off before the next piece.
+                return Err(Error::Refused(format!(
+                    "{name}: more than the {size} bytes it was said to be"
+                )));
+            }
+            out.write_all(&buf[..n])?;
+            crc.update(&buf[..n]);
+            len += n as u64;
+        }
+        out.sync_data()?;
+        p.received = len;
+        p.crc = crc.finish();
+        if cut {
+            self.save(u)?;
+            return Err(Error::Cut(len));
+        }
+        if len < size {
+            self.save(u)?;
+            return Ok((len, None));
+        }
+        // The last piece: its CRC goes into the local header.
+        let crc = p.crc;
+        let mut zip = OpenOptions::new().write(true).open(self.part(&u.id))?;
+        zip.seek(SeekFrom::Start(offset + zipout::CRC_AT))?;
+        zip.write_all(&crc.to_le_bytes())?;
+        zip.sync_data()?;
+        u.pending = None;
+        u.members.push(Member {
+            name,
+            crc,
+            size,
+            offset,
         });
+        self.save(u)?;
+        Ok((size, Some(u.members.len())))
+    }
+
+    /// Where the next member's local header goes.
+    fn end_of_members(&self, u: &Upload) -> u64 {
+        u.members.last().map_or(0, zipout::end_of)
+    }
+
+    fn page(&self, id: &str) -> PathBuf {
+        self.dir.join(format!("{id}.page"))
+    }
+
+    /// The member name `name` gets in the pack `u`, if it may be added.
+    fn may_add(&self, u: &Upload, name: &str) -> Result<String, Error> {
+        if u.kind != Kind::Pack || u.done {
+            return Err(Error::Refused("not a pack in progress".into()));
+        }
+        let name = member_name(name).ok_or_else(|| {
+            Error::Refused(format!("{name}: not an image, a video or a metadata file"))
+        })?;
+        if u.members.iter().any(|m| m.name.eq_ignore_ascii_case(&name)) {
+            return Err(Error::Duplicate);
+        }
+        if u.members.len() >= MAX_PAGES {
+            return Err(Error::Refused(format!(
+                "a pack holds at most {MAX_PAGES} files"
+            )));
+        }
+        Ok(name)
+    }
+
+    /// Moves `<id>.page`, whole, into the pack as `name`.
+    fn take_page(&self, u: &mut Upload, name: String, crc: u32, size: u64) -> Result<usize, Error> {
+        let page = self.page(&u.id);
+        // Whatever follows the last member taken is from one cut off
+        // before: written over.
+        let end = self.end_of_members(u);
         let zip = OpenOptions::new().write(true).open(self.part(&u.id))?;
         zip.set_len(end)?;
         let mut zip = OpenOptions::new().append(true).open(self.part(&u.id))?;
-        zip.write_all(&zipout::local_header(&name, crc, size as u32))?;
+        zip.write_all(&zipout::local_header(&name, crc, size))?;
         io::copy(&mut File::open(&page)?, &mut zip)?;
         zip.sync_data()?;
         let _ = fs::remove_file(&page);
         u.members.push(Member {
             name,
             crc,
-            size: size as u32,
+            size,
             offset: end,
         });
         self.save(u)?;
@@ -389,16 +543,12 @@ impl Staging {
                 }
             }
             Kind::Pack => {
-                if !u
-                    .members
-                    .iter()
-                    .any(|m| crate::archive::is_page_name(&m.name))
-                {
-                    return Err(Error::Refused("no images in it".into()));
+                if !u.members.iter().any(|m| {
+                    crate::archive::is_page_name(&m.name) || crate::video::is_video_name(&m.name)
+                }) {
+                    return Err(Error::Refused("no images or videos in it".into()));
                 }
-                let end = u.members.last().map_or(0, |m| {
-                    m.offset + 30 + m.name.len() as u64 + u64::from(m.size)
-                });
+                let end = self.end_of_members(u);
                 let f = OpenOptions::new().write(true).open(self.part(&u.id))?;
                 f.set_len(end)?;
                 let mut f = OpenOptions::new().append(true).open(self.part(&u.id))?;
@@ -414,11 +564,7 @@ impl Staging {
 
     /// Removes an upload.
     pub fn remove(&self, u: &Upload) {
-        for p in [
-            self.part(&u.id),
-            self.json(&u.id),
-            self.dir.join(format!("{}.page", u.id)),
-        ] {
+        for p in [self.part(&u.id), self.json(&u.id), self.page(&u.id)] {
             let _ = fs::remove_file(p);
         }
     }
@@ -435,6 +581,7 @@ pub fn to_json(u: &Upload) -> Value {
         "batch": u.batch,
         "done": u.done,
         "members": u.members.iter().map(|m| json!([m.name, m.crc, m.size, m.offset])).collect::<Vec<_>>(),
+        "pending": u.pending.as_ref().map(|p| json!([p.name, p.size, p.received, p.crc])),
     })
 }
 
@@ -449,7 +596,7 @@ fn parse(text: &str) -> Option<Upload> {
             Some(Member {
                 name: m.get(0)?.as_str()?.to_owned(),
                 crc: u32::try_from(m.get(1)?.as_u64()?).ok()?,
-                size: u32::try_from(m.get(2)?.as_u64()?).ok()?,
+                size: m.get(2)?.as_u64()?,
                 offset: m.get(3)?.as_u64()?,
             })
         })
@@ -463,6 +610,14 @@ fn parse(text: &str) -> Option<Upload> {
         size: v.get("size")?.as_u64()?,
         batch: s("batch").unwrap_or_default(),
         members,
+        pending: v.get("pending").and_then(|p| {
+            Some(Pending {
+                name: p.get(0)?.as_str()?.to_owned(),
+                size: p.get(1)?.as_u64()?,
+                received: p.get(2)?.as_u64()?,
+                crc: u32::try_from(p.get(3)?.as_u64()?).ok()?,
+            })
+        }),
         done: v.get("done")?.as_bool()?,
     })
 }
@@ -537,6 +692,74 @@ mod tests {
             s.create(1, "manga", Kind::File, "big.cbz", MAX_FILE + 1, "")
                 .is_err()
         );
+    }
+
+    #[test]
+    fn a_video_comes_in_pieces_and_goes_on_after_a_cut() {
+        let s = staging("piece");
+        let mut u = s
+            .create(1, "cosplay", Kind::Pack, "Mirelle - Beach.zip", 0, "")
+            .unwrap();
+        let video: Vec<u8> = (0..50_000u32).map(|i| (i % 253) as u8).collect();
+        s.add_member(&mut u, "001.jpg", &mut &b"page one"[..])
+            .unwrap();
+        let size = video.len() as u64;
+        assert!(matches!(
+            s.add_piece(&mut u, "clip.mp4", 0, size, &mut &video[..20_000]),
+            Ok((20_000, None))
+        ));
+        assert!(matches!(
+            s.add_piece(
+                &mut u,
+                "clip.mp4",
+                20_000,
+                size,
+                &mut Breaks(&video[20_000..40_000], 5_000)
+            ),
+            Err(Error::Cut(25_000))
+        ));
+        // Read back from disk, as the next request does.
+        let mut u = s.get(&u.id, 1).unwrap();
+        assert!(matches!(
+            s.add_piece(&mut u, "clip.mp4", 20_000, size, &mut &video[20_000..]),
+            Err(Error::Offset(25_000))
+        ));
+        assert!(matches!(
+            s.add_piece(&mut u, "clip.mp4", 25_000, size, &mut &video[25_000..]),
+            Ok((50_000, Some(2)))
+        ));
+        assert!(matches!(
+            s.add_piece(&mut u, "big.mp4", 0, MAX_VIDEO + 1, &mut &b""[..]),
+            Err(Error::Refused(_))
+        ));
+        assert!(matches!(
+            s.add_piece(&mut u, "big.jpg", 0, MAX_PAGE + 1, &mut &b""[..]),
+            Err(Error::Refused(_))
+        ));
+        s.add_member(&mut u, "002.jpg", &mut &b"page two"[..])
+            .unwrap();
+        s.finish(&mut u).unwrap();
+        let path = s.bytes_of(&u);
+        let entries = zip::read_file_index(&path, &zip::Limits::default()).unwrap();
+        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["001.jpg", "clip.mp4", "002.jpg"]);
+        let file = fs::read(&path).unwrap();
+        let e = &entries[1];
+        assert_eq!(e.crc32, crate::archive::crc32::checksum(&video));
+        let at = e.data_offset as usize;
+        assert_eq!(&file[at..at + video.len()], &video[..]);
+    }
+
+    #[test]
+    fn a_pack_of_videos_alone_can_finish() {
+        let s = staging("videos");
+        let mut u = s
+            .create(1, "cosplay", Kind::Pack, "Mirelle - Clips.zip", 0, "")
+            .unwrap();
+        s.add_member(&mut u, "a.mp4", &mut &b"not really a video"[..])
+            .unwrap();
+        s.finish(&mut u).unwrap();
+        assert!(u.done);
     }
 
     #[test]

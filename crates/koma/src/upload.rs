@@ -345,7 +345,9 @@ pub async fn append(
     })
 }
 
-/// `PUT /up/{id}/m?name=<name>`: one image of a pack.
+/// `PUT /up/{id}/m?name=<name>`: one image of a pack. With `&at=<n>&size=<s>`
+/// the body is a piece of a big member (a video) from byte `n` on, of `s` in
+/// all; the answer says how much of it the server has.
 pub async fn member(
     State(state): State<AppState>,
     Extension(me): Extension<Viewer>,
@@ -359,14 +361,29 @@ pub async fn member(
     else {
         return Ok(refused("name missing"));
     };
+    let num = |k: &str| {
+        crate::curate::query_all(q.as_deref(), k)
+            .first()
+            .and_then(|o| o.parse::<u64>().ok())
+    };
+    let piece = num("at").zip(num("size"));
     let owner = me.id;
     let reader = BodyReader::spawn(body);
     let key = id.clone();
     let got = write(&state, &key, move |s| {
         let mut u = s.get(&id, owner)?;
         let mut reader = reader;
-        let n = s.add_member(&mut u, &name, &mut reader)?;
-        Ok(json!({ "members": n }))
+        match piece {
+            None => {
+                let n = s.add_member(&mut u, &name, &mut reader)?;
+                Ok(json!({ "members": n }))
+            }
+            Some((at, size)) => match s.add_piece(&mut u, &name, at, size, &mut reader) {
+                Ok((received, members)) => Ok(json!({ "received": received, "members": members })),
+                Err(Error::Cut(n)) => Err(Error::Offset(n)),
+                Err(e) => Err(e),
+            },
+        }
     })
     .await;
     Ok(match got {

@@ -58,6 +58,13 @@ if (root && review) {
   const base = (p) => p.slice(p.lastIndexOf('/') + 1);
   const ext = (p) => (p.includes('.') ? p.slice(p.lastIndexOf('.') + 1).toUpperCase() : '');
   const std = el('input', { type: 'checkbox', role: 'switch', checked: true });
+  // What a pack holds: '52 images · 1 video'.
+  const VIDEO = /\.(mp4|m4v|mov|webm|mkv)$/i;
+  const holds = (j) => {
+    const v = j.pages.filter((i) => VIDEO.test(items[i].path)).length;
+    const n = j.pages.length - v;
+    return [n ? n + (n === 1 ? ' image' : ' images') : '', v ? v + (v === 1 ? ' video' : ' videos') : ''].filter(Boolean).join(' · ');
+  };
   const landing = (j) => (std.checked && j.to) || j.name.replace(/\.(cb7|7z)$/i, '.cbz');
   const steps = (n) => {
     const nav = document.querySelector('.fl-steps');
@@ -187,7 +194,7 @@ if (root && review) {
       const pack = j.kind === 'pack';
       const first = pack ? items[j.pages[0]].path : items[j.file].path;
       const dropped = pack ? first.slice(0, first.lastIndexOf('/') + 1) || 'Loose images' : first;
-      const what = pack ? 'Folder · ' + j.pages.length + ' images' : ext(first) + ' · ' + size(j.size);
+      const what = pack ? 'Folder · ' + holds(j) : ext(first) + ' · ' + size(j.size);
       const name = el('code', { class: 'fl-path' });
       const paint = () => {
         name.textContent = landing(j);
@@ -196,7 +203,7 @@ if (root && review) {
       std.addEventListener('change', paint);
       const converts = !pack && /\.(cb7|7z)$/i.test(first);
       const badge = pack
-        ? el('span', { class: 'fl-badge info', text: 'Packed from ' + j.pages.length + ' images' })
+        ? el('span', { class: 'fl-badge info', text: 'Packed from ' + holds(j) })
         : converts
           ? el('span', { class: 'fl-badge info', text: 'Becomes CBZ' })
           : el('span', { class: 'fl-badge ok', text: 'Ready' });
@@ -364,11 +371,39 @@ if (root && review) {
     for (const i of all) {
       await waitWhilePaused();
       if (stop) throw new Error('cancelled');
-      const p = await retry(() => api('PUT', '/up/' + id + '/m?name=' + encodeURIComponent(base(items[i].path)), files[i]), row);
-      if (!p.ok && p.status !== 409) throw new Error(base(items[i].path) + ': ' + (p.j.error || 'refused'));
-      sent += files[i].size;
+      const f = files[i];
+      const name = base(items[i].path);
+      const to = '/up/' + id + '/m?name=' + encodeURIComponent(name);
+      if (f.size <= CHUNK) {
+        const p = await retry(() => api('PUT', to, f), row);
+        if (!p.ok && p.status !== 409) throw new Error(name + ': ' + (p.j.error || 'refused'));
+        sent += f.size;
+      } else {
+        // A big one (a video) goes in pieces, each at the offset the server
+        // has, so a dropped connection costs a piece and the bar moves.
+        let at = 0;
+        while (at < f.size) {
+          await waitWhilePaused();
+          if (stop) throw new Error('cancelled');
+          const end = Math.min(at + CHUNK, f.size);
+          const p = await retry(() => api('PUT', to + '&at=' + at + '&size=' + f.size, f.slice(at, end)), row);
+          if (p.status === 409 && p.j.error === 'already in this pack') {
+            sent += f.size - at;
+            break;
+          }
+          if (p.j.received === undefined) throw new Error(name + ': ' + (p.j.error || 'refused'));
+          if (row.dropped) {
+            row.warn.textContent = 'The connection dropped; carried on from ' + size(p.j.received);
+            row.dropped = false;
+          }
+          sent += p.j.received - at;
+          at = p.j.received;
+          row.set(k, all.length, 'Packing on the server · ' + name + ' · ' + size(at) + ' of ' + size(f.size));
+          overall();
+        }
+      }
       k++;
-      row.set(k, all.length, 'Packing on the server · ' + Math.min(k, j.pages.length) + ' of ' + j.pages.length + ' images');
+      row.set(k, all.length, 'Packing on the server · ' + Math.min(k, j.pages.length) + ' of ' + j.pages.length);
       overall();
     }
     return id;
@@ -437,7 +472,7 @@ if (root && review) {
         const id = j.kind === 'pack' ? await sendPack(j, row) : await sendFile(j, row);
         const d = await retry(() => api('POST', '/up/' + id + '/done'), row);
         if (!d.ok) throw new Error(d.j.error || 'refused');
-        row.set(1, 1, j.kind === 'pack' ? 'Packed on the server · ' + j.pages.length + ' of ' + j.pages.length + ' images' : 'Sent');
+        row.set(1, 1, j.kind === 'pack' ? 'Packed on the server · ' + holds(j) : 'Sent');
         done.push({ upload: id, path: j.path, name: landing(j) });
       } catch (e) {
         if (stop) {

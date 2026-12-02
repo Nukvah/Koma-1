@@ -130,9 +130,7 @@ fn pack_one(
                             format!("page {} is not the bytes it was", page.number + 1),
                         ));
                     }
-                    let size = u32::try_from(bytes.len()).map_err(|_| {
-                        io::Error::new(io::ErrorKind::InvalidData, "a page over 4 GiB")
-                    })?;
+                    let size = bytes.len() as u64;
                     let crc = checksum(&bytes);
                     out.write_all(&zipout::local_header(name, crc, size))?;
                     offsets.push((page.number, out.at));
@@ -141,7 +139,7 @@ fn pack_one(
                 }
                 Media::Video(i) => {
                     let (crc, size) = copy_video(blobs, &videos[i], name, &mut out)?;
-                    video_offsets.push((videos[i].number, out.at - u64::from(size)));
+                    video_offsets.push((videos[i].number, out.at - size));
                     (crc, size)
                 }
             };
@@ -221,7 +219,7 @@ pub(crate) fn copy_video(
     video: &crate::catalog::Video,
     name: &str,
     out: &mut impl Write,
-) -> io::Result<(u32, u32)> {
+) -> io::Result<(u32, u64)> {
     let path = blobs.path(&video.hash, &video.format);
     let wrong = || {
         io::Error::new(
@@ -229,8 +227,7 @@ pub(crate) fn copy_video(
             format!("{} is not the bytes it was", video.name),
         )
     };
-    let size = u32::try_from(video.length)
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "a video over 4 GiB"))?;
+    let size = video.length;
     let crc = crate::blobs::crc_of(&path)?;
     out.write_all(&zipout::local_header(name, crc, size))?;
     let mut hasher = blake3::Hasher::new();
