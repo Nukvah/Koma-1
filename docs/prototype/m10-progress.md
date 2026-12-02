@@ -1,7 +1,7 @@
 # M10 progress: photo sets and video
 
-Where milestone 10 ([ROADMAP.md](ROADMAP.md#m10--photo-sets-and-video)) stands, for
-whoever picks it up next. Update this file as waves land; remove it when M10 is done.
+How milestone 10 ([ROADMAP.md](ROADMAP.md#m10--photo-sets-and-video)) was built,
+wave by wave, with the owner's decisions. M10 is done; this stays as the record.
 
 The cosplay library type (`[Photographer] Cosplayer - Set - Variant`, sets as
 plain `.zip`) was done in M9 (wave 2F-3). What is left is video.
@@ -81,6 +81,11 @@ are designed first and approved by the owner before code (AGENTS.md).
   or on, `v` turns the sound on or off; the dock's scrubber is the video's
   (with what is loaded), and Loop plays it again. In two pages a video is
   alone, as a spread is; in the strip it has the browser's own controls.
+- **On into the next set.** At the end of a set's last variant, the end
+  page offers the next set of the library, in its order (natural, by path):
+  the cosplayer's next set, else the next cosplayer's first, said as "Next
+  set · Mirelle". The forward key goes there, as to a next volume. The
+  library's last set goes back to its page.
 - **The set page** shows a video as a placeholder tile (a play mark and its
   length), counts photos and videos apart, and the banner adds their number
   and length in all.

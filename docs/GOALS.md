@@ -34,7 +34,7 @@ what the fluid pages already do.
 
 ## Later milestones (from the prototype's roadmap)
 
-- Photo sets and video (M10, under way: [prototype/m10-progress.md](prototype/m10-progress.md)):
+- Photo sets and video (M10, done: [prototype/m10-progress.md](prototype/m10-progress.md)):
   videos in a set played between photos. Video thumbnails wait for a frame
   extractor of Koma-1's own ([video-thumbnails.md](video-thumbnails.md));
   until then a placeholder tile.
