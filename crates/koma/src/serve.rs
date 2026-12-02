@@ -984,6 +984,7 @@ fn find(
                         now,
                     ),
                     cover: None,
+                    videos: (0, 0),
                 }
             })
             .collect();
@@ -1314,7 +1315,12 @@ async fn series(
             for book in c.books(id)? {
                 let cover = c.book_cover(book.id, html::COVER_WIDTH, variants::VERSION)?;
                 let (number, kind) = numbers.get(&book.id).cloned().unwrap_or_default();
-                books.push((book, number, kind, cover));
+                let videos = c.videos_of(book.id)?;
+                let videos = (
+                    videos.len() as i64,
+                    videos.iter().filter_map(|v| v.duration_ms).sum::<u64>(),
+                );
+                books.push((book, number, kind, cover, videos));
             }
             if books.is_empty() {
                 return Err(Failure::NotFound);
@@ -1346,7 +1352,7 @@ async fn series(
             {
                 for (b, ..) in &books {
                     if variant.is_none_or(|v| v == b.id) {
-                        photos.push((b.id, reader_pages(c, b.id)?));
+                        photos.push((b.id, reader_pages(c, b.id)?, c.videos_of(b.id)?));
                     }
                 }
             }
@@ -1363,7 +1369,7 @@ async fn series(
     let now = crate::accounts::now();
     let volumes: Vec<Volume> = books
         .into_iter()
-        .map(|(b, number, kind, cover)| Volume {
+        .map(|(b, number, kind, cover, videos)| Volume {
             id: b.id,
             label: ui::library::book_label(&b.name, number, kind.as_deref()),
             number,
@@ -1372,6 +1378,7 @@ async fn series(
             size: b.size,
             progress: Progress::of(positions.get(&b.id).copied(), b.page_count, b.added, now),
             cover,
+            videos,
         })
         .collect();
     let note = match query_value(q, "done").and_then(|d| d.parse().ok()) {
@@ -1454,22 +1461,30 @@ async fn reader(
             if crate::scan::is_epub(&book.path) {
                 return Ok(Err(book.page_count));
             }
+            // Pages and a photo set's videos, in the set's order (M10).
             let total = usize::try_from(book.page_count).unwrap_or(0);
             if number == 0 || number > total {
                 return Err(Failure::NotFound);
             }
-            let page = c
-                .page(book_id, number as i64 - 1)?
-                .ok_or(Failure::NotFound)?;
-            let mut made: Vec<(u32, u8)> = Vec::new();
-            for (width, format) in c.page_variants(&page.hash, variants::VERSION)? {
-                let bit = variants::Format::from_ext(&format).map_or(0, variants::Format::bit);
-                match made.iter_mut().find(|(w, _)| *w == width) {
-                    Some((_, m)) => *m |= bit,
-                    None => made.push((width, bit)),
+            let mut videos = c.videos_of(book_id)?;
+            let order = crate::pack::media_order(total.saturating_sub(videos.len()), &videos);
+            let page = match order.get(number - 1) {
+                Some(crate::pack::Media::Video(j)) => Err(videos.swap_remove(*j)),
+                Some(crate::pack::Media::Page(i)) => {
+                    let page = c.page(book_id, *i as i64)?.ok_or(Failure::NotFound)?;
+                    let mut made: Vec<(u32, u8)> = Vec::new();
+                    for (width, format) in c.page_variants(&page.hash, variants::VERSION)? {
+                        let bit =
+                            variants::Format::from_ext(&format).map_or(0, variants::Format::bit);
+                        match made.iter_mut().find(|(w, _)| *w == width) {
+                            Some((_, m)) => *m |= bit,
+                            None => made.push((width, bit)),
+                        }
+                    }
+                    Ok(ui::reader::PageImage::new(&page, made))
                 }
-            }
-            let page = ui::reader::PageImage::new(&page, made);
+                None => return Err(Failure::NotFound),
+            };
             let library = library_of_series(c, &viewer, &series)?;
             let rtl = right_to_left(c, book_id, &library)?;
             let label = label_of(c, &book)?;
@@ -1504,7 +1519,10 @@ async fn reader(
         label: &label,
         library: &library,
         cover: cover.as_ref(),
-        page: &page,
+        shown: match &page {
+            Ok(p) => ui::reader::Shown::Page(p),
+            Err(v) => ui::reader::Shown::Video(v),
+        },
         number,
         total,
         settings: ui::reader::Settings::of(&kept, series.id, rtl),

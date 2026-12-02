@@ -845,3 +845,123 @@
 :is(.rd, .ep, .rd-end) [hidden] { display: none !important; }
 /* The strip's dock is its progress and the books around it. */
 .rd.in-strip { --dock-h: 104px; }
+
+/* A photo set's video (M10, docs/UI/video/Reader.html): on the stage like
+ * a page, fitted; the dock's scrubber becomes its own while it is shown. */
+.rd-stage video {
+  display: block;
+  flex: none;
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  min-width: 0;
+  min-height: 0;
+  background: #000;
+}
+.rd-stage.two video { max-width: 50%; }
+.in-strip .rd-stage video { width: min(100vw, 800px); max-height: none; margin: 0 auto; }
+.rd-player { flex: 1; min-width: 0; display: none; align-items: center; gap: 10px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.vid .rd-player { display: flex; }
+.vid .rd-scrub { display: none; }
+.rd-play {
+  width: var(--touch);
+  height: var(--touch);
+  flex: none;
+  border: 0;
+  border-radius: 50%;
+  background: var(--text);
+  color: var(--bg);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.rd-play .i { width: 18px; height: 18px; }
+.rd-play .when-playing,
+.playing .rd-play .when-paused { display: none; }
+.playing .rd-play .when-playing { display: contents; }
+.rd-play .when-paused { display: contents; }
+.rd-time { min-width: 4ch; text-align: center; }
+.rd-player .rd-track { height: 28px; }
+.rd-loaded {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  height: 6px;
+  margin-top: -3px;
+  width: var(--loaded, 0%);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--line), var(--text) 18%);
+  pointer-events: none;
+}
+.rd-seek {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  width: 100%;
+  height: 6px;
+  margin: 0;
+  border-radius: 6px;
+  background: linear-gradient(to right, var(--accent) var(--p, 0%), transparent var(--p, 0%));
+  cursor: pointer;
+}
+.rd-player .rd-track::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 6px;
+  margin-top: -3px;
+  border-radius: 6px;
+  background: var(--line);
+  pointer-events: none;
+}
+.rd-seek::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--text);
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.rd-seek::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--text);
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+[data-sound] .when-off,
+.muted [data-sound] .when-on { display: none; }
+.muted [data-sound] .when-off { display: contents; }
+[data-loop][aria-pressed="true"] { color: var(--accent); }
+[data-loop][aria-pressed="false"] { color: var(--dim); }
+.rd-keys .vk { display: none; }
+.vid .rd-keys .vk { display: inline; }
+.vid .rd-keys > :nth-child(n+3):nth-child(-n+6) { display: none; }
+.rd-vfail { margin: auto; padding: 18px 22px; border-radius: 18px; background: var(--raised); text-align: center; max-width: 420px; }
+.rd-vfail a { color: var(--accent); font-weight: 600; }
+
+/* A phone keeps one row: the times and loop give way to the scrubber. */
+@media (max-width: 720px) {
+  .rd-player { gap: 6px; }
+  .rd-player .rd-time,
+  .rd-player [data-loop] { display: none; }
+}
+.rd-vthumb i {
+  height: 96px;
+  width: 64px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  font-style: normal;
+  font-size: 18px;
+  color: var(--text);
+  background: var(--raised) repeating-linear-gradient(135deg, transparent 0 8px, color-mix(in srgb, var(--text) 4%, transparent) 8px 16px);
+  opacity: .55;
+}
+.rd-thumbs a.ahead i { opacity: 1; }
+.rd-thumbs a[aria-current] i { opacity: 1; box-shadow: 0 0 0 3px var(--accent); }

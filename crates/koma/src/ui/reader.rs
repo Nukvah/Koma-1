@@ -231,6 +231,32 @@ impl Neighbour {
     }
 }
 
+/// What the reader shows at a place: a page, or a photo set's video (M10).
+#[derive(Clone, Copy)]
+pub enum Shown<'a> {
+    Page(&'a PageImage),
+    Video(&'a crate::catalog::Video),
+}
+
+/// `m:ss` (or `h:mm:ss`), for a video's length.
+pub fn clock(ms: u64) -> String {
+    let s = ms / 1000;
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+    } else {
+        format!("{}:{:02}", s / 60, s % 60)
+    }
+}
+
+/// A video on the stage: the browser's own controls until the script takes
+/// over with the dock's.
+fn video(v: &crate::catalog::Video, number: usize) -> Markup {
+    html! {
+        video id="vd" src={ "/v/" (v.hash.to_hex()) "." (v.format) } controls playsinline preload="metadata"
+            width=[v.size.map(|s| s.width)] height=[v.size.map(|s| s.height)] aria-label={ "Video " (number) ", " (v.name) } {}
+    }
+}
+
 /// A page of a book, as the reader shows it.
 pub struct Reader<'a> {
     pub me: &'a Viewer,
@@ -241,8 +267,8 @@ pub struct Reader<'a> {
     pub label: &'a str,
     pub library: &'a Library,
     pub cover: Option<&'a Cover>,
-    pub page: &'a PageImage,
-    /// 1-based.
+    pub shown: Shown<'a>,
+    /// 1-based, among pages and videos.
     pub number: usize,
     pub total: usize,
     pub settings: Settings,
@@ -309,6 +335,34 @@ fn keys(rtl: bool) -> Markup {
             span { kbd { "z" } " zoom" }
             span { kbd { "f" } " fullscreen" }
             span { kbd { "m" } " hide bars" }
+            span class="vk" { kbd { "space" } " play · pause" }
+            span class="vk" { kbd { "j" } " " kbd { "l" } " 5 s back · on" }
+            span class="vk" { kbd { "v" } " sound" }
+        }
+    }
+}
+
+/// A video's controls in the dock (M10), in place of the scrubber while a
+/// video is shown: play, the time, its own scrubber, sound and loop.
+fn player() -> Markup {
+    html! {
+        div class="rd-player" {
+            button class="rd-play" type="button" data-play aria-label="Play" title="Play or pause (space)" {
+                span class="when-paused" { (icon(Icon::Play)) }
+                span class="when-playing" { (icon(Icon::Pause)) }
+            }
+            span class="dim rd-time" data-now { "0:00" }
+            span class="rd-track" {
+                span class="rd-loaded" {}
+                input class="rd-seek" type="range" min="0" max="1000" value="0" step="1"
+                    aria-label="Time in the video" style="--p:0%";
+            }
+            span class="dim rd-time" data-dur { "0:00" }
+            button class="rd-btn" type="button" data-sound aria-label="Sound" aria-pressed="true" title="Sound (v)" {
+                span class="when-on" { (icon(Icon::Volume)) }
+                span class="when-off" { (icon(Icon::VolumeOff)) }
+            }
+            button class="rd-btn" type="button" data-loop aria-label="Loop" aria-pressed="false" title="Play again at the end" { (icon(Icon::Repeat)) }
         }
     }
 }
@@ -406,6 +460,7 @@ fn dock(r: &Reader<'_>) -> Markup {
                     }
                     span class="dim" { (r.total) }
                 }
+                (player())
                 (turn(&right, Icon::ChevronRight, true))
             }
             div class="rd-strip-row" {
@@ -535,7 +590,12 @@ pub fn reader(r: &Reader<'_>) -> String {
             data-book=(r.book_id) data-series=(r.series_id) data-n=(r.number) data-total=(r.total)
             data-dir=(if s.rtl { "rtl" } else { "ltr" }) data-mode=(s.mode.name()) data-fit=(s.fit.name())
             data-bg=(s.background.name()) data-shift[s.shift] style={ "--lib:" (r.library.colour.1) } {
-            main class="rd-stage" { (r.page.picture(r.number)) }
+            main class="rd-stage" {
+                @match r.shown {
+                    Shown::Page(p) => (p.picture(r.number)),
+                    Shown::Video(v) => (video(v, r.number)),
+                }
+            }
             (zones(r))
             @if !r.seen {
                 p class="rd-dirnote" {

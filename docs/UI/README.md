@@ -69,6 +69,9 @@ The four directions considered for the library are kept for reference: `Main.htm
 | Cosplay | [A cosplay library: cosplayers, then sets](cosplay/Library.html) | 1440×1000 |
 | Cosplay | [A set with its variants as tabs](cosplay/Set.html) | 1440×1000 |
 | Cosplay | [Cosplay on a phone](cosplay/Phone.html) | 390×844 |
+| Video (M10) | [Reader · a set's video, the dock as its player](video/Reader.html) | 1440×900 |
+| Video (M10) | [A set with videos: tiles, counts, Photos and videos](video/Set.html) | 1440×1100 |
+| Video (M10) | [Videos on a phone](video/Phone.html) | 2 × 390×844 |
 | Add files | [Add files · the drop and the review sheet](add/Drop.html) | 1440×1000 |
 | Add files | [Add files · sending, then the undo note](add/Sending.html) | 1440×900 |
 | Collections | [Collections · as stacks](collections/Collections.html) | 1440×1000 |

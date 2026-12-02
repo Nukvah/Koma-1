@@ -14,8 +14,8 @@ are designed first and approved by the owner before code (AGENTS.md).
 | Wave | What | State |
 |---|---|---|
 | 1 | Videos in the catalogue: stored, between their set's photos, their length read from the header, served with byte ranges | done |
-| 2 | Design pages: a video in the reader (the bar as player controls), video tiles and counts on the set page; desktop QHD first, then tablet and phone | |
-| 3 | The design built; the exit check: a made-up set with photos and a video plays through and continues into the next set | |
+| 2 | Design pages: a video in the reader (the bar as player controls), video tiles and counts on the set page; desktop QHD first, then tablet and phone | done ([UI/video/](../UI/README.md)) |
+| 3 | The design built; the exit check: a made-up set with photos and a video plays through and continues into the next set | done |
 
 ## Decisions already taken
 
@@ -58,3 +58,21 @@ are designed first and approved by the owner before code (AGENTS.md).
   the new file as they are, streamed, and finds them again there
   ([`crate::scan::relocate_videos`]), as Undo does when the original comes
   back. Downloads and takeouts send the set's file, videos and all.
+
+## How wave 3 works
+
+- **A video is a place in the book.** `books.page_count` counts what the
+  reader shows: pages and videos. `/r/<book>/<n>` is the n-th of them in the
+  set's order ([`crate::pack::media_order`]), a page or a video; the
+  reading position, Mark read and the end of a volume count the same way.
+  The converter's page counts leave videos out.
+- **The reader** ([reader.js](../../crates/koma/assets/ui/reader.js)) puts
+  the `vid` list of `/b/<book>` among the pages. A video shown plays; one
+  turned away from stops. Space plays or pauses, `j` and `l` go 5 s back
+  or on, `v` turns the sound on or off; the dock's scrubber is the video's
+  (with what is loaded), and Loop plays it again. In two pages a video is
+  alone, as a spread is; in the strip it has the browser's own controls.
+- **The set page** shows a video as a placeholder tile (a play mark and its
+  length), counts photos and videos apart, and the banner adds their number
+  and length in all.
+

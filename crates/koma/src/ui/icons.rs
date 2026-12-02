@@ -77,6 +77,7 @@ icons! {
     Pencil => "pencil",
     Play => "play",
     Plus => "plus",
+    Repeat => "repeat",
     RotateCcw => "rotate-ccw",
     Search => "search",
     Settings => "settings-2",
@@ -90,6 +91,8 @@ icons! {
     Upload => "upload",
     User => "user",
     Users => "users",
+    Volume => "volume-2",
+    VolumeOff => "volume-x",
     X => "x",
 }
 

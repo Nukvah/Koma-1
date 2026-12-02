@@ -11,6 +11,7 @@
 //! | `dir:<series>`, `mode:<series>`, `shift:<series>`, `fit:<series>`, `bg:<series>` | the reader's settings |
 //! | `mode`, `fit`, `bg` | where a series without its own starts (Settings › Reading) |
 //! | `seen` | the tap zones were shown once |
+//! | `vmute` | a photo set's videos play without sound (`1`) or with (`0`) |
 //! | `esize`, `ewidth`, `espace`, `efont`, `epage`, `ejustify` | the EPUB reader's text size, width, spacing, font, page colour, justification |
 //! | `marked` | what the positions were before the books marked read or unread last, for Undo (written by the server only, [`crate::curate`]) |
 
@@ -25,6 +26,7 @@ pub fn reader_keys(book: i64, series: i64) -> Vec<String> {
         .collect();
     keys.push(format!("pos:{book}"));
     keys.push("seen".into());
+    keys.push("vmute".into());
     keys.extend(DEFAULTS.iter().map(|k| (*k).to_owned()));
     keys
 }
@@ -48,6 +50,7 @@ pub fn allowed(key: &str, value: &str) -> bool {
         None => matches!(
             key,
             "seen"
+                | "vmute"
                 | "esize"
                 | "ewidth"
                 | "espace"

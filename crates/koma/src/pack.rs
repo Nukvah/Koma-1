@@ -190,14 +190,14 @@ type Packed = (blake3::Hash, u32, u64, Vec<(i64, u64)>, Vec<(i64, u64)>);
 
 /// A member of a set in its order: a page or a video, by index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Media {
+pub enum Media {
     Page(usize),
     Video(usize),
 }
 
 /// `pages` photos and the `videos` in the set's order: each video after
 /// `at` photos, videos at the same place in their own order.
-pub(crate) fn media_order(pages: usize, videos: &[crate::catalog::Video]) -> Vec<Media> {
+pub fn media_order(pages: usize, videos: &[crate::catalog::Video]) -> Vec<Media> {
     let mut out = Vec::with_capacity(pages + videos.len());
     let mut v = 0;
     for p in 0..=pages {

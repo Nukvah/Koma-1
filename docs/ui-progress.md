@@ -278,9 +278,8 @@ adds them to the browser speed run (`xtask/speed/speed.cjs`).
   as cards (their three latest sets), then every set as a portrait cover
   with its variants and photos. A set's page is the series page with the
   photos in a grid under a tab per variant (`?v=`), each photo opening in
-  the reader; "Read" says "View". Videos are not in the catalogue, so the
-  drafts' video counts and "With videos" are left out, and the slideshow is
-  the reader as it is.
+  the reader; "Read" says "View". The slideshow is the reader as it is.
+  Videos came with M10 (see below).
 - **Long names** (after wave 6): a name that does not fit its place (the
   Read on button, the breadcrumb, a book's name under its cover) stays on
   one line cut with "…", and slides there and back to show the rest: always
@@ -331,3 +330,22 @@ adds them to the browser speed run (`xtask/speed/speed.cjs`).
   `#855800`, `#B23426`) and the accent lightened with white on Paper (now
   mixed with the text colour, nearly white on the dark themes, so they
   look as before).
+
+## M10: videos in photo sets
+
+Drawn in [UI/video/](UI/README.md) and approved, then built
+([prototype/m10-progress.md](prototype/m10-progress.md)). Where the built
+screens differ from the drawings:
+
+- **The reader:** the video's place counts like a page's (`3 / 4`), and it
+  plays when shown; the dock's scrubber becomes its own. The "Video · 1 of
+  2" chip in the top bar is left out: the dock already says it is a video.
+  On a phone the dock keeps one row (Previous, play, the scrubber, sound,
+  Next): the times and Loop give way.
+- **Sound** is kept with the account (`vmute`), on every set. A browser that
+  will not start sound without a tap starts the video muted.
+- **The set page:** Photos and videos · Photos · Videos is three radios and
+  CSS, so it is not remembered per set.
+- **A video that cannot be played** (some MKV and MOV) says so in its place,
+  with Download.
+

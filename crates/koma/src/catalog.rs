@@ -41,7 +41,7 @@ CREATE TABLE books (
     name       TEXT NOT NULL,
     size       INTEGER NOT NULL,     -- with mtime: skip unchanged files on rescan
     mtime      INTEGER NOT NULL,
-    page_count INTEGER NOT NULL,
+    page_count INTEGER NOT NULL,     -- what the reader shows: pages, and a photo set's videos
     added      INTEGER NOT NULL,     -- unix seconds: when first seen; kept through moves
     gone       INTEGER,              -- unix seconds: when its file vanished; NULL while present
     -- Details: its metadata files (metadata.json over ComicInfo.xml), gaps
@@ -1087,7 +1087,7 @@ impl Catalog {
                 book.size as i64,
                 book.mtime,
                 if book.chapters.is_empty() {
-                    book.pages.len()
+                    book.pages.len() + book.videos.len()
                 } else {
                     book.chapters.len()
                 } as i64,

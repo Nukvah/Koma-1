@@ -269,3 +269,52 @@ a.chip.glass:hover { background: rgba(255, 255, 255, .22); color: #EDEEF2; }
   .photos { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; margin: 0 -16px; }
   .photos a { border-radius: 0; }
 }
+
+/* A set's videos (M10, docs/UI/video/Set.html): a placeholder tile with a
+ * play mark and the length, until Koma-1 takes a frame; the radios before
+ * the grid show photos and videos, photos or videos. */
+.set-bar { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; margin: 0 0 20px; }
+.set-bar .set-tabs { margin: 0; flex: 1 1 auto; }
+.set-show { margin-left: auto; }
+.set-show label { cursor: pointer; }
+.show-pick { position: absolute; opacity: 0; pointer-events: none; }
+#show-all:checked ~ .set-bar [for="show-all"],
+#show-photos:checked ~ .set-bar [for="show-photos"],
+#show-videos:checked ~ .set-bar [for="show-videos"] { background: var(--raised); color: var(--text); }
+#show-photos:focus-visible ~ .set-bar [for="show-photos"],
+#show-videos:focus-visible ~ .set-bar [for="show-videos"],
+#show-all:focus-visible ~ .set-bar [for="show-all"] { outline: 2px solid var(--text); }
+#show-photos:checked ~ .photos .vid,
+#show-videos:checked ~ .photos a:not(.vid) { display: none; }
+.photos .vid {
+  display: grid;
+  place-items: center;
+  background: var(--surface) repeating-linear-gradient(135deg, transparent 0 10px, color-mix(in srgb, var(--text) 3%, transparent) 10px 20px);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.photos .vid:hover { box-shadow: inset 0 0 0 2px var(--accent); }
+.vid-play {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--text) 14%, transparent);
+  display: grid;
+  place-items: center;
+}
+.vid-play .i { width: 20px; height: 20px; margin-left: 3px; }
+.vid-len {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg) 80%, transparent);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 720px) {
+  .set-show { margin-left: 0; }
+  .vid-play { width: 36px; height: 36px; }
+  .vid-len { left: 5px; bottom: 5px; font-size: 11px; padding: 1px 6px; }
+}

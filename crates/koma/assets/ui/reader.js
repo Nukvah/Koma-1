@@ -14,7 +14,10 @@
 // - the settings sheet (o): mode, fit, direction, shift (s), background, kept
 //   for the series on every device;
 // - the tap zones shown the first time a reader opens;
-// - past the last page, the end of the volume.
+// - past the last page, the end of the volume;
+// - a photo set's videos (M10), in their places among the photos: one
+//   plays when it is shown, the dock's scrubber becoming its own (play,
+//   time, sound, loop); space plays or pauses, j and l go 5 s back or on.
 //
 // Position and settings are kept with the account: read from the page, sent
 // back as they change (POST /kept).
@@ -78,9 +81,11 @@ const ok = /\.avif$/.test(($('#pg') || {}).currentSrc) ? 7 : webp ? 3 : 1;
 const ext = m => m & ok & 4 ? 'avif' : m & ok & 2 ? 'webp' : 'jpg';
 const save = !!(navigator.connection && navigator.connection.saveData);
 const P = m => pages.p[m - 1];
+const isV = m => !!(pages && P(m) && P(m).v);
 const N = () => pages ? pages.p.length : total;
 const url = (p, w, f) => '/p/' + p.h + (w ? '.' + w + '.v' + pages.v + '.' : '.') + f;
 const srcset = p => {
+  if (p.v) return '';
   const vs = p.s.filter(([w, m]) => m & ok && (!save || w === 720));
   const set = vs.map(([w, m]) => url(p, w, ext(m)) + ' ' + w + 'w');
   if (!save || !vs.length) set.push(url(p, 0, p.f) + ' ' + p.w + 'w');
@@ -89,11 +94,26 @@ const srcset = p => {
 // The smallest picture of a page, for thumbnails and the scrubber: the
 // page itself while its smaller copies are not made yet.
 const small = p => {
+  if (p.v) return '';
   const v = p.s.find(([, m]) => m & ok);
   return v ? url(p, v[0], ext(v[1])) : url(p, 0, p.f);
 };
+// A video's place on the stage (M10): its own file, played as it is.
+const vsrc = p => '/v/' + p.h + '.' + p.f;
+const film = m => {
+  const p = P(m);
+  const v = document.createElement('video');
+  v.playsInline = true;
+  v.preload = 'metadata';
+  if (p.w) { v.width = p.w; v.height = p.ht; }
+  v.dataset.n = m;
+  v.setAttribute('aria-label', 'Video ' + m + ', ' + p.n);
+  v.src = vsrc(p);
+  return v;
+};
 // Page m's picture, its size known before it loads; no source yet.
 const image = (m, sizes) => {
+  if (isV(m)) return film(m);
   const p = P(m);
   const im = new Image();
   im.sizes = sizes;
@@ -104,8 +124,8 @@ const image = (m, sizes) => {
   im.draggable = false;
   return im;
 };
-const wide = m => P(m).w > P(m).ht * 1.2;
-const tall = m => P(m).ht >= P(m).w * 3;
+const wide = m => isV(m) || P(m).w > P(m).ht * 1.2;
+const tall = m => !isV(m) && P(m).ht >= P(m).w * 3;
 
 // Pages made ahead: each decoded before it is needed, so a turn only swaps
 // it in. Single and double pages; the strip loads as it scrolls.
@@ -118,6 +138,10 @@ const sizes = (m, two) => {
 const key = m => m + (view === 'double' ? 'd' : 's');
 const make = m => {
   let e = made.get(key(m));
+  if (!e && isV(m)) {
+    e = { im: film(m), ready: Promise.resolve() };
+    made.set(key(m), e);
+  }
   if (!e) {
     const im = image(m, sizes(m, view === 'double'));
     im.fetchPriority = 'low';
@@ -234,8 +258,10 @@ const show = (m, by) => {
   const list = view === 'double' ? groups[group(m)] : [m];
   const ims = list.map(i => { const e = make(i); e.im.fetchPriority = 'high'; return e.im; });
   zoom(false);
+  stopFilms();
   stage.replaceChildren(...ims);
   shown(list[0]);
+  player();
   if (fit !== 'page') start(by);
   prefetch(by);
 };
@@ -336,9 +362,13 @@ on(range, 'input', () => {
   const m = +range.value;
   range.style.setProperty('--p', (N() > 1 ? (100 * (m - 1)) / (N() - 1) : 100) + '%');
   if (!pages) return;
-  want = m;
-  peekLoad();
-  peek.replaceChildren(peekIm, 'page ' + m);
+  if (isV(m)) {
+    peek.replaceChildren('video ' + m);
+  } else {
+    want = m;
+    peekLoad();
+    peek.replaceChildren(peekIm, 'page ' + m);
+  }
   peek.style.setProperty('--at', (N() > 1 ? (100 * (m - 1)) / (N() - 1) : 0) + '%');
   track.classList.add('on');
 });
@@ -439,6 +469,7 @@ const thumbsOn = want => {
   if (!thumbs.childElementCount) {
     thumbs.innerHTML = pages.p.map((p, i) => {
       const m = i + 1;
+      if (p.v) return '<a class="rd-vthumb" href="/r/' + book + '/' + m + '" data-n=' + m + ' aria-label="Video ' + m + '"><i>▶</i><span>' + m + '</span></a>';
       return '<a href="/r/' + book + '/' + m + '" data-n=' + m + '><img loading=lazy src="' + small(p) + '" width=' + p.w + ' height=' + p.ht + ' alt=""><span>' + m + '</span></a>';
     }).join('');
   }
@@ -497,6 +528,7 @@ const stripOn = () => {
   if (strip) strip.disconnect();
   const cam = new IntersectionObserver(es => {
     for (const { target: im, isIntersecting: near } of es) {
+      if (im.tagName === 'VIDEO') { if (!near) im.pause(); continue; }
       if (near) { if (!im.srcset) im.srcset = srcset(P(+im.dataset.n)); } else if (im.srcset) im.removeAttribute('srcset');
     }
   }, { root: stage, rootMargin: '200% 0px' });
@@ -505,6 +537,7 @@ const stripOn = () => {
   }, { root: stage, rootMargin: '0px 0px -95% 0px' });
   const ims = pages.p.map((p, i) => {
     const im = image(i + 1, 'min(100vw, 800px)');
+    if (p.v) { im.preload = 'none'; im.controls = true; }
     cam.observe(im);
     top.observe(im);
     return im;
@@ -536,6 +569,13 @@ const relayout = () => {
   if (view === 'strip') thumbsOn(false);
   made.clear();
   // The page the HTML came with stays on screen: no second fetch.
+  const vd = $('#vd');
+  if (vd) {
+    vd.removeAttribute('id');
+    vd.controls = false;
+    vd.dataset.n = n;
+    if (view !== 'strip') made.set(n + (view === 'double' ? 'd' : 's'), { im: vd, ready: Promise.resolve() });
+  }
   const first = $('#pg');
   if (first && view === 'single' && fit === 'page') {
     first.removeAttribute('id');
@@ -591,7 +631,11 @@ zones.forEach(a => on(a, 'click', e => {
   // Tapped or clicked: no focus ring left on the page (keys keep it).
   if (e.detail) a.blur();
   if (unhint()) return;
-  if (a.hasAttribute('data-bars')) { taps(e, () => bars()); return; }
+  if (a.hasAttribute('data-bars')) {
+    if (film0()) { playPause(); return; }
+    taps(e, () => bars());
+    return;
+  }
   // With the bars open, a tap on the page only puts them away.
   if (body.classList.contains('open')) { bars(false); return; }
   turn(+a.dataset.turn);
@@ -624,7 +668,11 @@ on(window, 'keydown', e => {
   const toRight = k === 'ArrowRight' || k === 'l';
   if (view === 'strip' && (k === 'ArrowDown' || k === 'ArrowUp')) return;
   if (t.type === 'range' && (toLeft || toRight)) return;
-  if (toLeft || toRight) turn(toLeft === rtl() ? 1 : -1);
+  const f = film0();
+  if (f && k === ' ') playPause();
+  else if (f && (k === 'j' || k === 'l')) f.currentTime = Math.max(0, f.currentTime + (k === 'j' ? -5 : 5));
+  else if (f && k === 'v') sound(!f.muted);
+  else if (toLeft || toRight) turn(toLeft === rtl() ? 1 : -1);
   else if (k === ' ' || k === 'j' || k === 'PageDown') turn(e.shiftKey ? -1 : 1);
   else if (k === 'k' || k === 'PageUp') turn(-1);
   else if (k === 'Enter' || k === 'm') bars();
@@ -666,10 +714,106 @@ on(window, 'touchend', e => {
 });
 on(document, 'pointerdown', e => { if (hinting() && !e.target.closest('.rd-zone')) unhint(); });
 
+// A photo set's videos (M10). The one shown plays, with sound unless the
+// account keeps it muted (a browser that will not play sound first plays it
+// muted); the dock's scrubber is its own. Turning away stops it.
+const playerBox = $('.rd-player');
+const seek = $('.rd-seek');
+const nowEl = $('[data-now]');
+const durEl = $('[data-dur]');
+const loopButton = $('[data-loop]');
+let looping = false;
+const clock = t => {
+  t = Math.max(0, Math.floor(t || 0));
+  const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = String(t % 60).padStart(2, '0');
+  return h ? h + ':' + String(m).padStart(2, '0') + ':' + s : m + ':' + s;
+};
+const film0 = () => {
+  const v = stage.querySelector('video');
+  return v && view !== 'strip' ? v : null;
+};
+const stopFilms = () => { for (const v of stage.querySelectorAll('video')) v.pause(); };
+const sound = on => {
+  const f = film0();
+  const muted = !on;
+  if (f) f.muted = muted;
+  body.classList.toggle('muted', muted);
+  $('[data-sound]').setAttribute('aria-pressed', !muted);
+  store('vmute', muted ? 1 : 0);
+};
+const playPause = () => { const f = film0(); if (f) (f.paused ? f.play().catch(() => {}) : f.pause()); };
+const tick = () => {
+  const f = film0();
+  if (!f) return;
+  const d = f.duration || 0;
+  const p = d ? (100 * f.currentTime) / d : 0;
+  seek.value = d ? Math.round((1000 * f.currentTime) / d) : 0;
+  seek.style.setProperty('--p', p + '%');
+  nowEl.textContent = clock(f.currentTime);
+  durEl.textContent = clock(d);
+  const b = f.buffered;
+  const loaded = d && b.length ? (100 * b.end(b.length - 1)) / d : 0;
+  seek.parentNode.style.setProperty('--loaded', loaded + '%');
+  body.classList.toggle('playing', !f.paused);
+};
+const failed = f => {
+  const box = document.createElement('p');
+  box.className = 'rd-vfail';
+  box.innerHTML = 'This browser cannot play this video. <a href="/d/' + book + '">Download the set</a>';
+  f.replaceWith(box);
+};
+const player = () => {
+  const f = film0();
+  body.classList.toggle('vid', !!f);
+  if (!f) { body.classList.remove('playing'); return; }
+  f.loop = looping;
+  if (!f.dataset.wired) {
+    f.dataset.wired = 1;
+    for (const ev of ['timeupdate', 'progress', 'play', 'pause', 'loadedmetadata', 'durationchange']) on(f, ev, tick);
+    on(f, 'error', () => failed(f));
+    on(f, 'click', playPause);
+  }
+  f.muted = kept.vmute === '1';
+  body.classList.toggle('muted', f.muted);
+  $('[data-sound]').setAttribute('aria-pressed', !f.muted);
+  tick();
+  f.play().catch(() => {
+    // Sound needs a gesture first in some browsers: muted, then.
+    if (f.muted) return;
+    f.muted = true;
+    body.classList.add('muted');
+    f.play().catch(() => {});
+  });
+};
+on($('[data-play]'), 'click', playPause);
+on($('[data-sound]'), 'click', () => { const f = film0(); sound(f ? f.muted : true); });
+on(loopButton, 'click', () => {
+  looping = !looping;
+  loopButton.setAttribute('aria-pressed', looping);
+  const f = film0();
+  if (f) f.loop = looping;
+});
+on(seek, 'input', () => {
+  const f = film0();
+  if (f && f.duration) f.currentTime = (f.duration * seek.value) / 1000;
+});
+
 timeLeft(n);
-// The book's pages; then the mode, and the next pages made ahead.
+// The book's pages, and a photo set's videos in their places; then the
+// mode, and the next pages made ahead.
 fetch('/b/' + book).then(r => (r.ok ? r.json() : null)).then(j => {
   if (!j) return;
+  const vids = (j.vid || []).map(v => Object.assign({ v: 1 }, v));
+  if (vids.length) {
+    const items = [];
+    let k = 0;
+    j.p.forEach((p, i) => {
+      while (k < vids.length && vids[k].at <= i) items.push(vids[k++]);
+      items.push(p);
+    });
+    while (k < vids.length) items.push(vids[k++]);
+    j.p = items;
+  }
   pages = j;
   relayout();
 }).catch(() => {});
