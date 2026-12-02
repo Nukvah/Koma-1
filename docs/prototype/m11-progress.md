@@ -18,7 +18,7 @@ the UI shows).
 | 1 | The sandbox: `koma decode`, the binary run again as a child with no network, no files but the one it reads, and caps on memory, CPU time and output; the worker reads a hostile format only through it, so a crash, a hang or a blow-up fails that book, not the worker. CB7 (ingest and uploads) goes through it first | done |
 | 2 | CBR: read with `rars` in the sandbox; its pages extracted once into the blob store at ingest, like a CB7's; the `.cbr` kept as the book's original (downloads, takeouts). Uploads and imports take CBR | done |
 | 3 | PDF: read with `hayro` in the sandbox; a page that is one picture (a scan) keeps that picture, any other page is drawn once as an image; the `.pdf` kept as the original | done |
-| 4 | Fixed-layout EPUB: a book whose every page is one picture is read as a comic (its pictures in spine order); any other stays in the EPUB reader | planned |
+| 4 | Fixed-layout EPUB: a book whose every page is one picture is read as a comic (its pictures in spine order); any other stays in the EPUB reader | done |
 | 5 | JPEG XL pages decoded (`jxl-oxide`), so they get page copies and thumbnails, with the offer to optimise them to AVIF | planned |
 | 6 | Integrity: `koma scrub` (re-hash every blob, remove page copies of pages no longer in the library, check the journal against the disk); every parser fuzzed in CI; the exit check, a made-up corpus of malformed archives | planned |
 
@@ -60,6 +60,15 @@ are drawn at 2,400 pixels on the longer side, as PNG. An upload is only read
 through in the sandbox (every page's contents parsed, nothing drawn), since
 ingest draws it right after. A PDF's time and memory caps grow with its
 size; one cut off (no `%%EOF` at its end) or encrypted fails.
+
+## How wave 4 works
+
+See [development.md, EPUB](../development.md#epub). Whether an EPUB is a
+comic is decided by its pages, not its layout flag: every spine document
+only one picture and no text. Such a book is pages, in the page reader; a
+fixed-layout book with text in it is read as text rather than refused.
+Nothing here decodes anything new, so it is not sandboxed: the pictures are
+read like a CBZ's pages.
 
 ## Decisions already taken
 

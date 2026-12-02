@@ -975,7 +975,7 @@ fn find(
                     label: ui::library::book_label(&b.name, number, kind.as_deref()),
                     number,
                     length: b.page_count,
-                    epub: crate::scan::is_epub(&b.path),
+                    epub: b.text,
                     size: b.size,
                     progress: ui::series::Progress::of(
                         positions.get(&b.id).copied(),
@@ -1047,7 +1047,7 @@ fn find(
             series: b.series,
             library: at,
             length: b.pages,
-            epub: crate::scan::is_epub(&b.path),
+            epub: b.text,
             progress: ui::series::Progress::of(positions.get(&id).copied(), b.pages, b.added, now),
             cover: c.book_cover(id, html::COVER_WIDTH, variants::VERSION)?,
         });
@@ -1389,7 +1389,7 @@ async fn series(
             label: ui::library::book_label(&b.name, number, kind.as_deref()),
             number,
             length: b.page_count,
-            epub: crate::scan::is_epub(&b.path),
+            epub: b.text,
             size: b.size,
             progress: Progress::of(positions.get(&b.id).copied(), b.page_count, b.added, now),
             cover,
@@ -1440,7 +1440,7 @@ fn neighbours(
             Some(b) => Ok(Some(ui::reader::Neighbour {
                 id: b.id,
                 label: label_of(c, b)?,
-                epub: crate::scan::is_epub(&b.path),
+                epub: b.text,
             })),
             None => Ok(None),
         }
@@ -1473,7 +1473,7 @@ async fn reader(
             // Only what the page shows: this page and its variants (the
             // script gets them all once, from /b/<book>).
             let (book, series) = book_for(c, &viewer, book_id)?;
-            if crate::scan::is_epub(&book.path) {
+            if book.text {
                 return Ok(Err(book.page_count));
             }
             // Pages and a photo set's videos, in the set's order (M10).
@@ -1575,7 +1575,7 @@ async fn reader_at(
         .and_then(|n| n.trim().parse().ok())
         .unwrap_or(1);
     let n = n.clamp(1, book.page_count.max(1));
-    let to = if crate::scan::is_epub(&book.path) {
+    let to = if book.text {
         format!("/e/{book_id}/{n}")
     } else {
         format!("/r/{book_id}/{n}")
@@ -1692,7 +1692,7 @@ async fn finished(
                     continue;
                 };
                 let Some(other) = c.book(b)? else { continue };
-                let epub = crate::scan::is_epub(&other.path);
+                let epub = other.text;
                 others.push((
                     if epub {
                         format!("/e/{b}/{}", at.max(1))
@@ -1731,7 +1731,7 @@ async fn finished(
         id: b.id,
         label: next_label.as_deref().unwrap_or_default(),
         length: b.page_count,
-        epub: crate::scan::is_epub(&b.path),
+        epub: b.text,
         cover: next_cover.as_ref(),
         at: reading
             .iter()
@@ -1759,7 +1759,7 @@ async fn finished(
         series: &series.name,
         book_id: book.id,
         label: &labels[index],
-        epub: crate::scan::is_epub(&book.path),
+        epub: book.text,
         length: book.page_count,
         cover: cover.as_ref(),
         next,
@@ -1792,7 +1792,7 @@ async fn epub_chapter(
         .query(move |c| {
             let (book, series) = book_for(c, &me, book_id)?;
             let total = usize::try_from(book.page_count).unwrap_or(0);
-            if !crate::scan::is_epub(&book.path) || number == 0 || number > total {
+            if !book.text || number == 0 || number > total {
                 return Err(Failure::NotFound);
             }
             let chapter = c

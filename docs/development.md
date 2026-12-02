@@ -637,8 +637,16 @@ language, date, description, series and position from EPUB 3
 its files and their order. That metadata is the weakest layer, under
 `ComicInfo.xml` and `metadata.json`. The contents come from the EPUB 3
 navigation document (its `epub:type="toc"` list), else the EPUB 2 NCX.
-Fixed-layout books (`rendition:layout` `pre-paginated`) are refused with a
-scan error until M11.
+
+An EPUB whose every page (spine document) is only one picture, an `<img>`
+or an SVG `<image>` with no text beside it (`epub::only_picture`), is a
+comic (M11), fixed-layout (`rendition:layout` `pre-paginated`) or not: its
+pictures in spine order, the cover first if the spine leaves it out, are its
+pages, it has no chapters, and it opens in the page reader like a CBZ (in
+its `page-progression-direction`). A picture missing or not a page format
+fails the book. Any other EPUB, fixed-layout with text too, is read as
+text. `Book::text` (it has chapters) is what the server goes by, not the
+file's extension.
 
 The book's pictures (JPEG, PNG, GIF, WebP) are its **pages**, the cover
 first, so covers, page variants, `/p/` and downloads work as for any book.

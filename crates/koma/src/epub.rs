@@ -742,6 +742,60 @@ fn picture(out: &mut String, e: &BytesStart<'_>, dir: &str, links: &Links<'_>) {
     out.push_str(" loading=\"lazy\">");
 }
 
+/// The one picture a page at `path` is, if it is only that: one `<img>`
+/// or SVG `<image>` in its body and no text (a fixed-layout comic's page,
+/// M11). Its path in the EPUB.
+pub fn only_picture(path: &str, bytes: &[u8]) -> Option<String> {
+    let text = decode(bytes);
+    let mut r = reader(&text);
+    let dir = parent(path);
+    let mut in_body = false;
+    // Inside <script>, <style> or <title>: not shown.
+    let mut unseen = 0usize;
+    let mut found: Option<String> = None;
+    loop {
+        let (e, start) = match r.read_event() {
+            Ok(Event::Eof) => break,
+            Err(_) => return None,
+            Ok(Event::Start(e)) => (e, true),
+            Ok(Event::Empty(e)) => (e, false),
+            Ok(Event::End(e)) => {
+                if is_end(&e, "script") || is_end(&e, "style") || is_end(&e, "title") {
+                    unseen = unseen.saturating_sub(1);
+                }
+                continue;
+            }
+            Ok(Event::Text(t)) => {
+                if in_body && unseen == 0 && !t.as_ref().trim().is_empty() {
+                    return None;
+                }
+                continue;
+            }
+            Ok(Event::CData(t)) => {
+                if in_body && unseen == 0 && !t.as_ref().trim().is_empty() {
+                    return None;
+                }
+                continue;
+            }
+            Ok(_) => continue,
+        };
+        let name = local(&e);
+        match name.as_str() {
+            "body" => in_body = true,
+            "script" | "style" | "title" if start => unseen += 1,
+            "img" | "image" if in_body => {
+                let src = attr(&e, "src").or_else(|| attr(&e, "href"))?;
+                let (picture, _) = resolve(&dir, &src)?;
+                if found.replace(picture).is_some() {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
 /// `hidden` content is not shown (EPUB 3 uses it for page lists and
 /// landmarks in the navigation document).
 fn is_hidden(e: &BytesStart<'_>) -> bool {
@@ -1227,5 +1281,32 @@ mod tests {
         assert_eq!(percent_decode("%"), "%");
         assert_eq!(percent_decode("a%2"), "a%2");
         assert_eq!(percent_decode("%41%zz"), "A%zz");
+    }
+
+    #[test]
+    fn a_page_that_is_only_a_picture() {
+        let page = |body: &str| {
+            format!(
+                "<?xml version=\"1.0\"?><html><head><title>Page 3</title>\
+                 <style>img {{ width: 100% }}</style></head><body>{body}</body></html>"
+            )
+        };
+        let only = |body: &str| only_picture("OEBPS/text/p3.xhtml", page(body).as_bytes());
+        assert_eq!(
+            only("<div class=\"page\">\n  <img src=\"../images/p3.jpg\" alt=\"\"/>\n</div>"),
+            Some("OEBPS/images/p3.jpg".into())
+        );
+        assert_eq!(
+            only("<svg><image xlink:href=\"../images/p3.png\"/></svg>"),
+            Some("OEBPS/images/p3.png".into())
+        );
+        assert_eq!(
+            only("<script>var a = 1;</script><img src=\"p.jpg\"/>&#160;"),
+            Some("OEBPS/text/p.jpg".into())
+        );
+        // Text, two pictures, or none: not a picture page.
+        assert_eq!(only("<img src=\"p.jpg\"/><p>Starfall</p>"), None);
+        assert_eq!(only("<img src=\"a.jpg\"/><img src=\"b.jpg\"/>"), None);
+        assert_eq!(only("<p> </p>"), None);
     }
 }

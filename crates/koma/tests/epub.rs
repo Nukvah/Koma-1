@@ -62,6 +62,22 @@ fn library(root: &Path) -> PathBuf {
     let mut fixed = Epub::new("Pictures", "Sela Marr").chapter("One", "<p>x</p>");
     fixed.fixed_layout = true;
     write(&lib.join("books/Saltwind/Saltwind 03.epub"), &fixed.build());
+    // Every page one picture (M11): a comic, read as pages.
+    let mut comic = Epub::new("Tidewater", "Sela Marr")
+        .chapter("Cover", "<div><img src=\"../images/cover.png\" alt=\"\"/></div>")
+        .chapter("1", "<p><img src=\"../images/p01.png\" alt=\"\"/></p>")
+        .chapter(
+            "2",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" \
+             viewBox=\"0 0 70 100\"><image xlink:href=\"../images/p02.png\" width=\"70\" height=\"100\"/></svg>",
+        );
+    comic.fixed_layout = true;
+    comic.cover = Some(koma_fixtures::png::page(70, 100, 3));
+    comic.pictures = vec![
+        ("p01.png", koma_fixtures::png::page(70, 100, 4)),
+        ("p02.png", koma_fixtures::png::page(70, 100, 5)),
+    ];
+    write(&lib.join("books/Saltwind/Saltwind 04.epub"), &comic.build());
     lib
 }
 
@@ -77,13 +93,14 @@ fn epub_ingest() {
     let data = root.join("data");
     let mut c = Catalog::open(&data.join("koma.db")).unwrap();
     let report = koma::scan::scan(&lib, &data, &mut c).unwrap();
-    assert_eq!((report.indexed, report.failed), (2, 1));
+    assert_eq!((report.indexed, report.failed), (4, 0), "{report:?}");
 
     let series = c.series().unwrap();
     assert_eq!(series.len(), 1);
     let books = c.books(series[0].id).unwrap();
-    assert_eq!(books.len(), 2);
+    assert_eq!(books.len(), 4);
     let one = &books[0];
+    assert!(one.text);
     // A book of chapters: its page count is its chapters.
     assert_eq!(one.page_count, 3);
     let details = c.details(&one.path).unwrap().unwrap();
@@ -131,10 +148,22 @@ fn epub_ingest() {
     assert_eq!(toc.len(), 2);
     assert_eq!(toc[1].title, "Embers");
 
-    // Fixed layout waits for M11, and says so.
-    let errors = c.errors().unwrap();
-    assert_eq!(errors.len(), 1);
-    assert!(errors[0].1.contains("fixed-layout"), "{errors:?}");
+    // Fixed layout with text in it: read as text all the same.
+    assert!(books[2].text);
+    assert_eq!(books[2].page_count, 1);
+
+    // Every page one picture (an <img>, or an <image> in SVG): pages, in
+    // spine order, read like a comic; no chapters.
+    let comic = &books[3];
+    assert!(!comic.text);
+    assert_eq!(comic.page_count, 3);
+    assert!(c.chapter(comic.id, 0).unwrap().is_none());
+    let got: Vec<blake3::Hash> = c.pages(comic.id).unwrap().iter().map(|p| p.hash).collect();
+    assert_eq!(
+        got,
+        [3, 4, 5].map(|n| blake3::hash(&koma_fixtures::png::page(70, 100, n)))
+    );
+    assert!(c.errors().unwrap().is_empty());
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -165,7 +194,7 @@ async fn epub_pages() {
     koma::scan::scan(&paths.library, &paths.data, &mut c).unwrap();
     let series = c.series().unwrap()[0].clone();
     let books = c.books(series.id).unwrap();
-    let (one, two) = (books[0].id, books[1].id);
+    let (one, two, comic) = (books[0].id, books[1].id, books[3].id);
     drop(c);
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -185,8 +214,14 @@ async fn epub_pages() {
         // The series links to the EPUB reader and counts chapters.
         let (_, page) = get(addr, &format!("/s/{}", series.id));
         assert!(page.contains(&format!("href=\"/e/{one}/1\" data-read-on>")), "{page}");
-        assert!(page.contains("<span class=\"chip glass\">5 chapters</span>"), "{page}");
+        assert!(page.contains("<span class=\"chip glass\">6 chapters</span>"), "{page}");
         assert!(page.contains(">3 chapters · ") && page.contains(">2 chapters · "), "{page}");
+        // An EPUB of pictures is a book of pages, in the page reader (M11).
+        assert!(page.contains("<span class=\"chip glass\">3 pages</span>"), "{page}");
+        assert!(page.contains(">3 pages · "), "{page}");
+        let (status, reader) = get(addr, &format!("/r/{comic}/2"));
+        assert_eq!(status, 200, "{reader}");
+        assert_eq!(get(addr, &format!("/e/{comic}/1")).0, 404);
 
         // A chapter: its cleaned text, where it is, the chapters around it.
         let (status, ch) = get(addr, &format!("/e/{one}/1"));
