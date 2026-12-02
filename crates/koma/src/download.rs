@@ -267,6 +267,8 @@ pub fn media_type(file_name: &str) -> &'static str {
         "epub" => "application/epub+zip",
         "zip" => "application/zip",
         "7z" | "cb7" => "application/x-7z-compressed",
+        "cbr" => "application/vnd.comicbook-rar",
+        "rar" => "application/vnd.rar",
         _ => "application/octet-stream",
     }
 }

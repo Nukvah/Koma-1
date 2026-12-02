@@ -20,6 +20,7 @@ pub mod checksum;
 pub mod epub;
 pub mod library;
 pub mod png;
+pub mod rar;
 pub mod sevenz;
 pub mod speed;
 pub mod zip;

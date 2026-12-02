@@ -67,18 +67,18 @@ fn golden_drops_give_the_expected_plans() {
 }
 
 #[test]
-fn sizes_add_up_and_cbr_says_why() {
+fn sizes_add_up_and_a_refusal_says_why() {
     let sent = json!({"items": [
         {"path": "Starfall/001.jpg", "size": 300},
         {"path": "Starfall/002.jpg", "size": 200},
         {"path": "Starfall/ComicInfo.xml", "size": 5},
-        {"path": "old.cbr", "size": 9}
+        {"path": "trailer.mp4", "size": 9}
     ]});
     let plan = drops::plan(&Drop::from_json(&sent, Target::Library, false).expect("a drop"));
     assert_eq!(plan.jobs.len(), 1);
     assert_eq!(plan.jobs[0].size, 505);
     assert_eq!(plan.refused.len(), 1);
-    assert!(plan.refused[0].1.contains("M11"));
+    assert!(plan.refused[0].1.contains("cosplay"));
 }
 
 #[test]

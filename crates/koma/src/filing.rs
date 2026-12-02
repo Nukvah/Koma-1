@@ -5,14 +5,14 @@
 //! change, so undo takes the books away again (to the trash).
 
 use std::fs::{self, File};
-use std::io::{self, BufReader, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use crate::archive;
 use crate::archive::crc32::{Crc32, checksum};
 use crate::archive::page::{PageError, PageLimits, copy_page};
 use crate::archive::zip::{self, Entry, Method};
 use crate::archive::zipout::{self, Member};
-use crate::archive::{self, sevenz};
 
 /// What a checked upload is.
 #[derive(Debug, PartialEq, Eq)]
@@ -49,9 +49,35 @@ pub fn check(path: &Path, dropped_name: &str) -> Result<Checked, String> {
             check_zip(path, false)?;
             Ok(Checked::Ready(path.to_path_buf()))
         }
-        "cbr" | "rar" => Err("CBR is read from M11 on: convert it to CBZ first".into()),
+        "cbr" | "rar" => {
+            check_rar(path)?;
+            Ok(Checked::Ready(path.to_path_buf()))
+        }
         _ => Err("not a book Koma-1 reads".into()),
     }
+}
+
+/// A CBR read whole in the sandbox, as ingest will: it must hold pages, each
+/// within its limit. It is filed as it is (M11: the file stays the original).
+fn check_rar(path: &Path) -> Result<(), String> {
+    let mut pages = 0usize;
+    crate::sandbox::read(
+        crate::sandbox::Format::Rar,
+        path,
+        false,
+        &crate::sandbox::Limits::default(),
+        |name, _, data| {
+            if archive::is_page_name(name) {
+                pages += 1;
+            }
+            io::copy(data, &mut io::sink()).map(|_| ())
+        },
+    )
+    .map_err(|e| format!("This CBR cannot be read: {e}"))?;
+    if pages == 0 {
+        return Err("no pages in it".into());
+    }
+    Ok(())
 }
 
 /// An archive's index and every page in it, as ingest reads them.
@@ -128,36 +154,26 @@ fn damage(file: &File, e: &Entry) -> String {
 /// within the limits ingest uses.
 fn convert_7z(from: &Path, to: &Path) -> Result<(), String> {
     let limits = PageLimits::default();
-    let want = |m: &sevenz::Member| -> Option<u64> {
-        if m.is_dir || archive::is_hidden(&m.name) {
-            None
-        } else if archive::is_page_name(&m.name) {
-            Some(limits.max_bytes)
-        } else if crate::meta::layer_of(&m.name).is_some() {
-            Some(crate::meta::MAX_META_BYTES)
-        } else {
-            None
-        }
-    };
-    let file = File::open(from).map_err(|e| e.to_string())?;
     let mut out = io::BufWriter::new(File::create(to).map_err(|e| e.to_string())?);
     let mut members: Vec<Member> = Vec::new();
     let mut at = 0u64;
     let mut names = std::collections::HashSet::new();
-    let read = sevenz::read(
-        BufReader::new(file),
-        &sevenz::Limits::default(),
-        want,
-        |m, data| {
-            let mut bytes = Vec::with_capacity(m.size.min(limits.max_bytes) as usize);
+    // Decoded in the sandbox (M11): LZMA is a hostile parser.
+    let read = crate::sandbox::read(
+        crate::sandbox::Format::SevenZ,
+        from,
+        false,
+        &crate::sandbox::Limits::default(),
+        |m_name, m_size, data| {
+            let mut bytes = Vec::with_capacity(m_size.min(limits.max_bytes) as usize);
             data.read_to_end(&mut bytes)?;
-            if bytes.len() as u64 != m.size {
+            if bytes.len() as u64 != m_size {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "a member is not the size it says",
                 ));
             }
-            let name = m.name.trim_start_matches('/').to_owned();
+            let name = m_name.trim_start_matches('/').to_owned();
             if !names.insert(name.to_lowercase()) {
                 return Ok(()); // the same name twice: the first one stays
             }
@@ -270,13 +286,30 @@ mod tests {
     }
 
     #[test]
-    fn cbr_waits_for_m11() {
+    fn a_cbr_is_read_in_the_sandbox_and_filed_as_it_is() {
         let d = dir("cbr");
-        fs::write(d.join("x.part"), b"Rar!").unwrap();
-        assert!(
-            check(&d.join("x.part"), "old.cbr")
-                .unwrap_err()
-                .contains("M11")
+        let page = koma_fixtures::png::page(20, 30, 1);
+        let rar = koma_fixtures::rar::write(
+            &[("01.png", &page), ("ComicInfo.xml", b"<ComicInfo/>")],
+            rars::ArchiveVersion::Rar50,
+            true,
+        );
+        fs::write(d.join("x.part"), &rar).unwrap();
+        assert!(matches!(
+            check(&d.join("x.part"), "Starfall 04.cbr"),
+            Ok(Checked::Ready(p)) if p == d.join("x.part")
+        ));
+        // Cut off: refused, with why.
+        fs::write(d.join("y.part"), &rar[..rar.len() / 2]).unwrap();
+        let why = check(&d.join("y.part"), "Starfall 05.cbr").unwrap_err();
+        assert!(why.contains("This CBR cannot be read"), "{why}");
+        // No pages.
+        let none =
+            koma_fixtures::rar::write(&[("notes.txt", b"hi")], rars::ArchiveVersion::Rar50, false);
+        fs::write(d.join("z.part"), &none).unwrap();
+        assert_eq!(
+            check(&d.join("z.part"), "Starfall 06.cbr").unwrap_err(),
+            "no pages in it"
         );
     }
 }

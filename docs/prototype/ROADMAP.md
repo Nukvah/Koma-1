@@ -262,6 +262,8 @@ Goal: every remaining format, without letting a bad file hurt the server.
 - Continuous fuzzing of every parser; `koma scrub` re-hashes blobs, removes variants of pages no
   longer in the library, and checks the journal against the disk.
 
+Progress: [m11-progress.md](m11-progress.md).
+
 Exit: a corpus of malformed archives crashes no more than its own job.
 
 ### M12 · Sync and offline

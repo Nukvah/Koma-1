@@ -6,7 +6,7 @@ Where it is going: [DIRECTION.md](DIRECTION.md). Contributing: [AGENTS.md](AGENT
 
 **Status: the prototype (M0 to M9) is done, and its UI is rebuilt from the
 ground up (milestone U); what comes next is in [docs/GOALS.md](docs/GOALS.md).** What it does today:
-`koma worker` indexes a library of CBZ, ZIP, CB7 and EPUB files and photo
+`koma worker` indexes a library of CBZ, ZIP, CB7, CBR and EPUB files and photo
 folders into SQLite and keeps it up to date, and `koma serve` shows it in a
 browser, in six colour themes, on a desktop, a tablet or a phone: libraries
 and collections as an endless grid or a sortable table, what was read and

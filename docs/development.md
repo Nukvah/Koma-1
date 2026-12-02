@@ -126,6 +126,43 @@ for (128 MiB; LZMA dictionaries can ask for gigabytes), the total declared size
 (8 GiB) and its ratio to the file's size (1000:1). Each member is cut at its
 own limit while decoding (256 MiB a page, 1 MiB a metadata file), and the
 decoder checks every member's size and CRC. Encrypted archives are rejected.
+It runs in the sandbox, below.
+
+### The sandbox
+
+Formats whose decoders do real work on hostile bytes (7z and RAR; PDF later
+in M11) are read by `koma::sandbox`: the worker runs the binary again as
+`koma decode <format> <file> …` (not a command for people), and the child
+opens its one file, then shuts itself in before it decodes anything:
+
+- rlimits: 1 GiB of address space, 300 s of CPU time (then SIGXCPU), no file
+  writing, no core files;
+- on Linux (x86_64 and aarch64), a seccomp filter allowing reading, writing,
+  memory, futexes, time, `getrandom` and signal returns; every other system
+  call (opening a file, a socket, running a program, signalling another
+  process) fails with EPERM.
+
+It streams the members it was asked for on stdout, each framed with its name
+and size; the parent checks each against its own limits (only wanted names,
+each within its size, 100,000 members and 256 GiB in all), hands it on as it
+comes, and kills the child after 600 s of wall-clock time. A crash, a hang or
+a blow-up fails that book, with why, and nothing else. The child is the
+running `koma`, else `$KOMA_DECODER`, else the `koma` beside the running
+program (tests run from `target/<profile>/deps`).
+
+`koma decode check-walls <any file> 1073741824 10` prints, framed, what the
+child may do: in a working sandbox it cannot open, make, connect or run
+anything. `tests/sandbox.rs` checks this, and that a decoder that hangs or
+asks for too much memory is stopped.
+
+CBR (and `.rar`) books are read with `rars`, pure Rust, RAR 1.3 to 7, read
+only, in the sandbox like 7z: once, front to back (RAR is often solid), every
+page into the blob store; the `.cbr` stays the book's original. A dictionary
+over 512 MiB is refused (RAR 5 can ask for 4 GiB, RAR 7 for more), and
+names that are not Unicode (old RARs) are decoded from the code page they
+were written in. Its extractor says a member's size only after its bytes, so
+the child holds each wanted member (within its limit) until the extractor
+has checked it and moved on. Encrypted archives fail.
 
 Pages are image members (`jpg`, `jpeg`, `png`, `webp`, `gif`, `avif`, `bmp`,
 `jxl`), skipping directories, encrypted members, hidden files and `__MACOSX`.
@@ -279,7 +316,7 @@ only reads it. Its connections plan each statement once (SQLite's query
 planner stability guarantee): otherwise a statement that carries a
 parameter into an ORDER BY or a join is planned again at every call.
 
-- A series is a folder, and each CBZ, ZIP, CB7 or EPUB in it is a book. Books loose in
+- A series is a folder, and each CBZ, ZIP, CB7, CBR or EPUB in it is a book. Books loose in
   the library root group by the series their file name names (see
   [naming.md](naming.md)). Hidden files and symbolic links are skipped.
 - Each book's details (title, number, chapter or volume, authors, genres,
@@ -813,7 +850,7 @@ from the disk, so the plan the browser shows is the one the worker carries out.
 
 - `drops::plan` gives the jobs: a dropped file sent as it is (`File`), or images packed into one archive
   (`Pack`: pages in natural order, metadata files after), each with its place (an existing series, or
-  `[collection/]folder` in the library); and the files refused (CBR until M11, videos outside cosplay
+  `[collection/]folder` in the library); and the files refused (videos outside cosplay
   libraries) and ignored (hidden, `__MACOSX`, `Thumbs.db`, `..`, other files). Folders are read in natural
   order, so the plan does not depend on the order the browser listed them in.
 - Cosplay sets are placed by `drops::where_set` from the folders down to them: the first name that says
@@ -838,8 +875,8 @@ from the disk, so the plan the browser shows is the one the worker carries out.
   finished uploads to the worker as one `upload` change (`{upload, path, name}` each, checked: a safe place
   in the library, an upload of the viewer's for that library), with what failed in the browser.
 - The worker files a drop (`organise`, kind `upload`; `koma::filing`): each upload checked as ingest reads
-  a book (the ZIP index, every page's size and CRC; an EPUB's container), a CB7 rewritten as a stored CBZ
-  first, skipped when a file with the same bytes is in the folder already (sizes, then BLAKE3), numbered
+  a book (the ZIP index, every page's size and CRC; an EPUB's container; a CBR read whole in the
+  sandbox, then filed as it is), a CB7 rewritten as a stored CBZ first, skipped when a file with the same bytes is in the folder already (sizes, then BLAKE3), numbered
   `(2)` on a clash of names, moved in (a rename, or a copy synced to disk across drives), indexed at once
   (`scan::index_now`) and journaled as `add`. Undo sends each added book to the trash. A damaged archive
   says what is wrong: an index that points to the wrong places, a page cut off, or a page whose bytes

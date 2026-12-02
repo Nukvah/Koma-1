@@ -21,6 +21,8 @@ history.
   takeout, the corrections of wave 2F).
 - [m10-progress.md](m10-progress.md): M10 wave by wave: videos in photo
   sets.
+- [m11-progress.md](m11-progress.md): M11 wave by wave: hostile formats
+  in a sandbox, and integrity.
 
 What was left undone, and what comes next, is in [../GOALS.md](../GOALS.md).
 

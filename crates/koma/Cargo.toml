@@ -46,6 +46,9 @@ serde_json = "1"
 # 7z (CB7) in pure Rust; LZMA and LZMA2 only (no encryption, no extra codecs).
 sevenz-rust2 = { version = "0.27", default-features = false }
 tokio = { version = "1.54", features = ["rt", "rt-multi-thread", "net", "signal", "macros", "sync"] }
+# RAR (CBR), in pure Rust; read only, in the sandbox (M11). Legacy (non-Unicode)
+# names decoded with chardetng and encoding_rs.
+rars = { version = "0.13.2", default-features = false, features = ["cjk-names"] }
 
 [features]
 # rav1e's assembly: several times faster AVIF encoding. The Dockerfile builds with it.
@@ -60,3 +63,7 @@ tokio = { version = "1.54", features = ["sync"] }
 
 [lints]
 workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2.191"
+seccompiler = "0.5.0"
