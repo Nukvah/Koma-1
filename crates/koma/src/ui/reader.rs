@@ -382,6 +382,25 @@ fn player() -> Markup {
     }
 }
 
+/// Over a video on the stage (placed on it by the script): the big play
+/// sign while it is paused, a pause sign flashed as it starts, and the
+/// fullscreen button in its corner (touch screens; a double click on a
+/// computer).
+fn video_box() -> Markup {
+    html! {
+        div class="rd-vbox" hidden {
+            span class="rd-vstate" aria-hidden="true" {
+                span class="when-paused" { (icon(Icon::Play)) }
+                span class="when-playing" { (icon(Icon::Pause)) }
+            }
+            button class="rd-vfull" type="button" data-vfull aria-label="Fullscreen" aria-pressed="false" {
+                span class="when-out" { (icon(Icon::Maximize2)) }
+                span class="when-in" { (icon(Icon::Minimize2)) }
+            }
+        }
+    }
+}
+
 /// The tap zones: thirds of the stage, links that turn. The first time a
 /// reader opens they are shown, with what each does.
 fn zones(r: &Reader<'_>) -> Markup {
@@ -612,6 +631,7 @@ pub fn reader(r: &Reader<'_>) -> String {
                 }
             }
             (zones(r))
+            (video_box())
             @if !r.seen {
                 p class="rd-dirnote" {
                     span class="dot" style={ "--c:" (r.library.colour.1) } {}

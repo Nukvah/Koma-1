@@ -64,6 +64,10 @@ pub(crate) fn apply_edits(conn: &Connection, book: i64) -> Result<(), Error> {
                 })
                 .unwrap_or_default();
             for (pos, name) in names.iter().enumerate() {
+                let name = match kind {
+                    "tag" => crate::meta::tag_name(name),
+                    _ => name.clone(),
+                };
                 conn.execute(
                     "INSERT INTO book_terms (book_id, kind, name, pos) VALUES (?1, ?2, ?3, ?4)",
                     params![book, kind, name, pos as i64],

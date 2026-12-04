@@ -14,7 +14,7 @@ pub use crate::archive::size::Size;
 
 pub use rusqlite::Error;
 
-const SCHEMA_VERSION: i64 = 26;
+const SCHEMA_VERSION: i64 = 27;
 
 /// A job claimed this many times without finishing is given up: the worker
 /// died on it each time (crash, out of memory), so it would only die again.
@@ -266,6 +266,17 @@ fn migrate_11_to_12() -> String {
          {LIBRARY_SETTINGS}"
     )
 }
+
+/// Schema 26 to 27: tags for one sex are kept as `female:robot` and
+/// `male:robot`, not `robot ♀` and `robot ♂`; the search index is filled
+/// again by the next scan.
+const MIGRATE_26_TO_27: &str = "UPDATE OR IGNORE book_terms
+    SET name = 'female:' || rtrim(substr(name, 1, length(name) - 1))
+    WHERE kind = 'tag' AND name LIKE '_% ♀';
+UPDATE OR IGNORE book_terms
+    SET name = 'male:' || rtrim(substr(name, 1, length(name) - 1))
+    WHERE kind = 'tag' AND name LIKE '_% ♂';
+DELETE FROM search;";
 
 /// Library settings changed in the UI (`koma serve` queues them in
 /// accounts.db, the worker writes them here).
@@ -939,7 +950,7 @@ impl Catalog {
         match version {
             // From 7 on the catalogue is upgraded in place, one step at a
             // time: remaking page variants is too costly to start over.
-            7..=25 => {
+            7..=26 => {
                 let mut steps = String::new();
                 if version == 7 {
                     steps.push_str(&migrate_7_to_8());
@@ -1036,6 +1047,9 @@ impl Catalog {
                 steps.push_str(CONVERTER);
                 steps.push_str(OPTIMISE);
                 steps.push_str(VIDEOS);
+                if version <= 26 {
+                    steps.push_str(MIGRATE_26_TO_27);
+                }
                 self.conn.execute_batch(&format!(
                     "BEGIN; {steps} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 ))?;
@@ -1142,6 +1156,10 @@ impl Catalog {
                     .zip([&d.authors, &d.publishers, &d.genres, &d.tags])
             {
                 for (pos, name) in names.iter().enumerate() {
+                    let name = match *kind {
+                        "tag" => crate::meta::tag_name(name),
+                        _ => name.clone(),
+                    };
                     insert.execute(params![book_id, kind, name, pos as i64])?;
                 }
             }

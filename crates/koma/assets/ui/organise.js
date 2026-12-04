@@ -122,7 +122,21 @@ const MIXED = '\u0001mixed';
 const changes = document.querySelector('form[data-changes]');
 if (changes) {
   const names = (v) => v.split(',').map((s) => s.trim()).filter(Boolean);
+  // Tags for one sex are kept as female:robot and male:robot (typed so,
+  // or as robot♀ / robot♂), and shown as robot♀️ and robot♂️.
+  const SIGN = { female: '\u2640\uFE0F', male: '\u2642\uFE0F' };
+  const sexed = (n) => {
+    let m = /^(female|male):\s*(.+)$/i.exec(n);
+    if (m) return [m[2], m[1].toLowerCase()];
+    m = /^(.+?)\s*([\u2640\u2642])\uFE0F?$/.exec(n);
+    if (m) return [m[1], m[2] === '\u2640' ? 'female' : 'male'];
+    return [n, ''];
+  };
+  const kept = (n) => { const [t, s] = sexed(n); return s ? s + ':' + t : n; };
+  const label = (n) => { const [t, s] = sexed(n); return s ? t + SIGN[s] : n; };
   for (const input of changes.querySelectorAll('input[data-chips]')) {
+    const tags = input.name === 'tags';
+    const show = tags ? label : (n) => n;
     const box = document.createElement('div');
     box.className = 'fl-chips';
     const add = document.createElement('input');
@@ -136,11 +150,11 @@ if (changes) {
       for (const n of names(input.value)) {
         const chip = document.createElement('span');
         chip.className = 'chip';
-        chip.textContent = n;
+        chip.textContent = show(n);
         const x = document.createElement('button');
         x.type = 'button';
         x.textContent = '✕';
-        x.setAttribute('aria-label', 'Remove ' + n);
+        x.setAttribute('aria-label', 'Remove ' + show(n));
         x.addEventListener('click', () => {
           input.value = names(input.value).filter((m) => m !== n).join(', ');
           paint();
@@ -153,7 +167,7 @@ if (changes) {
       box.append(add);
     };
     const take = () => {
-      const more = names(add.value);
+      const more = names(add.value).map(tags ? kept : (n) => n);
       if (!more.length) return;
       const now = names(input.value);
       for (const m of more) if (!now.includes(m)) now.push(m);

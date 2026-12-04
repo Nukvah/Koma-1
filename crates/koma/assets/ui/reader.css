@@ -71,7 +71,9 @@
 .fit-w .rd-stage.two img { width: 50%; }
 .fit-h .rd-stage img { height: 100%; max-width: none; max-height: none; width: auto; }
 .zoom .rd-stage { cursor: grab; }
-.zoom .rd-stage img { max-width: none; max-height: none; }
+.zoom .rd-stage img { max-width: none; max-height: none; height: auto; }
+/* Two fingers on the page pinch the reader's own zoom, not the browser's. */
+.rd:not(.in-strip) :is(.rd-stage, .rd-zones) { touch-action: pan-x pan-y; }
 /* The strip: one column that scrolls, under the bars. */
 .in-strip .rd-stage {
   top: 0;
@@ -942,6 +944,64 @@
 .rd-keys .vk { display: none; }
 .vid .rd-keys .vk { display: inline; }
 .vid .rd-keys > :nth-child(n+3):nth-child(-n+6) { display: none; }
+/* Over the video, placed on it by the script: the play sign while it is
+ * paused, a pause sign that fades as a tap starts it; the fullscreen
+ * button in its bottom corner. Only the button takes taps. */
+.rd-vbox { position: fixed; z-index: 2; pointer-events: none; }
+.rd-vstate {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 76px;
+  height: 76px;
+  margin: -38px 0 0 -38px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(10, 11, 14, .55);
+  color: #fff;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  transition: opacity .15s, transform .15s;
+}
+.rd-vstate .i { width: 32px; height: 32px; fill: currentColor; }
+.rd-vstate .when-playing,
+.playing .rd-vstate .when-paused { display: none; }
+.playing .rd-vstate .when-playing { display: contents; }
+.playing .rd-vstate:not(.flash),
+.wait .rd-vstate:not(.flash) { opacity: 0; transform: scale(.85); }
+.rd-vstate.flash { animation: rd-flash .6s ease-out forwards; }
+@keyframes rd-flash {
+  from { opacity: 1; transform: scale(1); }
+  to { opacity: 0; transform: scale(1.25); }
+}
+.rd-vfull {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  width: var(--touch);
+  height: var(--touch);
+  border: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(10, 11, 14, .5);
+  color: #fff;
+  cursor: pointer;
+  pointer-events: auto;
+  opacity: .85;
+  transition: opacity .15s;
+}
+.rd-vfull:hover { opacity: 1; }
+.rd-vfull .i { width: 20px; height: 20px; }
+.rd-vfull .when-in,
+.rd-vfull[aria-pressed="true"] .when-out { display: none; }
+.rd-vfull[aria-pressed="true"] .when-in { display: contents; }
+.in-strip .rd-vbox,
+.hint .rd-vbox { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .rd-vstate.flash { animation-duration: .01s; }
+}
 .rd-vfail { margin: auto; padding: 18px 22px; border-radius: 18px; background: var(--raised); text-align: center; max-width: 420px; }
 .rd-vfail a { color: var(--accent); font-weight: 600; }
 
