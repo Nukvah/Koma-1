@@ -5,9 +5,10 @@
 // - Near the end, the next chunk (the pager's next link) is fetched and its
 //   covers appended; the pager is swapped for the new one.
 // - The camera: a cover far from view keeps only its box, at the height
-//   every tile has (measured once), and its contents wait in memory; the
-//   page stays as light however far the library goes. Covers are cached
-//   for good, so coming back costs no network.
+//   every tile has (measured once), and its contents wait in memory as they
+//   are (the elements, not their HTML, so a picture comes back loaded and
+//   decoded, not as a new lazy one showing only its colour); the page stays
+//   as light however far the library goes.
 // - The URL follows the chunk at the top of the view once scrolling stops,
 //   so reload and back come back there.
 
@@ -23,14 +24,15 @@ if (grid && 'IntersectionObserver' in window) {
     for (const { target: c, isIntersecting: near } of es) {
       if (near) {
         if (away.has(c)) {
-          c.innerHTML = away.get(c);
+          c.append(away.get(c));
           away.delete(c);
           c.style.height = '';
         }
       } else if (!away.has(c)) {
         height ||= grid.firstElementChild.offsetHeight;
-        away.set(c, c.innerHTML);
-        c.textContent = '';
+        const kept = document.createDocumentFragment();
+        kept.append(...c.childNodes);
+        away.set(c, kept);
         c.style.height = height + 'px';
       }
     }

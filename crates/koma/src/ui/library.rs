@@ -894,11 +894,27 @@ pub(crate) fn shade(id: i64) -> &'static str {
 /// ([`crate::copies::cover_src`]). In a `<picture>`, as the cards' styles
 /// expect.
 pub(crate) fn picture(c: &Cover) -> Markup {
+    picture_with(c, false)
+}
+
+/// Covers a grid loads at once, before the page is drawn: about the first
+/// screen of it. The rest are lazy, so a large library does not fetch
+/// hundreds of covers on opening.
+pub(crate) const EAGER_COVERS: usize = 18;
+
+/// [`picture`], loaded at once if `eager` (a cover on the first screen):
+/// lazy pictures are fetched and decoded only after the page is drawn, so
+/// for a moment the card shows only its colour.
+pub(crate) fn picture_with(c: &Cover, eager: bool) -> Markup {
     let src = crate::copies::cover_src(c);
     html! {
         picture {
             (avif_source(&src))
-            img src=(src.url) alt="" loading="lazy" decoding="async";
+            @if eager {
+                img src=(src.url) alt="" fetchpriority="high";
+            } @else {
+                img src=(src.url) alt="" loading="lazy" decoding="async";
+            }
         }
     }
 }
@@ -965,13 +981,13 @@ fn tag(r: Reading) -> Markup {
     }
 }
 
-fn series_tile(e: &Entry, words: crate::libraries::Words, flat: bool) -> Markup {
+fn series_tile(e: &Entry, words: crate::libraries::Words, flat: bool, eager: bool) -> Markup {
     let done = e.reading == Reading::Done;
     html! {
         a class="tile" href={ "/s/" (e.id) } {
             span class=(if done { "cover done" } else { "cover" }) style={ "--c:" (tint(e.cover.as_ref(), e.id)) } {
                 span class="cover-name" aria-hidden="true" { (e.name) }
-                @if let Some(c) = &e.cover { (picture(c)) }
+                @if let Some(c) = &e.cover { (picture_with(c, eager)) }
                 (tag(e.reading))
                 span class="strip" style={ "--p:" (e.reading.strip()) } {}
             }
@@ -989,13 +1005,13 @@ fn series_tile(e: &Entry, words: crate::libraries::Words, flat: bool) -> Markup 
 }
 
 /// A cosplay set: a portrait cover with its variants and photos on it.
-fn set_tile(e: &Entry, words: crate::libraries::Words, flat: bool) -> Markup {
+fn set_tile(e: &Entry, words: crate::libraries::Words, flat: bool, eager: bool) -> Markup {
     let done = e.reading == Reading::Done;
     html! {
         a class="tile" href={ "/s/" (e.id) } {
             span class=(if done { "cover done" } else { "cover" }) style={ "--c:" (tint(e.cover.as_ref(), e.id)) } {
                 span class="cover-name" aria-hidden="true" { (e.name) }
-                @if let Some(c) = &e.cover { (picture(c)) }
+                @if let Some(c) = &e.cover { (picture_with(c, eager)) }
                 @if matches!(e.reading, Reading::Unread { new: true }) { span class="set-new" aria-label="New" {} }
                 span class="set-count" {
                     @if e.books > 1 { (plural(e.books, words.book)) " · " }
@@ -1136,6 +1152,7 @@ fn collection_tile(
     series: i64,
     books: i64,
     cover: Option<&Cover>,
+    eager: bool,
 ) -> Markup {
     let w = library.kind.words();
     let url = format!("{}?c={}", library.url(), encode_path_part(name));
@@ -1147,7 +1164,7 @@ fn collection_tile(
                 span class="stack-mid" style={ "--c:" (shade(id + 1)) } {}
                 span class="cover" style={ "--c:" (tint(cover, id)) } {
                     span class="cover-name" aria-hidden="true" { (name) }
-                    @if let Some(c) = cover { (picture(c)) }
+                    @if let Some(c) = cover { (picture_with(c, eager)) }
                     span class="tag quiet stack-count" { (plural(series, w.series)) }
                 }
             }
@@ -1346,12 +1363,13 @@ fn grid(s: &Shelf<'_>) -> Markup {
     let flat = (!s.ask.stacks() || cosplay) && s.ask.collection.is_none();
     html! {
         div class=(if cosplay { "covers sets" } else { "covers" }) data-scroll {
-            @for t in s.tiles {
+            @for (i, t) in s.tiles.iter().enumerate() {
+                @let eager = i < EAGER_COVERS;
                 @match t {
-                    Tile::Series(e) if cosplay => { (set_tile(e, w, flat)) }
-                    Tile::Series(e) => { (series_tile(e, w, flat)) }
+                    Tile::Series(e) if cosplay => { (set_tile(e, w, flat, eager)) }
+                    Tile::Series(e) => { (series_tile(e, w, flat, eager)) }
                     Tile::Collection { name, series, books, cover } => {
-                        (collection_tile(s.library, name, *series, *books, cover.as_ref()))
+                        (collection_tile(s.library, name, *series, *books, cover.as_ref(), eager))
                     }
                 }
             }
@@ -1549,7 +1567,7 @@ pub fn recent(me: &Viewer, libraries: &[Library], read: &[Entry], added: &[Entry
                     p class="dim" { (empty) }
                 } @else {
                     div class="covers" {
-                        @for e in entries { (series_tile(e, words, true)) }
+                        @for (i, e) in entries.iter().enumerate() { (series_tile(e, words, true, i < EAGER_COVERS)) }
                     }
                 }
             }
@@ -1810,6 +1828,41 @@ mod tests {
         assert!(p.contains("Indexing <b>Comics</b> · 3 books"), "{p}");
         assert!(p.contains(assets::library_js_url()), "{p}");
         assert!(p.contains("data-scroll"), "{p}");
+    }
+
+    #[test]
+    fn the_first_screen_of_covers_loads_at_once() {
+        let tiles: Vec<Tile> = (1..=EAGER_COVERS as i64 + 4)
+            .map(|id| {
+                let mut e = entry(id, "Starfall", Reading::Unread { new: false });
+                e.cover = Some(Cover {
+                    hash: blake3::hash(&id.to_le_bytes()),
+                    format: "webp".into(),
+                    copy: Some(crate::copies::CopyRef::New {
+                        kind: crate::copies::Kind::Cover,
+                        width: 600,
+                        version: crate::copies::VERSION,
+                    }),
+                    colour: None,
+                });
+                Tile::Series(e)
+            })
+            .collect();
+        let p = render(&Ask::default(), &tiles);
+        // Each offers its AVIF, then its JPEG.
+        assert_eq!(
+            p.matches("<source type=\"image/avif\"").count(),
+            tiles.len(),
+            "{p}"
+        );
+        assert_eq!(
+            p.matches("fetchpriority=\"high\"").count(),
+            EAGER_COVERS,
+            "{p}"
+        );
+        assert_eq!(p.matches("loading=\"lazy\"").count(), 4, "{p}");
+        // The eager ones come first.
+        assert!(p.find("fetchpriority").unwrap() < p.find("loading=\"lazy\"").unwrap());
     }
 
     #[test]

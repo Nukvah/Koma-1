@@ -1056,6 +1056,11 @@ other way round, `aria-sort` says which). Each cover is the cover copy
 book (or the page its metadata names); else its screen copy, or the page
 itself if it needs none; until its copies are made after the upgrade to
 schema 27, the old 720 JPEG copy. Covers are looked up only for the cards on the page.
+The first `EAGER_COVERS` (18, about a screen) of each chunk load at once,
+with high priority; the rest are lazy, so that a card does not show only
+its colour while the first screen's pictures are fetched after the page
+is drawn. The script's camera hides cards far from view by setting their
+elements aside, not their HTML, so a cover comes back already decoded.
 
 The shelf is paged in SQL: `series.collection` is a generated column
 (schema 10) and `series_shelf (library, collection, name)` and
