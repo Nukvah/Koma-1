@@ -119,8 +119,9 @@ pixel.
   (`<hash>.<width>.v<n>.<ext>`) in batches of a few thousand, idle first,
   logging what it freed. The Storage page shows "old page copies" until
   they are gone.
-- `koma scrub` learns the new names and treats any old-style copy as
-  unneeded.
+- `koma scrub` learns the new names and treats an old-style copy as
+  unneeded once its page has none listed (while listed, it may still be
+  shown as a cover).
 - Old copies are deleted only after the new cover and thumbnail of their
   page exist, so the library never shows blank while the worker catches up.
 
@@ -166,7 +167,7 @@ choice, instead of a pull request a wave).
 | 1 | Skipped: the broken covers were not reproduced (AVIF covers at 8, 10 and 12 bits, 50 MP, were served and drawn), and the owner saw them come back after a refresh. To look at again if seen after the rework |
 | 2 | Done. `jpegli_set_distance` cannot be bound without `unsafe` (the crate keeps its `cinfo` private), so qualities are whole numbers, mapped as above |
 | 3 | Done. Also: copies of a page made with another `VERSION` have their files removed when it is made again; a page too small for any copy is recorded without being read; covers show the old 720 JPEG until their page's new copies are made. The Settings select already reads "Screen copies of large pages" (2560 or 3200), ahead of wave 5's approval |
-| 4 | To do |
+| 4 | Done. Old copies are removed only once their page's copies are made without an error (a page whose copies fail keeps showing its old ones). Schema 28 keeps the old copies' lengths for the Storage page ("Old page copies", until none is left; those listed by a catalogue already at 27 count at 0 bytes). `koma scrub` and the worker's sweep remove unlisted old-style files and copies of another version |
 | 5 | To do: the screen is to be approved by the owner |
 | 6 | To do |
 

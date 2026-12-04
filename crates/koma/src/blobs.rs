@@ -150,19 +150,6 @@ impl BlobStore {
         Ok(hash)
     }
 
-    /// Moves a finished temp file to a variant's place (same name, same
-    /// settings, same bytes: one already there is kept).
-    pub fn commit_variant(
-        &self,
-        temp: &Path,
-        hash: &blake3::Hash,
-        width: u32,
-        version: i64,
-        format: &str,
-    ) -> io::Result<PathBuf> {
-        self.commit(temp, hash, &variant_suffix(width, version, format))
-    }
-
     /// Removes leftovers of an interrupted scan.
     pub fn clean_temp(&self) -> io::Result<()> {
         match fs::remove_dir_all(self.root.join("tmp")) {
@@ -174,15 +161,20 @@ impl BlobStore {
 
 impl BlobStore {
     /// Removes every blob not needed: a blob itself (`<hash>.<ext>`) unless
-    /// its hash is in `own`, a variant (`<hash>.<width>.v<n>.<format>`)
-    /// unless its page's hash is in `made`. The temporary folder, and names
-    /// that are not a hash, are left. Returns how many files went, and their
-    /// bytes.
+    /// its hash is in `own`; a page copy (`<hash>.<kind>.<width>.c<n>.jpg`)
+    /// unless it is of this [`crate::copies::VERSION`] and its page's hash
+    /// is in `made`; a copy of the chain before schema 27
+    /// (`<hash>.<width>.v<n>.<format>`) unless its page's hash is in `old`,
+    /// the pages whose old copies are still listed. The temporary folder,
+    /// and names that are not a hash, are left. Returns how many files went,
+    /// and their bytes.
     pub fn sweep(
         &self,
         own: &HashSet<[u8; 32]>,
         made: &HashSet<[u8; 32]>,
+        old: &HashSet<[u8; 32]>,
     ) -> io::Result<(usize, u64)> {
+        let current = format!("c{}", crate::copies::VERSION);
         let (mut files, mut bytes) = (0, 0);
         let dirs = match fs::read_dir(&self.root) {
             Ok(d) => d,
@@ -204,8 +196,16 @@ impl BlobStore {
                 else {
                     continue;
                 };
-                let keep = if rest.contains('.') { made } else { own };
-                if keep.contains(hash.as_bytes()) {
+                let parts: Vec<&str> = rest.split('.').collect();
+                let keep = match parts.as_slice() {
+                    [_] => own.contains(hash.as_bytes()),
+                    [_, _, v, "jpg"] if v.starts_with('c') => {
+                        *v == current && made.contains(hash.as_bytes())
+                    }
+                    [_, v, _] if v.starts_with('v') => old.contains(hash.as_bytes()),
+                    _ => made.contains(hash.as_bytes()),
+                };
+                if keep {
                     continue;
                 }
                 let len = f.metadata().map_or(0, |m| m.len());
@@ -283,7 +283,11 @@ pub fn free_unused(data: &Path, catalog: &crate::catalog::Catalog) {
         .forget_unused_copies()
         .map_err(|e| e.to_string())
         .and_then(|()| catalog.used_hashes().map_err(|e| e.to_string()))
-        .map(|(mut own, made)| {
+        .and_then(|(own, made)| {
+            let old = catalog.pages_with_old_copies().map_err(|e| e.to_string())?;
+            Ok((own, made, old))
+        })
+        .map(|(mut own, made, old)| {
             // A takeout that can still be downloaded keeps its books' bytes,
             // even if they were erased since.
             if let Ok(Some(a)) =
@@ -296,11 +300,11 @@ pub fn free_unused(data: &Path, catalog: &crate::catalog::Catalog) {
                     }
                 }
             }
-            (own, made)
+            (own, made, old)
         })
-        .and_then(|(own, made)| {
+        .and_then(|(own, made, old)| {
             BlobStore::new(data)
-                .sweep(&own, &made)
+                .sweep(&own, &made, &old)
                 .map_err(|e| e.to_string())
         });
     match swept {

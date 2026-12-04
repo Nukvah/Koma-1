@@ -160,7 +160,7 @@ fn schema_7_is_upgraded_in_place() {
     let version: i64 = conn
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 27);
+    assert_eq!(version, 28);
     let old: (i64, i64, String) = conn
         .query_row("SELECT width, version, format FROM old_copies", [], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?))

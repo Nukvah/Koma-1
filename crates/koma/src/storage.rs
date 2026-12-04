@@ -64,6 +64,10 @@ pub struct Storage {
     pub disk: Option<(u64, u64)>,
     pub books: u64,
     pub copies: u64,
+    /// Page copies of the chain before schema 27 not removed yet, and
+    /// their bytes (as far as known): the worker removes them as pages get
+    /// their new ones.
+    pub old_copies: (i64, u64),
     pub kept: (i64, u64),
     /// Things in the trash, and their bytes.
     pub trash: (i64, u64),
@@ -316,6 +320,7 @@ async fn storage(state: &AppState, me: &Viewer, all: bool) -> Result<Storage, Fa
                 disk: None,
                 books: c.stored_bytes()?,
                 copies: c.one("SELECT SUM(length) FROM copies")?,
+                old_copies: c.old_copies_left()?,
                 kept: c.kept_totals()?,
                 trash: c.conn.query_row(
                     "SELECT count(*), COALESCE(SUM(size), 0) FROM trash",

@@ -11,13 +11,13 @@ use std::path::Path;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 pub use crate::archive::size::Size;
-pub use copies::CopyTask;
+pub use copies::{CopyTask, OldCopy};
 
 mod copies;
 
 pub use rusqlite::Error;
 
-const SCHEMA_VERSION: i64 = 27;
+const SCHEMA_VERSION: i64 = 28;
 
 /// A job claimed this many times without finishing is given up: the worker
 /// died on it each time (crash, out of memory), so it would only die again.
@@ -998,6 +998,10 @@ impl Catalog {
                 ))?;
                 Ok(())
             }
+            27 => self.conn.execute_batch(&format!(
+                "BEGIN; {} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;",
+                copies::MIGRATE_27_TO_28
+            )),
             0..SCHEMA_VERSION => {
                 // Before 7, nothing was kept that a scan cannot rebuild.
                 let drop = if version > 0 { DROP_OLD } else { "" };

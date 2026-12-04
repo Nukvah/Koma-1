@@ -285,7 +285,7 @@ cannot be shown (`koma::copies`; the plan and the measurements are in
   (`variant_failures`), or at once from Jobs' "Try failed pages again";
   Jobs shows how many are made, waiting and failed.
 - Copies belong to page content, not to books: `copies` and `copy_pages`
-  (catalogue schema 27) are keyed by the page's hash, so a page in two
+  (catalogue schema 27; 28 adds `old_copies.length`) are keyed by the page's hash, so a page in two
   books, or a book moved, is not redone. Their bytes are blobs next to the
   page, `<data>/blobs/ab/<hash>.<kind>.<width>.c<version>.jpg`, served at
   `/p/<hash>.<kind>.<width>.c<version>.jpg` (`copies::url`). Copies of a
@@ -305,12 +305,21 @@ cannot be shown (`koma::copies`; the plan and the measurements are in
   every copy's file name and URL. Raising it makes the worker redo every
   page, at new URLs: copies cached for a year under the old URLs are never
   wrong, only old. A page's files of an older version are removed when it
-  is made again.
+  is made again, and by the sweep.
 - The chain before schema 27 (`variants`, M5 and M9: 720, 1080 and 1440
   wide, in JPEG, WebP and AVIF) is gone. The upgrade lists its copies in
-  `old_copies`; until a book's cover page has its new copies, its card shows
-  the old 720 JPEG (`Catalog::book_cover`), served at its old URL while
-  listed. Their files are removed in the background (wave 4 of the plan).
+  `old_copies` (with their lengths from schema 28); until a book's cover
+  page has its new copies, its card shows the old 720 JPEG
+  (`Catalog::book_cover`), served at its old URL while listed. Once the
+  queue is empty, the worker removes the old copies of every page made
+  with this version without an error (`copies::remove_old`): 2,000 at a
+  time, rows first (no longer served), then files, logging what it freed.
+  A page whose copies failed keeps its old ones. Storage shows "Old page
+  copies" until none is left.
+- The sweep (`BlobStore::sweep`, at the worker's start, after an erase,
+  and in `koma scrub`) keeps a page copy only if it is of this version and
+  its page is in a book, and an old-style one only while its page still
+  has old copies listed: files left by a kill, or by an older Koma-1, go.
 - The book converter (M9 wave 3, `convert.rs`) is described in
   [prototype/m9-progress.md](prototype/m9-progress.md#the-converter-as-built);
   its estimates and the Storage page (wave 4, `estimate.rs`, `storage.rs`,

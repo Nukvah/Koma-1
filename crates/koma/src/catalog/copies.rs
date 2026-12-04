@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS old_copies (
     width     INTEGER NOT NULL,
     version   INTEGER NOT NULL,
     format    TEXT NOT NULL,
+    length    INTEGER,                -- its bytes (NULL: listed by schema 27, which kept none)
     PRIMARY KEY (hash, width, format)
 ) WITHOUT ROWID;";
 
@@ -40,12 +41,16 @@ CREATE TABLE IF NOT EXISTS old_copies (
 /// for removal and their tables dropped; libraries get their screen copy
 /// setting. Every page gets its new copies on the worker's next pass.
 pub(super) const MIGRATE_26_TO_27: &str =
-    "INSERT OR IGNORE INTO old_copies (hash, width, version, format)
-  SELECT v.hash, v.width, p.version, v.format FROM variants v
+    "INSERT OR IGNORE INTO old_copies (hash, width, version, format, length)
+  SELECT v.hash, v.width, p.version, v.format, v.length FROM variants v
   JOIN variant_pages p ON p.hash = v.hash;
 DROP TABLE variants;
 DROP TABLE variant_pages;
 DELETE FROM variant_failures;";
+
+/// Schema 27 to 28: the old copies' lengths, for the Storage page. Those
+/// listed by 27 have none.
+pub(super) const MIGRATE_27_TO_28: &str = "ALTER TABLE old_copies ADD COLUMN length INTEGER;";
 
 /// Libraries' screen copy setting, for a new catalogue and an old one.
 pub(super) const LIBRARY_SCREEN: &str =
@@ -81,6 +86,16 @@ fn needing(screen_changed: bool) -> String {
            AND (c.hash IS NULL OR c.version <> ?1
                 OR (c.error IS NULL AND ((c.cover = 0 AND {IS_COVER}){screen})))"
     )
+}
+
+/// A copy of the chain before schema 27 (`old_copies`), named
+/// `<hash>.<width>.v<version>.<format>`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OldCopy {
+    pub hash: blake3::Hash,
+    pub width: u32,
+    pub version: i64,
+    pub format: String,
 }
 
 /// A page whose copies are to be made: where it is, its size if known, what
@@ -429,7 +444,68 @@ impl Catalog {
         self.conn.execute_batch(
             "DELETE FROM copies WHERE hash NOT IN (SELECT hash FROM pages);
              DELETE FROM copy_pages WHERE hash NOT IN (SELECT hash FROM pages);
+             DELETE FROM old_copies WHERE hash NOT IN (SELECT hash FROM pages);
              DELETE FROM variant_failures WHERE hash NOT IN (SELECT hash FROM pages);",
         )
+    }
+
+    /// Up to `limit` old copies no longer needed: their page has its copies
+    /// made with `version`, without an error (so its cover and thumbnail,
+    /// where it has any, exist). A page whose copies failed keeps its old
+    /// ones, still shown in their place.
+    pub fn old_copies_done(&self, version: i64, limit: usize) -> Result<Vec<OldCopy>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT o.hash, o.width, o.version, o.format FROM old_copies o
+             JOIN copy_pages c ON c.hash = o.hash AND c.version = ?1 AND c.error IS NULL
+             LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![version, limit as i64], |r| {
+            Ok(OldCopy {
+                hash: hash_from_row(r, 0)?,
+                width: r.get(1)?,
+                version: r.get(2)?,
+                format: r.get(3)?,
+            })
+        })?;
+        rows.collect()
+    }
+
+    /// Forgets old copies, before their files are removed: from then on
+    /// they are not served.
+    pub fn forget_old_copies(&mut self, copies: &[OldCopy]) -> Result<(), Error> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut delete = tx.prepare_cached(
+                "DELETE FROM old_copies WHERE hash = ?1 AND width = ?2 AND format = ?3",
+            )?;
+            for c in copies {
+                delete.execute(params![c.hash.as_bytes(), c.width, c.format])?;
+            }
+        }
+        tx.commit()
+    }
+
+    /// The old copies not removed yet: how many, and their bytes (of those
+    /// whose length is known).
+    pub fn old_copies_left(&self) -> Result<(i64, u64), Error> {
+        self.conn.query_row(
+            "SELECT count(*), COALESCE(SUM(length), 0) FROM old_copies",
+            [],
+            |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u64)),
+        )
+    }
+
+    /// The pages with old copies not removed yet, whose old-style files
+    /// are kept ([`crate::blobs::BlobStore::sweep`]).
+    pub fn pages_with_old_copies(&self) -> Result<super::Hashes, Error> {
+        let mut stmt = self.conn.prepare("SELECT DISTINCT hash FROM old_copies")?;
+        let rows = stmt.query_map([], |r| r.get::<_, Vec<u8>>(0))?;
+        let mut out = super::Hashes::new();
+        for h in rows {
+            if let Ok(h) = <[u8; 32]>::try_from(h?.as_slice()) {
+                out.insert(h);
+            }
+        }
+        Ok(out)
     }
 }

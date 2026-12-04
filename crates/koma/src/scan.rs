@@ -511,6 +511,9 @@ pub fn run_jobs(
             // that have none yet (new books, and every cover the first time
             // after schema 22).
             crate::colour::fill(library, &blobs, catalog, should_stop)?;
+            // The old chain's copies of pages that have their new ones
+            // (catalogue schema 27), in batches.
+            crate::copies::remove_old(&blobs, catalog, should_stop)?;
             // Then books waiting to be converted, one at a time: each one's
             // page copies are made before the next.
             match crate::convert::step(library, data, catalog, should_stop)? {

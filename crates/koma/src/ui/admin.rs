@@ -1145,14 +1145,20 @@ fn share(bytes: u64) -> String {
 
 pub fn storage(s: &crate::storage::Storage, all: bool, done: Option<Markup>) -> Markup {
     let now = crate::accounts::now();
-    let total = s.books + s.copies + s.kept.1 + s.trash.1 + s.catalogue;
-    let parts = [
+    let total = s.books + s.copies + s.old_copies.1 + s.kept.1 + s.trash.1 + s.catalogue;
+    let mut parts = vec![
         ("Books", s.books, "var(--accent)"),
         ("Page copies", s.copies, "var(--ok)"),
+    ];
+    // Shown until the worker has removed them all.
+    if s.old_copies.0 > 0 {
+        parts.push(("Old page copies", s.old_copies.1, "var(--line)"));
+    }
+    parts.extend([
         ("Kept originals", s.kept.1, "var(--warn)"),
         ("Trash", s.trash.1, "var(--danger)"),
         ("Catalogue", s.catalogue, "var(--dim)"),
-    ];
+    ]);
     let saved = s.converted.1.saturating_sub(s.converted.2);
     let left = |at: i64| (at + s.days * 86_400 - now).div_euclid(86_400).max(0);
     html! {
@@ -1167,11 +1173,17 @@ pub fn storage(s: &crate::storage::Storage, all: bool, done: Option<Markup>) -> 
             div class="sg-stack" role="img" aria-label={
                 @for (i, (name, bytes, _)) in parts.iter().enumerate() { @if i > 0 { ", " } (name) " " (human_size(*bytes)) }
             } {
-                @for (_, bytes, colour) in parts { @if bytes > 0 { i style={ (share(bytes)) ";background:" (colour) } {} } }
+                @for (_, bytes, colour) in &parts { @if *bytes > 0 { i style={ (share(*bytes)) ";background:" (colour) } {} } }
             }
             div class="sg-legend" {
-                @for (name, bytes, colour) in parts {
-                    span { s style={ "background:" (colour) } {} (name) " " b { (human_size(bytes)) } }
+                @for (name, bytes, colour) in &parts {
+                    span { s style={ "background:" (colour) } {} (name) " " b { (human_size(*bytes)) } }
+                }
+            }
+            @if s.old_copies.0 > 0 {
+                p class="dim small" {
+                    (plural(s.old_copies.0, ("old page copy", "old page copies")))
+                    " from before this version: removed in the background as their pages get new ones."
                 }
             }
         }

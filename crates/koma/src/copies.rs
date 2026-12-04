@@ -636,6 +636,57 @@ pub fn run_job(
     ))
 }
 
+/// Old copies removed at a time ([`remove_old`]): one transaction and a
+/// few thousand file removals, so a stop is never long in coming.
+pub const OLD_BATCH: usize = 2000;
+
+/// Removes the copies of the chain before schema 27 whose page has its new
+/// ones ([`Catalog::old_copies_done`]), [`OLD_BATCH`] at a time until none
+/// is left or `should_stop` says so (checked between batches). Each batch
+/// is forgotten first, so that it is no longer served, then its files are
+/// removed; a file left by a kill in between goes with the next sweep
+/// ([`crate::blobs::free_unused`]). Returns the files removed and their
+/// bytes.
+pub fn remove_old(
+    blobs: &BlobStore,
+    catalog: &mut Catalog,
+    should_stop: &dyn Fn() -> bool,
+) -> Result<(usize, u64), catalog::Error> {
+    let (mut files, mut bytes) = (0, 0);
+    while !should_stop() {
+        let batch = catalog.old_copies_done(VERSION, OLD_BATCH)?;
+        if batch.is_empty() {
+            break;
+        }
+        catalog.forget_old_copies(&batch)?;
+        for c in &batch {
+            let path = blobs.variant_path(&c.hash, c.width, c.version, &c.format);
+            let len = fs::metadata(&path).map_or(0, |m| m.len());
+            match fs::remove_file(&path) {
+                Ok(()) => {
+                    files += 1;
+                    bytes += len;
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => log::error(
+                    "copies: could not remove an old copy",
+                    &[
+                        ("path", &path.display().to_string()),
+                        ("error", &e.to_string()),
+                    ],
+                ),
+            }
+        }
+    }
+    if files > 0 {
+        log::info(
+            "copies: old copies removed",
+            &[("files", &files.to_string()), ("bytes", &bytes.to_string())],
+        );
+    }
+    Ok((files, bytes))
+}
+
 /// Makes pages whose copies failed wanted again: on a schedule (after 1,
 /// 2, 4 and 8 days), and every one when the admin asked (Jobs, “Try failed
 /// pages again”, since the worker last looked). Returns how many.

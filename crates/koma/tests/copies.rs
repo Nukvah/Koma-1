@@ -365,6 +365,134 @@ fn covers_show_the_old_copies_until_the_new_ones_are_made() {
     let _ = fs::remove_dir_all(&root);
 }
 
+/// The covers of every present book, and the catalogue taken back to
+/// schema 26 with an old 720 JPEG copy of each, then upgraded.
+fn upgraded_from_26(lib: &Path, data: &Path) -> (Catalog, Vec<blake3::Hash>) {
+    let mut catalog = Catalog::open(&db(data)).unwrap();
+    scan(lib, data, &mut catalog).unwrap();
+    let mut covers = Vec::new();
+    for s in catalog.series().unwrap() {
+        for b in catalog.books(s.id).unwrap() {
+            covers.push(catalog.book_cover(b.id).unwrap().unwrap().hash);
+        }
+    }
+    covers.sort_by_key(|h| *h.as_bytes());
+    covers.dedup();
+    drop(catalog);
+    back_to_schema_26(data, &covers);
+    (Catalog::open(&db(data)).unwrap(), covers)
+}
+
+#[test]
+fn old_copies_go_once_their_pages_have_new_ones() {
+    let root = temp_root("old-gone");
+    let lib = library(&root);
+    let data = root.join("data");
+    let (mut catalog, covers) = upgraded_from_26(&lib, &data);
+    assert_eq!(covers.len(), 3);
+    let blobs = BlobStore::new(&data);
+    let old = |hash: &blake3::Hash| blobs.variant_path(hash, 720, 5, "jpg");
+    // Listed with their lengths, for the Storage page.
+    assert_eq!(catalog.old_copies_left().unwrap(), (3, 3000));
+
+    // One page could not be made (as if its decoder failed): it keeps its
+    // old copy, still shown in its place. The others' go.
+    let failed = covers[0];
+    catalog
+        .store_copies(
+            &failed,
+            VERSION,
+            (Screen::default(), true),
+            &[],
+            Some("cannot decode"),
+        )
+        .unwrap();
+    let report = scan(&lib, &data, &mut catalog).unwrap();
+    assert_eq!(report.variant_pages, 4);
+    assert_eq!(catalog.old_copies_left().unwrap(), (1, 1000));
+    assert!(old(&failed).exists());
+    assert!(catalog.has_old_copy(&failed, 720, 5, "jpg").unwrap());
+    for hash in &covers[1..] {
+        assert!(!old(hash).exists());
+        assert!(!catalog.has_old_copy(hash, 720, 5, "jpg").unwrap());
+        // Their new cover and thumbnail are there.
+        let kinds: Vec<Kind> = sorted(catalog.copies_of(hash).unwrap())
+            .into_iter()
+            .map(|c| c.0)
+            .collect();
+        assert_eq!(kinds, [Kind::Cover, Kind::Thumb]);
+        check_files(&catalog, &blobs, hash);
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_sweep_keeps_only_the_copies_still_wanted() {
+    let root = temp_root("sweep");
+    let lib = library(&root);
+    let data = root.join("data");
+    let (mut catalog, covers) = upgraded_from_26(&lib, &data);
+    scan(&lib, &data, &mut catalog).unwrap();
+    let blobs = BlobStore::new(&data);
+    let page = covers[0];
+
+    // Left by a kill, or by an older Koma-1: a copy of another version, an
+    // old-style copy no longer listed, and one listed again.
+    let other_version = blobs.copy_path_of(&page, Kind::Thumb, 254, VERSION - 1);
+    let unlisted = blobs.variant_path(&page, 1080, 5, "webp");
+    let listed = blobs.variant_path(&covers[1], 720, 5, "jpg");
+    for f in [&other_version, &unlisted, &listed] {
+        fs::write(f, b"left over").unwrap();
+    }
+    rusqlite::Connection::open(db(&data))
+        .unwrap()
+        .execute(
+            "INSERT INTO old_copies (hash, width, version, format) VALUES (?1, 720, 5, 'jpg')",
+            [covers[1].as_bytes()],
+        )
+        .unwrap();
+
+    koma::blobs::free_unused(&data, &catalog);
+    assert!(!other_version.exists());
+    assert!(!unlisted.exists());
+    assert!(listed.exists());
+    // The copies wanted stay.
+    for hash in &covers {
+        check_files(&catalog, &blobs, hash);
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn schema_27_gets_the_old_copies_lengths_column() {
+    let root = temp_root("schema-27");
+    let data = root.join("data");
+    let catalog = Catalog::open(&db(&data)).unwrap();
+    drop(catalog);
+    let conn = rusqlite::Connection::open(db(&data)).unwrap();
+    conn.execute_batch(
+        "DROP TABLE old_copies;
+         CREATE TABLE old_copies (hash BLOB NOT NULL, width INTEGER NOT NULL,
+             version INTEGER NOT NULL, format TEXT NOT NULL,
+             PRIMARY KEY (hash, width, format)) WITHOUT ROWID;
+         INSERT INTO old_copies VALUES (x'00', 720, 5, 'jpg');
+         PRAGMA user_version = 27;",
+    )
+    .unwrap();
+    drop(conn);
+
+    // Listed before lengths were kept: counted, of unknown size.
+    let catalog = Catalog::open(&db(&data)).unwrap();
+    assert_eq!(catalog.old_copies_left().unwrap(), (1, 0));
+    drop(catalog);
+    let version: i64 = rusqlite::Connection::open(db(&data))
+        .unwrap()
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 28);
+    let _ = fs::remove_dir_all(&root);
+}
+
 /// A colour AVIF page through ravif, as a converter or a shop would make it.
 fn colour_avif(w: usize, h: usize) -> Vec<u8> {
     let mut px = Vec::with_capacity(w * h);

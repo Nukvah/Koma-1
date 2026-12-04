@@ -2,8 +2,10 @@
 //!
 //! Run with the worker stopped (it takes the worker's lock): first the
 //! blobs nothing needs are freed, as the worker does
-//! ([`crate::blobs::free_unused`]): those of books gone for good and page
-//! copies of pages no longer in the library. Then every content blob
+//! ([`crate::blobs::free_unused`]): those of books gone for good, page
+//! copies of pages no longer in the library or of another
+//! `copies::VERSION`, and copies of the chain before schema 27 no longer
+//! listed in `old_copies`. Then every content blob
 //! (`blobs/ab/<hash>.<ext>`) is read again and its BLAKE3 checked against
 //! its name; page copies (`<hash>.<kind>.<width>.c<n>.jpg`, and
 //! `<hash>.<width>.v<n>.<format>` from before schema 27) are named after
