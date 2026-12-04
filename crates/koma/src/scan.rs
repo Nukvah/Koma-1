@@ -656,28 +656,41 @@ fn index_from(
         return Ok(());
     }
     let plain = |r: Result<Indexed, String>| r.map(|(p, v, m)| (p, v, m, Epub::default()));
-    let read = match &source {
-        Source::Archive if is_epub(rel) => {
-            index_epub(&path, blobs).map(|(p, m, e)| (p, Vec::new(), m, e))
-        }
-        Source::Archive if let Some(format) = sandboxed(rel) => {
-            plain(index_sandboxed(&path, format, blobs))
-        }
-        Source::Archive => plain(index_book(&path, blobs)),
-        Source::Photos(listing) => {
-            plain(index_photos(src_root, listing)).map(|(mut p, mut v, m, e)| {
-                // Its files are named under `rel`, where it is in the library.
-                let under = |f: &mut Option<String>| {
-                    if let Some(rest) = f.as_deref().and_then(|f| f.strip_prefix(src_rel)) {
-                        *f = Some(format!("{rel}{rest}"));
-                    }
-                };
-                p.iter_mut().for_each(|page| under(&mut page.file));
-                v.iter_mut().for_each(|video| under(&mut video.file));
-                (p, v, m, e)
-            })
-        }
-    };
+    // An archive's own hash and CRC-32 (to store it under) are worked out
+    // while its pages are read, on a thread of their own: both are mostly
+    // hashing, and the book's copies wait for them.
+    let (read, sums) = std::thread::scope(|scope| {
+        let sums =
+            matches!(source, Source::Archive).then(|| scope.spawn(|| crate::blobs::sums_of(&path)));
+        let read = match &source {
+            Source::Archive if is_epub(rel) => {
+                index_epub(&path, blobs).map(|(p, m, e)| (p, Vec::new(), m, e))
+            }
+            Source::Archive if let Some(format) = sandboxed(rel) => {
+                plain(index_sandboxed(&path, format, blobs))
+            }
+            Source::Archive => plain(index_book(&path, blobs)),
+            Source::Photos(listing) => {
+                plain(index_photos(src_root, listing)).map(|(mut p, mut v, m, e)| {
+                    // Its files are named under `rel`, where it is in the library.
+                    let under = |f: &mut Option<String>| {
+                        if let Some(rest) = f.as_deref().and_then(|f| f.strip_prefix(src_rel)) {
+                            *f = Some(format!("{rel}{rest}"));
+                        }
+                    };
+                    p.iter_mut().for_each(|page| under(&mut page.file));
+                    v.iter_mut().for_each(|video| under(&mut video.file));
+                    (p, v, m, e)
+                })
+            }
+        };
+        let sums = sums.and_then(|t| {
+            t.join()
+                .unwrap_or_else(|p| std::panic::resume_unwind(p))
+                .ok()
+        });
+        (read, sums)
+    });
     match read {
         Ok((pages, videos, mut meta_files, epub)) => {
             // Written next to an archive by Koma-1: over what is inside it.
@@ -707,7 +720,7 @@ fn index_from(
                 unix_now(),
             )?;
             // Its bytes in the blob store, where pages are read from.
-            report.unstored = store_blobs(src_root, src_rel, blobs, catalog, book).err();
+            report.unstored = store_blobs(src_root, src_rel, blobs, catalog, book, sums).err();
             report.indexed += 1;
         }
         Err(e) => {
@@ -725,21 +738,26 @@ fn index_from(
 /// photo folder's images each as its page's blob. A hard link where it can
 /// be, so the book takes no more space. A failure is logged: the book is
 /// read from the library meanwhile, and stored at the next scan.
+/// `sums`: an archive's hash and CRC-32 ([`crate::blobs::sums_of`]), if
+/// they were worked out already.
 pub fn store_blobs(
     src_root: &Path,
     rel: &str,
     blobs: &BlobStore,
     catalog: &Catalog,
     book: i64,
+    sums: Option<(blake3::Hash, u32)>,
 ) -> Result<(), String> {
     let stored = (|| -> Result<(), String> {
         let path = src_root.join(rel);
         let meta = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
         if meta.is_file() {
             let ext = rel.rsplit_once('.').map_or("", |(_, e)| e).to_lowercase();
-            let (hash, crc) = blobs
-                .store_original(&path, &ext)
-                .map_err(|e| e.to_string())?;
+            let (hash, crc) = match sums {
+                Some(sums) => blobs.store_file_as(&path, &sums.0, &ext).map(|()| sums),
+                None => blobs.store_original(&path, &ext),
+            }
+            .map_err(|e| e.to_string())?;
             catalog
                 .set_original(book, &hash, &ext, crc)
                 .map_err(|e| e.to_string())?;
@@ -805,7 +823,7 @@ pub fn store_missing_blobs(
         {
             continue;
         }
-        let _ = store_blobs(library, &rel, &blobs, catalog, book);
+        let _ = store_blobs(library, &rel, &blobs, catalog, book, None);
         n += 1;
     }
     Ok(n)

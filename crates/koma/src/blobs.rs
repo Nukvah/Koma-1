@@ -93,11 +93,9 @@ impl BlobStore {
     /// As [`BlobStore::store_file`], also giving the file's CRC-32 (for a
     /// book's original: what a ZIP of books needs).
     pub fn store_original(&self, from: &Path, format: &str) -> io::Result<(blake3::Hash, u32)> {
-        let mut sums = Sums::default();
-        io::copy(&mut fs::File::open(from)?, &mut sums)?;
-        let hash = sums.hash.finalize();
+        let (hash, crc) = sums_of(from)?;
         self.store_file_as(from, &hash, format)?;
-        Ok((hash, sums.crc.finish()))
+        Ok((hash, crc))
     }
 
     /// As [`BlobStore::store_file`], for a file whose hash is known (a photo
@@ -250,6 +248,24 @@ impl io::Write for Sums {
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
+}
+
+/// The BLAKE3 hash and CRC-32 of a file: what [`BlobStore::store_original`]
+/// stores it under, worked out apart (the scan does it while it reads the
+/// book's pages). Read in large pieces, which BLAKE3 hashes many at once.
+pub fn sums_of(path: &Path) -> io::Result<(blake3::Hash, u32)> {
+    let mut sums = Sums::default();
+    let mut file = fs::File::open(path)?;
+    let mut buf = vec![0; 256 * 1024];
+    loop {
+        match io::Read::read(&mut file, &mut buf) {
+            Ok(0) => break,
+            Ok(n) => io::Write::write_all(&mut sums, &buf[..n])?,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok((sums.hash.finalize(), sums.crc.finish()))
 }
 
 /// The CRC-32 of a file.
