@@ -7,7 +7,8 @@
 | `crates/koma` | The `koma` binary and its library: CLI, server, archives, catalogue, scan |
 | `crates/koma-fixtures` | Made-up test material: PNG pages, zip and 7z writers, a test library |
 | `crates/koma-jpegli` | JPEG encoding: one safe function over jpegli (C++, built with CMake), no `unsafe` of its own |
-| `crates/koma-webp` | WebP encoding, lossless (the converter's Lossless preset): safe functions over libwebp, the only crate allowed `unsafe` |
+| `crates/koma-avif` | AVIF encoding (the converter's Default preset): one safe function over libavif 1.4 and libaom 3.15 (C, built with CMake and nasm); with koma-webp, the only crates allowed `unsafe` |
+| `crates/koma-webp` | WebP encoding, lossless (the converter's Lossless preset): safe functions over libwebp; with koma-avif, the only crates allowed `unsafe` |
 | `fuzz` | Fuzz targets for every parser of hostile input (nightly, own lock file) |
 | `xtask` | Project tasks: `cargo xtask budgets`, `cargo xtask fixtures`; the browser checks in `xtask/speed` |
 | `budgets.toml` | The budgets: image, memory, latency, worker, and the UI's speed |
@@ -320,6 +321,16 @@ cannot be shown (`koma::copies`; the plan and the measurements are in
   and in `koma scrub`) keeps a page copy only if it is of this version and
   its page is in a book, and an old-style one only while its page still
   has old copies listed: files left by a kill, or by an older Koma-1, go.
+- The book converter's Default preset encodes AVIF with libaom
+  (`koma-avif`: quality 70, speed 6, as `avifenc -q 70 -s 6`, the values it
+  was chosen on; one thread and one tile, so the bytes do not depend on the
+  machine): colour pages in YUV 4:4:4, gray ones in 4:0:0. It used rav1e
+  (through `ravif`) before, whose speeds do not trade quality for time as
+  libaom's do; catalogue schema 29 forgets the estimate samples made with
+  it. libaom takes about 25 bytes a pixel (a 50 MP photo: 1.4 GB at its
+  peak, 18 s on one core of the dev container), so the converter counts 28
+  a pixel when it runs pages side by side, and leaves a page as it is when
+  its encode alone would take more than all the memory the process may use.
 - The book converter (M9 wave 3, `convert.rs`; "✨Optimize Pages" in the
   UI since the page copies rework, its URLs still `/convert`) is described in
   [prototype/m9-progress.md](prototype/m9-progress.md#the-converter-as-built);

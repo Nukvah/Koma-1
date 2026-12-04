@@ -18,9 +18,9 @@ axum = { version = "0.8.9", default-features = false, features = ["http1", "toki
 blake3 = "1.8"
 # Streaming downloads: a response body fed from a blocking reader.
 bytes = "1.12"
-# Page variants: pure-Rust decoders (no colour-management or EXR/TIFF extras),
-# and resizing; JPEG through jpegli in koma-jpegli, WebP through libwebp in
-# koma-webp.
+# Page copies: pure-Rust decoders (no colour-management or EXR/TIFF extras),
+# and resizing; JPEG through jpegli in koma-jpegli. The converter's lossless
+# WebP through libwebp in koma-webp.
 fast_image_resize = { version = "6.2", default-features = false, features = ["std"] }
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 http-body = "1.1"
@@ -29,9 +29,8 @@ maud = "0.27"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
 koma-jpegli = { path = "../koma-jpegli" }
 koma-webp = { path = "../koma-webp" }
-# AVIF through rav1e, pure Rust. Its assembly (feature `asm`, needs nasm on
-# x86_64) is on in the image; tests run without it.
-ravif = { version = "0.13", default-features = false }
+# AVIF through libaom (the converter's Default preset), in koma-avif.
+koma-avif = { path = "../koma-avif" }
 # AVIF pages decoded through rav1d (a Rust port of dav1d, its x86_64
 # assembly built with nasm); avif-parse reads a page's size first.
 avif-decode = { version = "3.0.0", default-features = false }
@@ -56,9 +55,6 @@ rars = { version = "0.13.2", default-features = false, features = ["cjk-names"] 
 # (BSD-3-Clause), so text in fonts a PDF does not carry is drawn.
 hayro = "0.9.0"
 
-[features]
-# rav1e's assembly: several times faster AVIF encoding. The Dockerfile builds with it.
-asm = ["ravif/asm"]
 
 [dev-dependencies]
 blake3 = "1.8"

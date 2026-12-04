@@ -486,28 +486,16 @@ mod tests {
         sum.map(|s| s / n)
     }
 
-    /// An AVIF `w` x `h` of `pixel(x, y)` RGBA, through ravif, in `depth`.
-    fn avif(
-        w: usize,
-        h: usize,
-        depth: ravif::BitDepth,
-        pixel: impl Fn(usize, usize) -> [u8; 4],
-    ) -> Vec<u8> {
-        let mut px = Vec::with_capacity(w * h);
+    /// An AVIF `w` x `h` of `pixel(x, y)` RGBA, at `depth` bits, as other
+    /// encoders and shops make them (koma-avif).
+    fn avif(w: usize, h: usize, depth: u32, pixel: impl Fn(usize, usize) -> [u8; 4]) -> Vec<u8> {
+        let mut px = Vec::with_capacity(w * h * 4);
         for y in 0..h {
             for x in 0..w {
-                let [r, g, b, a] = pixel(x, y);
-                px.push(ravif::RGBA8::new(r, g, b, a));
+                px.extend_from_slice(&pixel(x, y));
             }
         }
-        ravif::Encoder::new()
-            .with_quality(90.0)
-            .with_speed(10)
-            .with_bit_depth(depth)
-            .with_num_threads(Some(1))
-            .encode_rgba(ravif::Img::new(&px[..], w, h))
-            .unwrap()
-            .avif_file
+        koma_avif::encode_rgba(&px, w as u32, h as u32, depth, 90, 10).unwrap()
     }
 
     fn components_of_jpeg(j: &[u8]) -> u8 {
@@ -721,7 +709,7 @@ mod tests {
 
     #[test]
     fn avif_pages_are_decoded() {
-        let page = avif(1000, 1500, ravif::BitDepth::Eight, |x, y| {
+        let page = avif(1000, 1500, 8, |x, y| {
             [(x % 256) as u8, (y % 256) as u8, 40, 255]
         });
         assert_eq!(
@@ -748,7 +736,7 @@ mod tests {
     #[test]
     fn avif_pages_in_ten_bits_gray_and_with_alpha() {
         // Ten bits a sample: decoded to sixteen, brought back to eight.
-        let ten = avif(200, 300, ravif::BitDepth::Ten, |_, _| [200, 60, 30, 255]);
+        let ten = avif(200, 300, 10, |_, _| [200, 60, 30, 255]);
         let p = decode(&ten, &Limits::default()).unwrap();
         assert!(!p.gray);
         let m = mean_rgb(&ten);
@@ -756,7 +744,7 @@ mod tests {
             assert!((got - want).abs() < 4.0, "{m:?}");
         }
         // A gray page is gray.
-        let gray = avif(200, 300, ravif::BitDepth::Eight, |x, _| {
+        let gray = avif(200, 300, 8, |x, _| {
             let v = (x % 256) as u8;
             [v, v, v, 255]
         });
@@ -764,14 +752,14 @@ mod tests {
         assert!(p.gray);
         assert_eq!(p.data.len(), 200 * 300);
         // Transparency on white, like paper.
-        let clear = avif(200, 300, ravif::BitDepth::Eight, |_, _| [0, 0, 0, 0]);
+        let clear = avif(200, 300, 8, |_, _| [0, 0, 0, 0]);
         let p = decode(&clear, &Limits::default()).unwrap();
         assert!(p.data.iter().all(|&v| v > 245), "not white");
     }
 
     #[test]
     fn avif_limits_come_before_decoding() {
-        let page = avif(1000, 1000, ravif::BitDepth::Eight, |_, _| [9, 9, 9, 255]);
+        let page = avif(1000, 1000, 8, |_, _| [9, 9, 9, 255]);
         let tight = Limits {
             max_pixels: 999_999,
             ..Limits::default()

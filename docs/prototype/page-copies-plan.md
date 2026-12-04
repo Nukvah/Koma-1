@@ -148,6 +148,29 @@ quality 70, speed 6 preset was tested on.
 - A converted page gets its cover, thumbnail and screen copy made again
   from the new original.
 
+### As built (wave 6)
+
+- `crates/koma-avif`: `libavif-sys` 0.18 with only `codec-aom` (libavif
+  1.4.2, libaom 3.15.3). Colour pages in 4:4:4 (as before), gray in 4:0:0;
+  full range, BT.601; one thread, one tile, auto-tiling off.
+- Measured (`koma_avif::tests::measure`, optimised, one core of the dev
+  container, made-up pages with heavy grain, harder than real ones):
+
+  | Page | AVIF | Time | Peak memory |
+  |---|---|---|---|
+  | photo 8688 x 5792, colour | 9.1 MB | 17.8 s | about 1.2 GB in libaom (1.4 GB with the page and its YUV copy) |
+  | scan 1600 x 2400, gray | 0.96 MB | 2.1 s | |
+
+  Tiling (2 x 2, 4 x 4) changes nothing in memory; 4:2:0 would take about
+  40% less (0.7 GB) at the cost of colour detail, so it is not used.
+- So a 50 MP colour page does not fit the 1 GB budget container. The
+  converter counts 28 bytes a pixel for the encoder when it runs pages side
+  by side, and leaves a page as it is (logged) when its encode alone would
+  need more than the process may use; on a machine with a few GB, such
+  photos are converted one at a time.
+- The estimates need no new constants (they time sample pages on the
+  machine); schema 29 forgets the samples made with rav1e.
+
 ## Waves
 
 | Wave | What |
@@ -168,8 +191,8 @@ choice, instead of a pull request a wave).
 | 2 | Done. `jpegli_set_distance` cannot be bound without `unsafe` (the crate keeps its `cinfo` private), so qualities are whole numbers, mapped as above |
 | 3 | Done. Also: copies of a page made with another `VERSION` have their files removed when it is made again; a page too small for any copy is recorded without being read; covers show the old 720 JPEG until their page's new copies are made. The Settings select already reads "Screen copies of large pages" (2560 or 3200), ahead of wave 5's approval |
 | 4 | Done. Old copies are removed only once their page's copies are made without an error (a page whose copies fail keeps showing its old ones). Schema 28 keeps the old copies' lengths for the Storage page ("Old page copies", until none is left; those listed by a catalogue already at 27 count at 0 bytes). `koma scrub` and the worker's sweep remove unlisted old-style files and copies of another version |
-| 5 | To do: the screen is to be approved by the owner |
-| 6 | To do |
+| 5 | Done: the owner approved the select as built in wave 3 ("Screen copies of large pages", 2560 or 3200) |
+| 6 | Done, see below. Also, at the owner's request, the converter is "✨Optimize Pages" in the UI |
 
 ## Settled with the owner
 

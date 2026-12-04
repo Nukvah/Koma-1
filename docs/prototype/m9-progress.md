@@ -2,7 +2,8 @@
 
 > Since the page copies rework (docs/prototype/page-copies-plan.md, wave 6), the UI
 > calls the converter "✨Optimize Pages" (its buttons "✨Optimize…", Settings
-> "Optimize new uploads"); this page keeps the names it was built with.
+> "Optimize new uploads"), and its Default preset encodes with libaom
+> (`crates/koma-avif`) instead of rav1e; this page keeps what it was built with.
 
 Where milestone 9 ([ROADMAP.md](ROADMAP.md#m9--optimize-and-storage)) stands, for
 whoever picks it up next. Update this file as waves land; remove it when M9 is done.

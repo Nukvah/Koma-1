@@ -27,7 +27,8 @@ jobs:
           toolchain: ${{ env.RUST_VERSION }}
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      # rav1d (AVIF decoding) builds its x86_64 assembly with nasm.
+      # rav1d (AVIF decoding) and libaom (AVIF encoding) build their x86_64
+      # assembly with nasm; libaom and libavif need cmake, on the runner already.
       - run: sudo apt-get install -y --no-install-recommends nasm
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings

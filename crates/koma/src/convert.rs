@@ -50,11 +50,17 @@ use crate::log;
 use crate::scan::ScanError;
 use crate::variants::{self, Limits};
 
-/// AVIF quality of the Default preset: what page copies use too.
-pub const AVIF_QUALITY: f32 = 70.0;
-/// rav1e's speed for the Default preset: slower than page copies' 10, for
-/// smaller files; a book is converted once.
+/// AVIF quality of the Default preset (libavif's, as `avifenc -q`).
+pub const AVIF_QUALITY: u8 = 70;
+/// libaom's speed for the Default preset (as `avifenc -s`): the preset was
+/// chosen on libaom at these two values. A book is converted once.
 pub const AVIF_SPEED: u8 = 6;
+
+/// What libaom and libavif take to encode a colour page, per pixel, at the
+/// Default preset (4:4:4, one tile): measured about 25 on a 50 MP photo
+/// (1.4 GB at its peak), with some room. Gray pages take less; they are
+/// counted the same.
+const AVIF_BYTES_PER_PIXEL: u64 = 28;
 
 /// A converted page may differ from the original by this much on average
 /// (per channel, 0 to 255) before it is taken as broken: AVIF at quality 70
@@ -154,6 +160,20 @@ fn default_page(
         Err(variants::Error::Unsupported(_)) => return Ok(None),
         Err(e) => return Err(e),
     };
+    // An encode bigger than all the memory the process may use would get
+    // the worker killed: such a page (a very large photo on a small
+    // machine) stays as it is, and the rest of the book is converted.
+    let encode_cost = u64::from(pixels.width) * u64::from(pixels.height) * AVIF_BYTES_PER_PIXEL;
+    if encode_cost > variants::memory_budget().saturating_mul(2) {
+        log::info(
+            "convert: page too large to encode in this memory, left as it is",
+            &[
+                ("width", &pixels.width.to_string()),
+                ("height", &pixels.height.to_string()),
+            ],
+        );
+        return Ok(None);
+    }
     let out = encode_avif(&pixels)?;
     // Read back: the same size and close to the page.
     let back = variants::decode(&out, limits)?;
@@ -174,6 +194,21 @@ fn default_page(
         )));
     }
     Ok(Some((out, "avif")))
+}
+
+/// What converting a page of `pixels` with `preset` may cost in memory:
+/// decoding and checking it, as page copies count it, and for AVIF the
+/// encoder ([`AVIF_BYTES_PER_PIXEL`]).
+fn page_cost(preset: Preset, pixels: Option<u64>, limits: &Limits) -> u64 {
+    let page = variants::page_cost(pixels, limits);
+    match preset {
+        Preset::Default => page.saturating_add(
+            pixels
+                .unwrap_or(limits.max_pixels)
+                .saturating_mul(AVIF_BYTES_PER_PIXEL),
+        ),
+        Preset::Lossless => page,
+    }
 }
 
 /// The mean difference per channel of two pictures of one size.
@@ -199,37 +234,16 @@ fn mean_diff(a: &variants::Pixels, b: &variants::Pixels) -> u64 {
     sum / (n as u64 * 3)
 }
 
-/// A page in AVIF. Gray: its luma alone, with flat chroma, so the page
-/// stays exactly gray; colour: as page copies are made. One thread (one
-/// tile), so the bytes do not depend on the machine.
+/// A page in AVIF through libaom (`koma-avif`). Gray: luma alone (YUV
+/// 4:0:0), so the page stays exactly gray; colour: YUV 4:4:4. One thread
+/// (one tile), so the bytes do not depend on the machine.
 fn encode_avif(p: &variants::Pixels) -> Result<Vec<u8>, variants::Error> {
-    let encoder = ravif::Encoder::new()
-        .with_quality(AVIF_QUALITY)
-        .with_speed(AVIF_SPEED)
-        .with_num_threads(Some(1));
-    let (w, h) = (p.width as usize, p.height as usize);
-    let encoded = if p.gray {
-        encoder.encode_raw_planes_8_bit(
-            w,
-            h,
-            p.data.iter().map(|&y| [y, 128, 128]),
-            None::<[u8; 0]>,
-            ravif::PixelRange::Full,
-            ravif::MatrixCoefficients::BT601,
-        )
-    } else {
-        let rgb: Vec<ravif::RGB8> = p
-            .data
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .map(|c| ravif::RGB8::new(c[0], c[1], c[2]))
-            .collect();
-        encoder.encode_rgb(ravif::Img::new(&rgb[..], w, h))
-    };
-    encoded
-        .map(|e| e.avif_file)
-        .map_err(|e| variants::Error::Encode(e.to_string()))
+    koma_avif::encode(&p.data, p.width, p.height, p.gray, AVIF_QUALITY, AVIF_SPEED).map_err(|e| {
+        match e {
+            koma_avif::Error::Dimensions => variants::Error::Limit("too large for AVIF"),
+            e => variants::Error::Encode(e.to_string()),
+        }
+    })
 }
 
 fn lossless_page(
@@ -974,7 +988,7 @@ pub fn convert_book(
             while failed.is_none() && !stopped && in_flight < threads {
                 let Some(page) = todo.peek() else { break };
                 let pixels = page.size.map(|s| u64::from(s.width) * u64::from(s.height));
-                let cost = variants::page_cost(pixels, &limits);
+                let cost = page_cost(preset, pixels, &limits);
                 if in_flight > 0 && in_flight_cost + cost > budget {
                     break;
                 }

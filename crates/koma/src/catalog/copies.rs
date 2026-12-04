@@ -52,6 +52,11 @@ DELETE FROM variant_failures;";
 /// listed by 27 have none.
 pub(super) const MIGRATE_27_TO_28: &str = "ALTER TABLE old_copies ADD COLUMN length INTEGER;";
 
+/// Schema 28 to 29: the Default preset encodes with libaom now, not rav1e:
+/// the estimate samples made with rav1e are forgotten (their blobs freed
+/// with the next sweep), so estimates are measured again.
+pub(super) const MIGRATE_28_TO_29: &str = "DELETE FROM convert_samples WHERE preset = 'default';";
+
 /// Libraries' screen copy setting, for a new catalogue and an old one.
 pub(super) const LIBRARY_SCREEN: &str =
     "ALTER TABLE libraries ADD COLUMN screen INTEGER NOT NULL DEFAULT 2560;";

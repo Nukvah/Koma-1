@@ -17,7 +17,7 @@ mod copies;
 
 pub use rusqlite::Error;
 
-const SCHEMA_VERSION: i64 = 28;
+const SCHEMA_VERSION: i64 = 29;
 
 /// A job claimed this many times without finishing is given up: the worker
 /// died on it each time (crash, out of memory), so it would only die again.
@@ -982,6 +982,7 @@ impl Catalog {
                 steps.push_str(VIDEOS);
                 steps.push_str(copies::COPIES);
                 steps.push_str(copies::MIGRATE_26_TO_27);
+                steps.push_str(copies::MIGRATE_28_TO_29);
                 // No catalogue of 26 or before has the column (before 20
                 // the table is made by a step above, without it); one taken
                 // back to 26 by hand, as tests do, may.
@@ -998,10 +999,16 @@ impl Catalog {
                 ))?;
                 Ok(())
             }
-            27 => self.conn.execute_batch(&format!(
-                "BEGIN; {} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;",
-                copies::MIGRATE_27_TO_28
-            )),
+            27 | 28 => {
+                let mut steps = String::new();
+                if version == 27 {
+                    steps.push_str(copies::MIGRATE_27_TO_28);
+                }
+                steps.push_str(copies::MIGRATE_28_TO_29);
+                self.conn.execute_batch(&format!(
+                    "BEGIN; {steps} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                ))
+            }
             0..SCHEMA_VERSION => {
                 // Before 7, nothing was kept that a scan cannot rebuild.
                 let drop = if version > 0 { DROP_OLD } else { "" };

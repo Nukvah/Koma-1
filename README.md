@@ -66,9 +66,10 @@ This software is based in part on the work of the Independent JPEG Group
 It includes jpegli (from libjxl), Copyright (c) the JPEG XL Project Authors,
 and Highway, Copyright (c) the Highway Project Authors, both under the BSD
 3-Clause licence, for JPEG; libwebp, Copyright (c) 2010, Google Inc., under the BSD
-3-Clause licence; and rav1e (with its v_frame and av1-grain crates),
-Copyright (c) 2017-2023, the rav1e contributors, under the BSD 2-Clause
-licence, for AVIF. AVIF pages are read with rav1d, Copyright (c) 2018-2024,
+3-Clause licence; and libavif, Copyright (c) 2019 its authors, and libaom,
+Copyright (c) 2016, Alliance for Open Media, both under the BSD 2-Clause
+licence (libaom also under the Alliance for Open Media Patent License 1.0),
+for AVIF. AVIF pages are read with rav1d, Copyright (c) 2018-2024,
 VideoLAN, the dav1d authors and the Internet Security Research Group, under
 the BSD 2-Clause licence, and avif-decode, Copyright (c) 2021 its authors,
 under the BSD 3-Clause licence; avif-parse, which reads their boxes, is under

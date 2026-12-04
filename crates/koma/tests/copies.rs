@@ -464,7 +464,7 @@ fn the_sweep_keeps_only_the_copies_still_wanted() {
 }
 
 #[test]
-fn schema_27_gets_the_old_copies_lengths_column() {
+fn schema_27_gets_old_copies_lengths_and_forgets_rav1e_samples() {
     let root = temp_root("schema-27");
     let data = root.join("data");
     let catalog = Catalog::open(&db(&data)).unwrap();
@@ -476,6 +476,8 @@ fn schema_27_gets_the_old_copies_lengths_column() {
              version INTEGER NOT NULL, format TEXT NOT NULL,
              PRIMARY KEY (hash, width, format)) WITHOUT ROWID;
          INSERT INTO old_copies VALUES (x'00', 720, 5, 'jpg');
+         INSERT INTO convert_samples VALUES (x'00', 'default', NULL, NULL, 10, 900, 0);
+         INSERT INTO convert_samples VALUES (x'00', 'lossless', NULL, NULL, 10, 30, 0);
          PRAGMA user_version = 27;",
     )
     .unwrap();
@@ -489,25 +491,30 @@ fn schema_27_gets_the_old_copies_lengths_column() {
         .unwrap()
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 28);
+    assert_eq!(version, 29);
+    // Estimate samples of the Default preset were made with rav1e: forgotten,
+    // to be measured again with libaom.
+    let presets: Vec<String> = rusqlite::Connection::open(db(&data))
+        .unwrap()
+        .prepare("SELECT preset FROM convert_samples")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(presets, ["lossless"]);
     let _ = fs::remove_dir_all(&root);
 }
 
-/// A colour AVIF page through ravif, as a converter or a shop would make it.
+/// A colour AVIF page, as a converter or a shop would make it.
 fn colour_avif(w: usize, h: usize) -> Vec<u8> {
-    let mut px = Vec::with_capacity(w * h);
+    let mut px = Vec::with_capacity(w * h * 3);
     for y in 0..h {
         for x in 0..w {
-            px.push(ravif::RGB8::new((x % 256) as u8, 30, (y % 256) as u8));
+            px.extend_from_slice(&[(x % 256) as u8, 30, (y % 256) as u8]);
         }
     }
-    ravif::Encoder::new()
-        .with_quality(100.0)
-        .with_speed(10)
-        .with_num_threads(Some(1))
-        .encode_rgb(ravif::Img::new(&px[..], w, h))
-        .unwrap()
-        .avif_file
+    koma_avif::encode(&px, w as u32, h as u32, false, 100, 10).unwrap()
 }
 
 /// The colour taken for the cover page `hash`: none if not tried, `Some(None)`
