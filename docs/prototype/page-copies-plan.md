@@ -165,9 +165,11 @@ quality 70, speed 6 preset was tested on.
   40% less (0.7 GB) at the cost of colour detail, so it is not used.
 - So a 50 MP colour page does not fit the 1 GB budget container. The
   converter counts 28 bytes a pixel for the encoder when it runs pages side
-  by side, and leaves a page as it is (logged) when its encode alone would
-  need more than the process may use; on a machine with a few GB, such
-  photos are converted one at a time.
+  by side, and runs alone a page that needs more. A page whose encode would
+  need more than all the process may use is optimized all the same: the
+  owner ruled out leaving pages behind, so ✨Optimize Pages warns of such
+  pages and asks for "Optimize them anyway" before Default goes (or
+  Cancel). More memory is the fix.
 - The estimates need no new constants (they time sample pages on the
   machine); schema 29 forgets the samples made with rav1e.
 

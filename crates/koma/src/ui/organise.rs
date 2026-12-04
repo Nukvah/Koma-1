@@ -1396,6 +1396,10 @@ pub struct ConvertPage<'a> {
     pub cmp: crate::convert::Preset,
     pub samples: &'a [ConvertSample],
     pub picked_sample: usize,
+    /// Pages Default needs more memory for than the process may use.
+    pub heavy: Option<&'a crate::optimise::Heavy>,
+    /// Optimize was sent without accepting that: the warning is marked.
+    pub unaccepted: bool,
 }
 
 /// `about 25 min`.
@@ -1525,6 +1529,22 @@ pub fn convert_page(p: &ConvertPage<'_>) -> Markup {
                                     span class="dim" { (preset.about()) }
                                     (estimate_text(*preset, e, going.len(), p.window.is_some()))
                                 }
+                            }
+                        }
+                    }
+                    @if let Some(h) = p.heavy {
+                        div class={ "note warn cv-heavy" @if p.unaccepted { " cv-ask" } } {
+                            (icon(Icon::TriangleAlert))
+                            span class="grow" {
+                                b { (plural(h.pages, ("page needs", "pages need"))) " more memory than Koma-1 may use" }
+                                " With Default, the largest (" (h.largest.0) "×" (h.largest.1) ") needs about " (human_size(h.need))
+                                "; Koma-1 may use " (human_size(h.memory)) ". They are optimized all the same, one at a time, "
+                                "but the system may stop the worker if memory runs out. More memory is the fix."
+                                label class="cv-accept" {
+                                    input type="checkbox" name="heavy" value="1" required data-heavy;
+                                    " Optimize them anyway"
+                                }
+                                @if p.unaccepted { span class="small" { "Accept this to optimize with Default, or cancel." } }
                             }
                         }
                     }

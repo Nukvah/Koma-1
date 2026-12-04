@@ -160,20 +160,6 @@ fn default_page(
         Err(variants::Error::Unsupported(_)) => return Ok(None),
         Err(e) => return Err(e),
     };
-    // An encode bigger than all the memory the process may use would get
-    // the worker killed: such a page (a very large photo on a small
-    // machine) stays as it is, and the rest of the book is converted.
-    let encode_cost = u64::from(pixels.width) * u64::from(pixels.height) * AVIF_BYTES_PER_PIXEL;
-    if encode_cost > variants::memory_budget().saturating_mul(2) {
-        log::info(
-            "convert: page too large to encode in this memory, left as it is",
-            &[
-                ("width", &pixels.width.to_string()),
-                ("height", &pixels.height.to_string()),
-            ],
-        );
-        return Ok(None);
-    }
     let out = encode_avif(&pixels)?;
     // Read back: the same size and close to the page.
     let back = variants::decode(&out, limits)?;
@@ -209,6 +195,20 @@ fn page_cost(preset: Preset, pixels: Option<u64>, limits: &Limits) -> u64 {
         ),
         Preset::Lossless => page,
     }
+}
+
+/// The memory optimizing a page of `pixels` with the Default preset may
+/// take, decoding included.
+pub fn memory_for(pixels: u64) -> u64 {
+    page_cost(Preset::Default, Some(pixels), &Limits::default())
+}
+
+/// All the memory the process may use (its cgroup's limit, else the
+/// machine's). A page that needs more is still optimized, alone: Optimize
+/// Pages warns of it first and asks the owner to accept it
+/// ([`crate::optimise::Heavy`]).
+pub fn memory() -> u64 {
+    variants::memory_budget().saturating_mul(2)
 }
 
 /// The mean difference per channel of two pictures of one size.

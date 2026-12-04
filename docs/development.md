@@ -329,8 +329,12 @@ cannot be shown (`koma::copies`; the plan and the measurements are in
   libaom's do; catalogue schema 29 forgets the estimate samples made with
   it. libaom takes about 25 bytes a pixel (a 50 MP photo: 1.4 GB at its
   peak, 18 s on one core of the dev container), so the converter counts 28
-  a pixel when it runs pages side by side, and leaves a page as it is when
-  its encode alone would take more than all the memory the process may use.
+  a pixel when it runs pages side by side; a page that needs more runs
+  alone. No page is left out for memory: when a book has pages whose encode
+  would take more than all the memory the process may use, ✨Optimize Pages
+  warns of it (how many, the largest, what it needs and what there is) and
+  Default goes only once "Optimize them anyway" is ticked, which the server
+  checks too; otherwise the page is shown again with the warning marked.
 - The book converter (M9 wave 3, `convert.rs`; "✨Optimize Pages" in the
   UI since the page copies rework, its URLs still `/convert`) is described in
   [prototype/m9-progress.md](prototype/m9-progress.md#the-converter-as-built);

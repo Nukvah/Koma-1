@@ -221,6 +221,15 @@ if (estimating) {
     .catch(() => setTimeout(look, 5000));
   setTimeout(look, 1500);
 }
+// Pages that need more memory than there is: accepting it is asked only
+// for Default, the preset that needs it.
+const heavy = document.querySelector('[data-heavy]');
+if (heavy) {
+  const form = heavy.form;
+  const look = () => { heavy.disabled = form.elements.preset.value !== 'default'; };
+  form.addEventListener('change', look);
+  look();
+}
 for (const slide of document.querySelectorAll('.cv-slide')) {
   const pair = slide.closest('.cv-pair');
   slide.addEventListener('input', () => pair.style.setProperty('--x', `${slide.value}%`));

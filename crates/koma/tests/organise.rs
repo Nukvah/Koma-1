@@ -581,3 +581,97 @@ async fn series_keep_ids_progress_and_edits_through_moves_and_the_trash() {
     server.await.unwrap().unwrap();
     let _ = fs::remove_dir_all(&root);
 }
+
+/// Optimize Pages (M9, wave 6): a page the Default preset needs more memory
+/// for than the process may use is optimized all the same, once that is
+/// accepted; without it the page is shown again, the warning marked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pages_too_large_for_the_memory_are_optimized_once_accepted() {
+    let root = std::env::temp_dir().join(format!("koma-organise-heavy-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("data")).unwrap();
+    let paths = Paths {
+        library: library(&root),
+        data: root.join("data"),
+    };
+    let db = paths.data.join("koma.db");
+    {
+        let mut c = Catalog::open(&db).unwrap();
+        koma::scan::scan(&paths.library, &paths.data, &mut c).unwrap();
+    }
+    let moonforge = series_id(&db, "Moonforge");
+    let v01 = book_id(&db, moonforge, "Moonforge v01");
+    // One page of v01 as if it were 200000×200000: far past any memory.
+    rusqlite::Connection::open(&db)
+        .unwrap()
+        .execute(
+            "UPDATE pages SET width = 200000, height = 200000 WHERE book_id = ?1 AND number = 1",
+            [v01],
+        )
+        .unwrap();
+    let state = AppState::with_auth(
+        &paths,
+        koma::auth::Config::parse(Some("Remote-User"), Some("127.0.0.1")).unwrap(),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (stop_server, stopped) = oneshot::channel::<()>();
+    let server = tokio::spawn(serve(listener, state, async {
+        let _ = stopped.await;
+    }));
+    tokio::task::spawn_blocking(move || {
+        assert_eq!(get(addr, "mirelle", "/").status, 200);
+        let page = get(addr, "mirelle", &format!("/convert?s={moonforge}")).body;
+        assert!(
+            page.contains("<b>1 page needs more memory than Koma-1 may use</b>"),
+            "{page}"
+        );
+        assert!(page.contains("200000×200000"), "{page}");
+        assert!(
+            page.contains("name=\"heavy\" value=\"1\" required"),
+            "{page}"
+        );
+        assert!(!page.contains("cv-ask"), "{page}");
+
+        // Not accepted: shown again, marked.
+        let r = post(
+            addr,
+            "mirelle",
+            "/convert",
+            &format!("scope=s%3D{moonforge}&preset=default"),
+        );
+        assert_eq!(r.status, 303);
+        assert_eq!(r.location(), format!("/convert?s={moonforge}&heavy=1"));
+        let page = get(addr, "mirelle", &r.location()).body;
+        assert!(
+            page.contains("cv-ask") && page.contains("Accept this to optimize"),
+            "{page}"
+        );
+
+        // Lossless doesn't need it; Default accepted goes to Jobs.
+        let r = post(
+            addr,
+            "mirelle",
+            "/convert",
+            &format!("scope=s%3D{moonforge}&preset=lossless"),
+        );
+        assert_eq!(r.location(), "/jobs");
+        let r = post(
+            addr,
+            "mirelle",
+            "/convert",
+            &format!("scope=s%3D{moonforge}&preset=default&heavy=1"),
+        );
+        assert_eq!(r.location(), "/jobs");
+
+        // Another series without such pages shows no warning.
+        let starfall = series_id(&db, "Starfall");
+        let page = get(addr, "mirelle", &format!("/convert?s={starfall}")).body;
+        assert!(!page.contains("data-heavy"), "{page}");
+    })
+    .await
+    .unwrap();
+    let _ = stop_server.send(());
+    server.await.unwrap().unwrap();
+    let _ = fs::remove_dir_all(&root);
+}
