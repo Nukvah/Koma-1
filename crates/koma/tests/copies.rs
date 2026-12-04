@@ -224,7 +224,7 @@ fn covers_and_thumbnails_are_made_even_for_tiny_files() {
     let flat = koma_fixtures::png::gray(1200, 1800, |_, _| 255);
     cbz(
         &lib.join("Starfall/Starfall v01.cbz"),
-        &[flat.clone()],
+        std::slice::from_ref(&flat),
         Compression::Stored,
     );
     let data = root.join("data");
