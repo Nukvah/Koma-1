@@ -291,8 +291,8 @@ serving never resizes or transcodes (`koma::variants`):
   failed pages again"; Jobs shows how many are made, waiting and failed.
 - The book converter (M9 wave 3, `convert.rs`) is described in
   [prototype/m9-progress.md](prototype/m9-progress.md#the-converter-as-built);
-  its estimates and the Storage page (wave 4, `estimate.rs`, `storage.rs`,
-  catalogue schema 25) in
+  its bits per pixel and preview, and the Storage page (wave 4, `preview.rs`,
+  `storage.rs`, catalogue schemas 25 and 28) in
   [Estimates and storage as built](prototype/m9-progress.md#estimates-and-storage-as-built).
 - Catalogue schema 23 forgets the AVIF pages the worker had given up on
   (`variant_pages.error` "no variants for AVIF pages") and the covers left

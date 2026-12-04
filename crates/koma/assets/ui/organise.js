@@ -225,17 +225,174 @@ if (changes) {
   mark();
 }
 
-// Convert pages: the estimate is made by the worker from sample pages; the
-// page is read again once they are done. The compare's slider moves the cut.
-const estimating = document.querySelector('form[data-estimate]');
-if (estimating) {
-  const look = () => fetch(estimating.dataset.estimate, { cache: 'no-store' })
-    .then(r => r.json())
-    .then(j => { if (j.ready) location.reload(); else setTimeout(look, 1500); })
-    .catch(() => setTimeout(look, 5000));
-  setTimeout(look, 1500);
+// Convert pages: the books to convert, picked by bits per pixel; the
+// count and size in the bar follow.
+const picking = document.querySelector('.cv-books');
+if (picking) {
+  const boxes = [...picking.querySelectorAll('input[name=only]')];
+  const count = document.querySelector('[data-picked-count] b');
+  const button = document.querySelector('[data-convert-button]');
+  const human = (bytes) => {
+    let s = bytes / 1000;
+    for (const u of ['KB', 'MB', 'GB', 'TB']) {
+      if (s < 999.5 || u === 'TB') return (s < 10 ? s.toFixed(1) : Math.round(s)) + ' ' + u;
+      s /= 1000;
+    }
+  };
+  const books = (n) => n + (n === 1 ? ' book' : ' books');
+  const sum = () => {
+    const on = boxes.filter((b) => b.checked);
+    count.textContent = books(on.length) + ' · ' + human(on.reduce((t, b) => t + +b.dataset.size, 0));
+    button.textContent = 'Convert ' + books(on.length);
+    button.disabled = !on.length;
+  };
+  picking.addEventListener('change', sum);
+  for (const b of picking.querySelectorAll('[data-above]')) {
+    b.addEventListener('click', () => {
+      const above = +b.dataset.above;
+      for (const x of boxes) x.checked = +x.dataset.bpp > above;
+      sum();
+    });
+  }
 }
-for (const slide of document.querySelectorAll('.cv-slide')) {
-  const pair = slide.closest('.cv-pair');
-  slide.addEventListener('input', () => pair.style.setProperty('--x', `${slide.value}%`));
+
+// Convert pages' preview: the page at 1:1 (a pixel of it to a pixel of
+// the screen) in a window. Left of the line, the page as it is; right of
+// it, the part in view as the preset makes it, encoded by the worker each
+// time the page is let go somewhere new. Dragged (or the arrow keys) to
+// move around; the line dragged to compare.
+const view = document.querySelector('.cv-view');
+if (view) {
+  const W = +view.dataset.w;
+  const H = +view.dataset.h;
+  const pages = [...view.querySelectorAll('.cv-page')];
+  const now = view.querySelector('.cv-now');
+  const part = view.querySelector('.cv-part');
+  const made = document.querySelector('[data-made-text]');
+  const MOST = 2048;
+  let dpr = window.devicePixelRatio || 1;
+  // The page's pixel at the window's top left: may be below 0 when the
+  // page is smaller than the window (it is centred then).
+  let px = 0;
+  let py = 0;
+  let split = 50;
+  const room = () => [view.clientWidth * dpr, view.clientHeight * dpr];
+  const clamp = () => {
+    const [vw, vh] = room();
+    px = W <= vw ? (W - vw) / 2 : Math.min(Math.max(px, 0), W - vw);
+    py = H <= vh ? (H - vh) / 2 : Math.min(Math.max(py, 0), H - vh);
+  };
+  const place = () => {
+    clamp();
+    for (const p of pages) p.style.transform = `translate(${-px / dpr}px, ${-py / dpr}px)`;
+  };
+  const size = () => {
+    dpr = window.devicePixelRatio || 1;
+    now.style.width = W / dpr + 'px';
+    now.style.height = H / dpr + 'px';
+  };
+  // The part in view, in the page's pixels.
+  const inView = () => {
+    const [vw, vh] = room();
+    const x = Math.max(0, Math.floor(px));
+    const y = Math.max(0, Math.floor(py));
+    return {
+      x, y,
+      w: Math.min(W - x, Math.ceil(vw), MOST),
+      h: Math.min(H - y, Math.ceil(vh), MOST),
+    };
+  };
+  let asking = 0;
+  let wait;
+  const kb = (n) => (n < 1e6 ? Math.round(n / 1000) + ' KB' : (n / 1e6).toFixed(1) + ' MB');
+  const ask = () => {
+    clearTimeout(wait);
+    const r = inView();
+    const q = `pg=${view.dataset.pg}&preset=${view.dataset.preset}&x=${r.x}&y=${r.y}&w=${r.w}&ht=${r.h}`;
+    const mine = ++asking;
+    view.classList.add('busy');
+    made.textContent = ' · encoding the part in view…';
+    const look = () => fetch('/convert/preview?' + q, { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : Promise.reject(res.status)))
+      .then((j) => {
+        if (mine !== asking) return;
+        if (!j.ready) { wait = setTimeout(look, 250); return; }
+        if (!j.url) {
+          view.classList.remove('busy');
+          part.hidden = true;
+          made.textContent = ' · stays as it is: the preset leaves this page';
+          return;
+        }
+        const im = new Image();
+        im.onload = () => {
+          if (mine !== asking) return;
+          part.src = im.src;
+          Object.assign(part.style, {
+            left: j.x / dpr + 'px', top: j.y / dpr + 'px',
+            width: j.w / dpr + 'px', height: j.h / dpr + 'px',
+          });
+          part.hidden = false;
+          view.classList.remove('busy');
+          const less = j.page_bpp ? Math.round(100 * (1 - j.bpp / j.page_bpp)) : 0;
+          made.textContent = ` · ${j.format.toUpperCase()} · this part ${j.bpp.toFixed(2)} bpp · ${kb(j.length)}`
+            + (less > 0 ? ` · about −${less}% · ` : ' · ') + (j.ms < 1000 ? j.ms + ' ms' : (j.ms / 1000).toFixed(1) + ' s');
+        };
+        im.src = j.url;
+      })
+      .catch(() => { if (mine === asking) wait = setTimeout(look, 2000); });
+    look();
+  };
+  // Dragging: near the line moves the line, elsewhere the page.
+  let drag = null;
+  view.addEventListener('pointerdown', (e) => {
+    const box = view.getBoundingClientRect();
+    const onLine = Math.abs(e.clientX - (box.left + (box.width * split) / 100)) < 18;
+    drag = { line: onLine, x: e.clientX, y: e.clientY, px, py, moved: false };
+    view.setPointerCapture(e.pointerId);
+    if (!onLine) view.classList.add('grabbing');
+  });
+  view.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    if (drag.line) {
+      const box = view.getBoundingClientRect();
+      split = Math.min(100, Math.max(0, (100 * (e.clientX - box.left)) / box.width));
+      view.style.setProperty('--x', split + '%');
+      return;
+    }
+    px = drag.px - (e.clientX - drag.x) * dpr;
+    py = drag.py - (e.clientY - drag.y) * dpr;
+    drag.moved = true;
+    place();
+  });
+  const drop = () => {
+    if (drag && drag.moved) ask();
+    drag = null;
+    view.classList.remove('grabbing');
+  };
+  view.addEventListener('pointerup', drop);
+  view.addEventListener('pointercancel', drop);
+  let keyed;
+  view.addEventListener('keydown', (e) => {
+    const step = (e.shiftKey ? 400 : 100) * dpr;
+    const by = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+    if (!by) return;
+    e.preventDefault();
+    px += by[0];
+    py += by[1];
+    place();
+    clearTimeout(keyed);
+    keyed = setTimeout(ask, 300);
+  });
+  let resized;
+  window.addEventListener('resize', () => {
+    clearTimeout(resized);
+    resized = setTimeout(() => { size(); place(); ask(); }, 200);
+  });
+  // The middle of the page first.
+  size();
+  const [vw, vh] = room();
+  px = (W - vw) / 2;
+  py = (H - vh) / 2;
+  place();
+  ask();
 }

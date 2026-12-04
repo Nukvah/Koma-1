@@ -176,6 +176,62 @@ fn default_page(
     Ok(Some((out, "avif")))
 }
 
+/// A part of a page, `w` by `h` from `x`, `y` (as shown, its turn
+/// applied), encoded as `preset` encodes pages: what Convert pages'
+/// preview shows at 1:1. `None` when the preset leaves the page as it is.
+/// The part is cut to the page.
+pub fn preview_part(
+    bytes: &[u8],
+    format: &str,
+    preset: Preset,
+    limits: &Limits,
+    (x, y, w, h): (u32, u32, u32, u32),
+) -> Result<Option<(Vec<u8>, &'static str)>, variants::Error> {
+    let leaves = match preset {
+        Preset::Default => format == "avif",
+        Preset::Lossless => !matches!(format, "png" | "bmp"),
+    };
+    if leaves {
+        return Ok(None);
+    }
+    let pixels = match variants::decode(bytes, limits) {
+        Ok(p) => p,
+        Err(variants::Error::Unsupported(_)) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let x = x.min(pixels.width.saturating_sub(1));
+    let y = y.min(pixels.height.saturating_sub(1));
+    let w = w.min(pixels.width - x).max(1);
+    let h = h.min(pixels.height - y).max(1);
+    let size = if pixels.gray { 1 } else { 3 };
+    let mut data = Vec::with_capacity((w * h) as usize * size);
+    for row in y..y + h {
+        let at = (row as usize * pixels.width as usize + x as usize) * size;
+        data.extend_from_slice(&pixels.data[at..at + w as usize * size]);
+    }
+    let part = variants::Pixels {
+        width: w,
+        height: h,
+        gray: pixels.gray,
+        data,
+    };
+    Ok(Some(match preset {
+        // Someone waits for it: every thread (its bytes need not be the
+        // same on every machine, as a converted page's do).
+        Preset::Default => (encode_avif_with(&part, None)?, "avif"),
+        Preset::Lossless => {
+            let rgb: Vec<u8> = if part.gray {
+                part.data.iter().flat_map(|&v| [v, v, v]).collect()
+            } else {
+                part.data
+            };
+            let out = koma_webp::encode_lossless_rgb(&rgb, w, h)
+                .map_err(|e| variants::Error::Encode(e.to_string()))?;
+            (out, "webp")
+        }
+    }))
+}
+
 /// The mean difference per channel of two pictures of one size.
 fn mean_diff(a: &variants::Pixels, b: &variants::Pixels) -> u64 {
     let channels = |p: &variants::Pixels, i: usize| -> [u8; 3] {
@@ -203,10 +259,18 @@ fn mean_diff(a: &variants::Pixels, b: &variants::Pixels) -> u64 {
 /// stays exactly gray; colour: as page copies are made. One thread (one
 /// tile), so the bytes do not depend on the machine.
 fn encode_avif(p: &variants::Pixels) -> Result<Vec<u8>, variants::Error> {
+    encode_avif_with(p, Some(1))
+}
+
+/// [`encode_avif`] on `threads` (`None`: as many as rav1e likes).
+fn encode_avif_with(
+    p: &variants::Pixels,
+    threads: Option<usize>,
+) -> Result<Vec<u8>, variants::Error> {
     let encoder = ravif::Encoder::new()
         .with_quality(AVIF_QUALITY)
         .with_speed(AVIF_SPEED)
-        .with_num_threads(Some(1));
+        .with_num_threads(threads);
     let (w, h) = (p.width as usize, p.height as usize);
     let encoded = if p.gray {
         encoder.encode_raw_planes_8_bit(
