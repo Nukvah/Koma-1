@@ -13,8 +13,9 @@ COPY . .
 # nasm: the x86_64 assembly of libaom (AVIF encoding, ✨Optimize Pages) and
 # rav1d (AVIF decoding). cmake, make, g++: jpegli (page copies, C++) and
 # libavif with libaom (C) are built with CMake; Rust links them, and
-# libstdc++, statically like the rest.
-RUN apk add --no-cache nasm cmake make g++
+# libstdc++, statically like the rest. perl: libaom's CMake build runs
+# Perl scripts (its CPU feature tables) and stops without it.
+RUN apk add --no-cache nasm cmake make g++ perl
 # `release` (fat LTO, the smallest and fastest binary) or `local` (thin LTO,
 # a much quicker build): see Cargo.toml.
 ARG PROFILE=release
