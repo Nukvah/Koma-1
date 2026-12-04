@@ -144,13 +144,15 @@ fn the_command_exits_by_what_it_found_and_waits_for_the_worker() {
     assert!(log.contains("scrub: a blob's bytes changed"), "{log}");
     assert!(log.contains(&books[0].path), "the book is named: {log}");
 
-    // No catalogue there: nothing to check.
+    // No catalogue there: nothing stored, so nothing wrong.
     let out = Command::new(env!("CARGO_BIN_EXE_koma"))
         .args(["scrub", "--data"])
         .arg(r.join("elsewhere"))
         .output()
         .unwrap();
-    assert_eq!(out.status.code(), Some(1));
+    let log = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{log}");
+    assert!(log.contains("scrub: nothing stored yet"), "{log}");
     assert!(!r.join("elsewhere").exists(), "not made");
     let _ = fs::remove_dir_all(&r);
 }

@@ -368,8 +368,8 @@ name. A file whose bytes changed (a book edited in place where it was
 imported from, or a bad disk) is logged with the books it belongs to, and so
 is one the catalogue has but the disk does not; neither is changed. Changes
 left unfinished are counted: the worker carries on with them when it starts.
-It exits 0 when everything matches and 3 when something changed or is
-missing. The library folder itself is not read: the blobs are the books.
+It exits 0 when everything matches (or nothing is stored yet) and 3 when
+something changed or is missing. The library folder itself is not read: the blobs are the books.
 
 ## Health and logs
 

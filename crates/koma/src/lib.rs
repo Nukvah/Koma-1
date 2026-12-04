@@ -651,15 +651,17 @@ fn open_for_writing(paths: &cli::Paths) -> Result<(catalog::Catalog, std::fs::Fi
 }
 
 /// `koma scrub`: holds the worker's lock, so it fails (1) while a worker
-/// or a scan runs; 3 if a blob changed, cannot be read or is missing.
+/// or a scan runs; 3 if a blob changed, cannot be read or is missing. A
+/// data folder with no catalogue has nothing stored: clean, and left as it
+/// is (nothing is made in it).
 fn scrub(paths: &cli::Paths) -> ExitCode {
     let db = paths.data.join("koma.db");
     if !db.is_file() {
-        log::error(
-            "scrub: no catalogue in the data folder",
+        log::info(
+            "scrub: nothing stored yet",
             &[("path", &db.to_string_lossy())],
         );
-        return ExitCode::FAILURE;
+        return ExitCode::SUCCESS;
     }
     let Ok((catalog, _lock)) = open_for_writing(paths) else {
         return ExitCode::FAILURE;

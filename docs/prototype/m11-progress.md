@@ -81,8 +81,8 @@ Browsers that cannot show JPEG XL are given the largest copy in its place.
 ## How wave 6 works
 
 **`koma scrub --data <dir>`** ([running.md, Scrubbing](../running.md#scrubbing))
-takes the worker's lock (exit 1 while a worker or a scan holds it, or with
-no catalogue), frees unused blobs as the worker does, then re-hashes every
+takes the worker's lock (exit 1 while a worker or a scan holds it; with no
+catalogue there is nothing stored, exit 0), frees unused blobs as the worker does, then re-hashes every
 content blob (`<hash>.<ext>`; page copies are skipped) on every CPU. A blob
 whose bytes changed or cannot be read, and a hash the catalogue says is
 stored (`Catalog::stored_hashes`) with no blob, are logged with their books
