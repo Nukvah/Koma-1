@@ -229,4 +229,9 @@ choice, instead of a pull request a wave).
   fifth bigger).
 - The Default preset of ✨Optimize Pages is 10-bit, tune IQ too (quality 70,
   speed 6): see the wave 6 table.
+- Copies version 3: covers and thumbnails are kept even when not smaller
+  than their page. The owner found manga with no AVIF cover: pages already
+  in WebP or AVIF (1280 x 1810, 2880 x 2161) whose cover came out bigger in
+  bytes than the page, so the card showed the whole page. Only screen
+  copies still have to be smaller.
 

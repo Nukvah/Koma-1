@@ -214,26 +214,30 @@ fn every_page_gets_its_copies_once() {
     let _ = fs::remove_dir_all(&root);
 }
 
+/// Covers and thumbnails are made whatever their bytes: a page whose own
+/// file is tiny (a flat page) still gets them, so grids never decode whole
+/// pages. Only a screen copy has to be smaller (`copies::from_pixels`).
 #[test]
-fn copies_shown_are_smaller_than_their_page() {
-    let root = temp_root("smaller");
-    let lib = library(&root);
+fn covers_and_thumbnails_are_made_even_for_tiny_files() {
+    let root = temp_root("tiny");
+    let lib = root.join("library");
+    let flat = koma_fixtures::png::gray(1200, 1800, |_, _| 255);
+    cbz(
+        &lib.join("Starfall/Starfall v01.cbz"),
+        &[flat.clone()],
+        Compression::Stored,
+    );
     let data = root.join("data");
     let mut catalog = Catalog::open(&db(&data)).unwrap();
     scan(&lib, &data, &mut catalog).unwrap();
     let blobs = BlobStore::new(&data);
-    for page in contents(&catalog) {
-        for (kind, w, _) in catalog.copies_of(&page.hash).unwrap() {
-            // The file browsers take first: the AVIF where there is one.
-            let shown = copies::formats(kind, VERSION)[0];
-            let bytes = fs::read(blobs.copy_path(&page.hash, kind, w, shown)).unwrap();
-            assert!(
-                (bytes.len() as u64) < page.length,
-                "{} {shown}",
-                kind.name()
-            );
-        }
-    }
+    let (_, page) = all_pages(&catalog).into_iter().next().unwrap();
+    assert_eq!(page.length, flat.len() as u64);
+    assert_eq!(
+        sorted(catalog.copies_of(&page.hash).unwrap()),
+        [(Kind::Cover, 600, 900), (Kind::Thumb, 240, 360)]
+    );
+    check_files(&catalog, &blobs, &page.hash);
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -247,7 +251,7 @@ fn a_new_version_makes_every_page_again_and_removes_the_old_files() {
 
     // As if made by the version before (1: JPEGs only): the JPEGs under its
     // name, no AVIF.
-    let (old, blobs) = (VERSION - 1, BlobStore::new(&data));
+    let (old, blobs) = (1, BlobStore::new(&data));
     let mut files = 0;
     for page in contents(&catalog) {
         for (kind, w, _) in catalog.copies_of(&page.hash).unwrap() {

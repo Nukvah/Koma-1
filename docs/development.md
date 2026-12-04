@@ -239,8 +239,10 @@ cannot be shown (`koma::copies`; the plan and the measurements are in
   the owner's settings (`copies::COVER_AVIF`, `THUMB_AVIF`), each with a
   JPEG next to it: pages offer both in a `<picture>` (`<source
   type="image/avif">`, then the `<img>`), and the reader's script asks for
-  the AVIF once a 1x1 one has decoded. The AVIF is what is compared with
-  the page: a copy no smaller is dropped. Both are speed 6: on one core of
+  the AVIF once a 1x1 one has decoded. They are kept whatever their bytes
+  (copies version 3): a page already small on disk, a WebP or AVIF, could
+  have an AVIF cover bigger than itself, and grids then decoded whole
+  pages (a 2880 x 2161 WebP is six times a cover's pixels). Both are speed 6: on one core of
   the dev container (made-up pages with heavy grain) a thumbnail takes
   0.08 s and a 635 x 900 cover about 0.3 s, against 4.4 s and 11 to 21 s
   at speed 1, which the owner first asked for (thumbnails then at quality
@@ -259,9 +261,10 @@ cannot be shown (`koma::copies`; the plan and the measurements are in
   gets none, and the original serves.
 - A strip (long edge at least 3 times the short one: webtoons, panoramas)
   is measured by its short edge for the screen copy.
-- Every copy is made from the original, decoded once. A copy no smaller
-  than the original is dropped (clean line art saved as PNG often beats any
-  lossy copy), unless browsers cannot show the original. A page known from
+- Every copy is made from the original, decoded once. A screen copy no
+  smaller than the original is dropped (clean line art saved as PNG often
+  beats any lossy copy), unless browsers cannot show the original; covers
+  and thumbnails are always kept. A page known from
   its size to need none is not read at all; it is still recorded as done.
 - Screen copies are a library setting (Settings, "Screen copies of large
   pages"; `libraries.screen`, `copies::Screen`): 2560 for pages over 3000

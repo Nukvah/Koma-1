@@ -16,9 +16,11 @@
 //!   JPEG only. JPEGs go through jpegli, chroma at full resolution (4:4:4),
 //!   at their kind's quality ([`Kind::quality`]); gray pages stay gray in
 //!   both. Each is made from the original, once: never from another copy.
-//! - A copy no smaller than the original is dropped, the original serves,
-//!   unless browsers cannot show the original: for covers and thumbnails
-//!   the AVIF is what is compared, as every browser Koma-1 serves shows it.
+//! - A screen copy no smaller than the original is dropped, the original
+//!   serves, unless browsers cannot show the original. Covers and
+//!   thumbnails are kept whatever their bytes: a grid of them would
+//!   otherwise decode whole pages (a 2880 x 2161 WebP is six times the
+//!   pixels of a cover), where a few KB more on disk cost nothing.
 //!
 //! Pages are decoded by [`variants::decode`], with its [`Limits`].
 
@@ -40,9 +42,10 @@ use crate::variants::{self, Error, JobEnd, Limits, Pixels};
 /// Raised when what copies are made, or how, changes: older ones are made
 /// again.
 /// 2: covers and thumbnails in AVIF, with a JPEG at quality 90 for
-/// browsers without it. A page keeps serving the copies of the version it
-/// was made with until the worker makes it again.
-pub const VERSION: i64 = 2;
+/// browsers without it. 3: covers and thumbnails kept even when not
+/// smaller than the page. A page keeps serving the copies of the version
+/// it was made with until the worker makes it again.
+pub const VERSION: i64 = 3;
 
 /// The box a cover fills: a card at most about 300 CSS pixels wide, 2:3,
 /// on a 2x screen.
@@ -411,7 +414,8 @@ impl fmt::Debug for Copy {
 }
 
 /// The copies of a page, from its bytes in `format`: those of [`wanted`],
-/// but for any no smaller than the page (when browsers can show it).
+/// but for a screen copy no smaller than the page (when browsers can show
+/// it).
 pub fn make(
     bytes: &[u8],
     format: &str,
@@ -421,7 +425,7 @@ pub fn make(
 ) -> Result<Vec<Copy>, Error> {
     let pixels = variants::decode(bytes, limits)?;
     let wanted = wanted(pixels.width, pixels.height, format, screen, cover);
-    // A page browsers cannot show keeps its copies whatever their size.
+    // A page browsers cannot show keeps its screen copy whatever its size.
     let original_len = if shown_by_browsers(format) {
         bytes.len()
     } else {
@@ -430,8 +434,8 @@ pub fn make(
     from_pixels(pixels, &wanted, original_len)
 }
 
-/// `pixels` at each size of `wanted`, but for those no smaller than
-/// `original_len` bytes.
+/// `pixels` at each size of `wanted`, but for a screen copy no smaller
+/// than `original_len` bytes.
 fn from_pixels(pixels: Pixels, wanted: &[Wanted], original_len: usize) -> Result<Vec<Copy>, Error> {
     if wanted.is_empty() {
         return Ok(Vec::new());
@@ -475,9 +479,10 @@ fn from_pixels(pixels: Pixels, wanted: &[Wanted], original_len: usize) -> Result
             ),
             None => None,
         };
-        // What browsers take: the AVIF where there is one.
-        let shown = avif.as_ref().map_or(bytes.len(), Vec::len);
-        if shown >= original_len {
+        // A screen copy is there to save bytes: none, if it doesn't. Covers
+        // and thumbnails save the browser decoding whole pages, so they
+        // stay.
+        if w.kind == Kind::Screen && bytes.len() >= original_len {
             continue;
         }
         out.push(Copy {
@@ -1004,13 +1009,16 @@ mod tests {
     }
 
     #[test]
-    fn a_copy_no_smaller_than_the_page_is_dropped() {
-        // A flat page: its PNG is tiny, every JPEG of it bigger.
-        let png = koma_fixtures::png::gray(1600, 2400, |_, _| 255);
+    fn a_screen_copy_no_smaller_than_the_page_is_dropped_not_the_others() {
+        // A flat page: its PNG is tiny, every copy of it bigger. Its cover
+        // and thumbnail stay; its screen copy goes.
+        let png = koma_fixtures::png::gray(3200, 4800, |_, _| 255);
         let tiny = crate::variants::decode(&png, &Limits::default()).unwrap();
         let w = wanted(tiny.width, tiny.height, "png", Screen::Edge2560, true);
+        assert_eq!(w.len(), 3);
         let copies = from_pixels(tiny, &w, 100).unwrap();
-        assert!(copies.is_empty());
+        let kinds: Vec<Kind> = copies.iter().map(|c| c.kind).collect();
+        assert_eq!(kinds, [Kind::Cover, Kind::Thumb]);
     }
 
     /// Sizes and times of each copy of made-up pages, for the plan's
