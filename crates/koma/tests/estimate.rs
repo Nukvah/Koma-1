@@ -73,6 +73,22 @@ fn samples_asked_for_are_converted_and_scaled_to_the_books() {
     let accounts = Accounts::open(&data.join("accounts.db")).unwrap();
     accounts.create("mirelle", Role::Admin, None).unwrap();
     let asked: Vec<_> = samples.iter().map(|s| (s.hash, Preset::Lossless)).collect();
+    // Asked by a page that has since been left: the lease has run out, and
+    // the worker converts nothing for it.
+    let stale: Vec<_> = asked
+        .iter()
+        .map(|(h, p)| [h.to_hex().to_string(), p.as_str().to_owned()])
+        .collect();
+    accounts
+        .set_setting(
+            koma::estimate::ASKED,
+            &serde_json::json!({ "at": koma::accounts::now() - 60, "pages": stale }).to_string(),
+        )
+        .unwrap();
+    assert!(
+        !koma::estimate::run(&lib, &data, &c),
+        "a left page's ask runs out"
+    );
     koma::estimate::ask(&accounts, &asked).unwrap();
     // A few at a time, each look of the worker; then none left.
     let mut looks = 0;

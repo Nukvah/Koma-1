@@ -31,8 +31,10 @@ pub const SAMPLES: usize = 24;
 /// Samples asked for at once, at most.
 const MOST_ASKED: usize = 96;
 
-/// How long a request stands: after that the page asks again.
-const ASK_FOR: i64 = 600;
+/// How long a request stands: a lease, renewed by the page while it is
+/// open (it looks every 1.5 s). Left, the worker stops converting for it
+/// within this, once the few pages in hand are done.
+const ASK_FOR: i64 = 15;
 
 /// How long a converted sample is kept.
 const KEPT_FOR: i64 = 86_400;
