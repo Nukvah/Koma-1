@@ -1895,9 +1895,13 @@ impl Catalog {
             .prepare_cached(
                 "SELECT pages.hash, pages.format,
                         (SELECT colour FROM cover_colours c WHERE c.hash = pages.hash),
-                        (SELECT k.kind || ':' || k.width FROM copies k
-                         WHERE k.hash = pages.hash AND k.kind IN ('cover', 'screen')
-                         ORDER BY k.kind = 'cover' DESC LIMIT 1),
+                        -- The cover copy, else the screen one: two key
+                        -- lookups (an ORDER BY here took a temporary
+                        -- B-tree on every page that shows a cover).
+                        COALESCE((SELECT 'cover:' || k.width FROM copies k
+                                  WHERE k.hash = pages.hash AND k.kind = 'cover'),
+                                 (SELECT 'screen:' || k.width FROM copies k
+                                  WHERE k.hash = pages.hash AND k.kind = 'screen')),
                         EXISTS (SELECT 1 FROM copy_pages cp WHERE cp.hash = pages.hash
                                 AND cp.version = ?2 AND cp.error IS NULL),
                         (SELECT cp.version FROM copy_pages cp WHERE cp.hash = pages.hash),
