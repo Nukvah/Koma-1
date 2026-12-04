@@ -2,8 +2,8 @@
 
 A plan for the owner's review: nothing here is built yet. It replaces the
 page-copy chain of M5 and M9 (`variants.rs`, described in
-[development.md](../development.md)) and the lossy default of the book
-converter (`convert.rs`).
+[development.md](../development.md)), and moves the book converter
+(`convert.rs`) from rav1e to libaom.
 
 ## Why
 
@@ -12,8 +12,11 @@ converter (`convert.rs`).
   JPEG and WebP alone measured about 1.7 times the originals' space; AVIF
   came on top.
 - The reader shows a copy, not the original, on almost every screen, so
-  what is read is a second, lossy encode. After the converter's Default
-  preset (lossy AVIF q70 over the original) it is a third.
+  what is read is a second, lossy encode, and after the converter a third.
+- The converter's AVIF (quality 70, speed 6) was chosen by testing libaom,
+  but it runs on rav1e, which behaves differently: its speeds do not trade
+  quality for time as libaom's do (speeds 3 to 8 take about as long; 9 and
+  10 wreck the image), so the output does not match what was tested.
 - Every copy is state to keep in step: widths per library, format bits,
   versions, retries, `<picture>` choice in the browser. That is where the
   mixed results come from.
@@ -27,7 +30,7 @@ too heavy to show, or cannot be shown at all.
 |---|---|---|---|
 | Cover | every book: its cover page | 600 wide | jpegli, quality 98, 4:4:4 |
 | Thumbnail | every page | 240 wide | jpegli, distance 1.0, 4:4:4 |
-| Screen copy | a page whose long edge is over 3000 px, or that browsers cannot show (JPEG XL, BMP) | long edge 2560 | jpegli, distance 0.8, 4:4:4 |
+| Screen copy | a page whose long edge is over the library's threshold, or that browsers cannot show (JPEG XL, BMP) | the library's size, long edge | jpegli, distance 0.8, 4:4:4 |
 
 - No WebP, no AVIF copies: one format, the fastest to decode everywhere.
 - Every copy is made from the original, once: never from another copy.
@@ -38,8 +41,20 @@ too heavy to show, or cannot be shown at all.
   only: one file a book, so a few MB a library. On the 240 thumbnails
   (every page, shown small in the scrubber and set grids) distance 1.0 is
   already beyond what can be seen, and 98 would about double them.
-- Threshold 3000 and size 2560 are constants first; a setting only if the
-  owner asks.
+- The screen copy size is a library setting ("Screen copies"), as page
+  copy widths were, with two choices:
+
+  | Choice | Copy made when the long edge is over | Copy's long edge |
+  |---|---|---|
+  | 2560 (default) | 3000 | 2560 |
+  | 3200 | 3700 | 3200 |
+
+  Changing it makes a job for that library: each screen copy of the old
+  size is deleted (row, then file) and one of the new size made from the
+  original; pages now under the threshold just lose theirs. A page in
+  books of several libraries gets one screen copy, at the largest size any
+  of them asks for; it changes only when that largest size changes.
+  Covers and thumbnails do not depend on the setting.
 
 Measured, not guessed, before wave 2 is merged: on made-up pages (a 50 MP
 photo, a 1600 x 2400 scan, a line-art PNG) the size and encode time of each
@@ -63,8 +78,10 @@ copy, recorded in this file as the M9 numbers were.
   `thumb` or `screen`, files `blobs/ab/<hash>.<kind>.c1.jpg`.
 - `variants` and `variant_pages` dropped; `variant_failures` kept for
   retries, renamed `copy_failures`.
-- `libraries.widths` and `setting_changes.widths` (accounts) dropped, and
-  the "page copies" setting with them.
+- `libraries.widths` becomes `libraries.screen` (2560 or 3200), and
+  `setting_changes.widths` (accounts) likewise. Libraries that kept no
+  page copies at all get 2560: screen copies are only made where the
+  original is too big to read on.
 - `cover_colours` stays; the colour is taken from the cover copy.
 
 ## Getting the space back
@@ -78,13 +95,28 @@ copy, recorded in this file as the M9 numbers were.
 - Old copies are deleted only after the new cover and thumbnail of their
   page exist, so the library never shows blank while the worker catches up.
 
-## The converter
+## The converter: libaom instead of rav1e
 
-- Default preset (lossy AVIF q70 over the original) is removed.
-- What stays: Lossless (PNG and BMP to lossless WebP: same pixels, smaller)
-  and JPEG XL to a lossless or visually lossless form browsers show.
-- Anything lossy over an original only as an explicit choice with its
-  quality shown, if the owner wants one at all (open question 2).
+The converter stays as it is (Default: AVIF quality 70, speed 6,
+black-and-white pages in grayscale; Lossless: PNG and BMP to lossless WebP)
+and stays the job for heavy encoding, but encodes with libaom, which the
+quality 70, speed 6 preset was tested on.
+
+- Through `libavif-sys` with `default-features = false` and only
+  `codec-aom`: libavif 1.4 and libaom 3.15 built from their C source and
+  linked in, encoder only. Both BSD-2-Clause, already allowed by
+  `deny.toml`; they need cmake and nasm, which the build already needs
+  (jpegli, rav1d). Decoding stays on rav1d.
+- Grayscale pages as YUV 4:0:0, which libavif writes natively, instead of
+  luma with flat chroma.
+- rav1e and ravif leave the build entirely (the page copies no longer make
+  AVIF either).
+- To check before merging: libaom's memory on a 50 MP photo within the
+  1 GB budget container (tiling, threads), and its time per page at
+  speed 6, recorded here; the converter's estimates (`estimate.rs`)
+  re-measured, since they were timed on rav1e.
+- A converted page gets its cover, thumbnail and screen copy made again
+  from the new original.
 
 ## Waves
 
@@ -94,15 +126,15 @@ copy, recorded in this file as the M9 numbers were.
 | 2 | `koma-jpegli`: distance (bind `jpegli_set_distance`) and 4:4:4. The new copies module: cover, thumbnail, screen copy; measurements above |
 | 3 | Schema 27, the worker making the new copies, serving them; reader and grids on originals; old tables gone |
 | 4 | Old copy files deleted in the background; Storage and scrub updated |
-| 5 | Settings: the page copies setting removed (screen approved first, AGENTS.md); converter presets reworked; docs (`development.md`, README) |
+| 5 | Settings: "page copies" becomes "Screen copies" (2560 or 3200), its change job deleting the old size and making the new (screen approved first, AGENTS.md) |
+| 6 | The converter on libaom; rav1e and ravif removed; estimates re-measured; docs (`development.md`, README, licences) |
 
 Each wave one pull request, green before the next.
 
-## Open questions for the owner
+## Settled with the owner
 
-1. Thresholds: copies over a 3000 px long edge, at 2560. 3200 if reading on
-   a 4K screen (about half as big again each).
-2. The converter: drop lossy entirely, or keep one opt-in lossy preset
-   (jpegli distance 0.8, say)?
-3. Covers at quality 98 and thumbnails at distance 1.0, as above, or both
-   at 98?
+1. Screen copies are a per-library setting, 2560 or 3200; changing it
+   removes the old ones.
+2. The converter keeps lossy AVIF as the heavy-encoding job, on libaom.
+3. Covers at quality 98; thumbnails at distance 1.0 unless the owner asks
+   for 98 there too.
