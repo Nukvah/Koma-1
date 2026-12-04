@@ -407,7 +407,7 @@ pub async fn free(
     let (payload, title) = match field(&f, "op").parse::<i64>() {
         Ok(op) => (
             json!({ "op": op }),
-            "Free the originals one conversion kept",
+            "Free the originals one optimization kept",
         ),
         Err(_) if field(&f, "all") == "1" => (json!({}), "Free every kept original"),
         Err(_) => return Err(Failure::NotFound),

@@ -176,14 +176,14 @@ fn editor(r: &LibraryRow, me: i64, trash_days: i64) -> Markup {
                     }
                     small { "Pages are read as they are. A page larger than this is read from a copy of this size, and zooming in loads the page itself. Changing it makes those copies again." }
                 }
-                label class="field" { "Convert new uploads"
+                label class="field" { "Optimize new uploads"
                     select name="convert" {
                         option value="off" selected[r.convert.is_none()] { "Off" }
                         @for p in crate::convert::Preset::ALL {
                             option value=(p.as_str()) selected[r.convert == Some(p)] { (p.label()) " · " (p.pages()) }
                         }
                     }
-                    small { "Books added from now on are converted after their upload, a book at a time, in the night window when one is set on Jobs. The originals are kept for a while, with Undo." }
+                    small { "Books added from now on are optimized after their upload, a book at a time, in the night window when one is set on Jobs. The originals are kept for a while, with Undo." }
                 }
                 (who(r, me, &id("who")))
                 div class="st-foot" {
@@ -696,8 +696,8 @@ fn converter(c: &crate::optimise::Converter) -> Markup {
     html! {
         section class="st-card" id="converter" {
             div class="st-card-head" {
-                h2 { "Converter" }
-                span class="dim small" { "Converts books to smaller pages: from a series' ⋯ menu, its select mode, or a library's new uploads." }
+                h2 { "✨Optimize Pages" }
+                span class="dim small" { "Makes books' pages smaller: from a series' ⋯ menu, its select mode, or a library's new uploads." }
             }
             div class="st-line" {
                 div class="grow" {
@@ -718,8 +718,8 @@ fn converter(c: &crate::optimise::Converter) -> Markup {
                     b { "Night window" }
                     p class="dim small" {
                         @match &c.window {
-                            Some(w) => { "Conversions run from " (w.label()) ", your time when it was set. Run now on a waiting one starts it at once." },
-                            None => { "Off: conversions run whenever the worker is free. With a window they wait for the night." },
+                            Some(w) => { "Optimizing runs from " (w.label()) ", your time when it was set. Run now on a waiting one starts it at once." },
+                            None => { "Off: optimizing runs whenever the worker is free. With a window it waits for the night." },
                         }
                     }
                 }
@@ -1188,13 +1188,13 @@ pub fn storage(s: &crate::storage::Storage, all: bool, done: Option<Markup>) -> 
             }
         }
         div class="st-two" {
-            section class="st-card" aria-label="Saved by converting" {
-                h2 { "Saved by converting" }
+            section class="st-card" aria-label="Saved by optimizing" {
+                h2 { "Saved by optimizing" }
                 span class="sg-big ok" { (human_size(saved)) }
                 p class="dim small" {
-                    @if s.converted.0 == 0 { "No book converted yet: Convert… on a series, a collection or a library." }
+                    @if s.converted.0 == 0 { "No book optimized yet: ✨Optimize… on a series, a collection or a library." }
                     @else {
-                        (plural(s.converted.0, ("book", "books"))) " converted, " (human_size(s.converted.1)) " → " (human_size(s.converted.2)) "."
+                        (plural(s.converted.0, ("book", "books"))) " optimized, " (human_size(s.converted.1)) " → " (human_size(s.converted.2)) "."
                         @if s.kept.0 > 0 { " Undo is still possible for the " (s.kept.0) " whose originals are kept." }
                     }
                 }
@@ -1211,7 +1211,7 @@ pub fn storage(s: &crate::storage::Storage, all: bool, done: Option<Markup>) -> 
         section class="st-card" aria-label="Libraries" {
             div class="st-card-head" { h2 { "Libraries" } span class="dim small" { "Books only: page copies, the trash and kept originals are above." } }
             table class="sg-table" {
-                thead { tr { th { "Library" } th class="num" { "Books" } th class="num" { "Size" } th class="wide" { "Converted" } th class="num" { "Saved" } th class="wide" {} } }
+                thead { tr { th { "Library" } th class="num" { "Books" } th class="num" { "Size" } th class="wide" { "Optimized" } th class="num" { "Saved" } th class="wide" {} } }
                 tbody {
                     @for l in &s.libraries {
                         tr {
@@ -1225,7 +1225,7 @@ pub fn storage(s: &crate::storage::Storage, all: bool, done: Option<Markup>) -> 
                             td class="num" { @if l.saved > 0 { (human_size(l.saved)) } @else { span class="dim" { "—" } } }
                             td class="num wide" {
                                 @if l.convert {
-                                    a class="btn small" href={ "/convert?l=" (crate::libraries::encode_path_part(&l.library.folder)) } { "Convert…" }
+                                    a class="btn small" href={ "/convert?l=" (crate::libraries::encode_path_part(&l.library.folder)) } { "✨Optimize…" }
                                 }
                             }
                         }
@@ -1233,10 +1233,10 @@ pub fn storage(s: &crate::storage::Storage, all: bool, done: Option<Markup>) -> 
                 }
             }
         }
-        section class="st-card" id="biggest" aria-label="Biggest books not converted yet" {
-            div class="st-card-head" { h2 { "Biggest books not converted yet" } span class="dim small" { "EPUBs and books converted already are left out." } }
+        section class="st-card" id="biggest" aria-label="Biggest books not optimized yet" {
+            div class="st-card-head" { h2 { "Biggest books not optimized yet" } span class="dim small" { "EPUBs and books optimized already are left out." } }
             @if s.biggest.is_empty() {
-                p class="dim small" { "Every book is converted." }
+                p class="dim small" { "Every book is optimized." }
             } @else {
                 div class="st-rows" {
                     @for b in &s.biggest {
@@ -1245,14 +1245,14 @@ pub fn storage(s: &crate::storage::Storage, all: bool, done: Option<Markup>) -> 
                             span class="grow" { a href={ "/s/" (b.series) } { b { (b.label) } } span class="dim" { (b.about) } }
                             span class="sg-size" { (human_size(b.size)) }
                             @match b.left {
-                                None => a class="btn small" href={ "/convert?b=" (b.id) } { "Convert…" },
+                                None => a class="btn small" href={ "/convert?b=" (b.id) } { "✨Optimize…" },
                                 Some(why) => span class="dim small sg-why" { "Left: " (why) },
                             }
                         }
                     }
                 }
                 div class="st-line sg-foot" {
-                    span class="dim small grow" { (s.biggest.len()) " of " (s.not_converted) " books not converted yet" }
+                    span class="dim small grow" { (s.biggest.len()) " of " (s.not_converted) " books not optimized yet" }
                     @if !all && s.not_converted as usize > s.biggest.len() { a class="st-more" href="/storage?all#biggest" { "Show " (crate::storage::BIGGEST_ALL) } }
                 }
             }
@@ -1260,7 +1260,7 @@ pub fn storage(s: &crate::storage::Storage, all: bool, done: Option<Markup>) -> 
         section class="st-card" id="kept" aria-label="Kept originals" {
             div class="st-card-head" {
                 h2 { "Kept originals" }
-                span class="dim small" { (plural(s.kept.0, ("book", "books"))) " · " (human_size(s.kept.1)) " · for Undo of a conversion" }
+                span class="dim small" { (plural(s.kept.0, ("book", "books"))) " · " (human_size(s.kept.1)) " · for Undo of an optimization" }
             }
             div class="st-line" {
                 p class="dim small grow" {
@@ -1280,7 +1280,7 @@ pub fn storage(s: &crate::storage::Storage, all: bool, done: Option<Markup>) -> 
                         @let id = format!("free-{}", k.op);
                         div class="st-row" {
                             span class="grow" {
-                                b { @if k.title.is_empty() { "A conversion" } @else { (k.title) } " (" (plural(k.books, ("book", "books"))) ")" }
+                                b { @if k.title.is_empty() { "An optimization" } @else { (k.title) } " (" (plural(k.books, ("book", "books"))) ")" }
                                 span class="dim" { "by " (if k.by.is_empty() { "the worker" } else { k.by.as_str() }) " · " (human_size(k.before)) " → " (human_size(k.after)) }
                             }
                             span class="sg-size" { (human_size(k.before)) }
@@ -1290,7 +1290,7 @@ pub fn storage(s: &crate::storage::Storage, all: bool, done: Option<Markup>) -> 
                                 form class="st-form" method="post" action="/storage/free" {
                                     input type="hidden" name="op" value=(k.op);
                                     h2 { "Free these originals?" }
-                                    p class="dim small" { (human_size(k.before)) " are freed for good, and Undo of this conversion ends. The converted books stay." }
+                                    p class="dim small" { (human_size(k.before)) " are freed for good, and Undo of this optimization ends. The optimized books stay." }
                                     div class="st-foot" {
                                         button class="btn danger-fill" type="submit" { "Free " (human_size(k.before)) }
                                         button class="btn" type="button" popovertarget=(id) popovertargetaction="hide" { "Cancel" }
@@ -1301,13 +1301,13 @@ pub fn storage(s: &crate::storage::Storage, all: bool, done: Option<Markup>) -> 
                     }
                 }
                 div class="st-line sg-foot" {
-                    span class="dim small grow" { "One line per conversion · the newest first" }
+                    span class="dim small grow" { "One line per optimization · the newest first" }
                     button class="btn small danger" type="button" popovertarget="free-all" { "Free all now…" }
                     div id="free-all" class="st-pop" popover {
                         form class="st-form" method="post" action="/storage/free" {
                             input type="hidden" name="all" value="1";
                             h2 { "Free every kept original?" }
-                            p class="dim small" { (human_size(s.kept.1)) " are freed for good, and no conversion can be undone after. The converted books stay." }
+                            p class="dim small" { (human_size(s.kept.1)) " are freed for good, and no optimization can be undone after. The optimized books stay." }
                             div class="st-foot" {
                                 button class="btn danger-fill" type="submit" { "Free " (human_size(s.kept.1)) }
                                 button class="btn" type="button" popovertarget="free-all" popovertargetaction="hide" { "Cancel" }

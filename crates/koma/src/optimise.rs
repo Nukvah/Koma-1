@@ -448,13 +448,13 @@ pub async fn convert_apply(
         Scope::Picked(_) => {
             let names: Vec<&str> = books.iter().map(|b| b.label.as_str()).collect();
             format!(
-                "Convert {} of {} to {}",
+                "Optimize {} of {} to {}",
                 list_names(&names),
                 a.name,
                 preset.pages()
             )
         }
-        _ => format!("Convert {} to {}", a.name, preset.pages()),
+        _ => format!("Optimize {} to {}", a.name, preset.pages()),
     };
     let ids: Vec<i64> = books.iter().map(|b| b.id).collect();
     let (id, name) = (me.id, me.name.clone());
@@ -477,7 +477,7 @@ pub async fn converter_settings(
     Extension(me): Extension<Viewer>,
     body: axum::body::Bytes,
 ) -> Result<Response, Failure> {
-    crate::auth::admin_only(&me, "set up the converter")?;
+    crate::auth::admin_only(&me, "set up page optimizing")?;
     let f = form(&body);
     if !field(&f, "days").is_empty() {
         let days: i64 = field(&f, "days").parse().map_err(|_| Failure::NotFound)?;

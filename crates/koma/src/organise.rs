@@ -1379,7 +1379,7 @@ fn can_undo(c: &Catalog, e: &Entry) -> Result<(), String> {
             match kept {
                 None => return Err(format!("the original of {} is no longer kept", e.to)),
                 Some(k) if Some(k.converted) != now => {
-                    return Err(format!("{} changed since it was converted", e.to));
+                    return Err(format!("{} changed since it was optimized", e.to));
                 }
                 Some(_) => {}
             }

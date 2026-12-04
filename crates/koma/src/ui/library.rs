@@ -1219,7 +1219,7 @@ fn toolbar(s: &Shelf<'_>) -> Markup {
                 a class="pill" href={
                     "/convert?l=" (crate::libraries::encode_path_part(&l.folder))
                     @if let Some(c) = &a.collection { "&c=" (crate::libraries::encode_path_part(c)) }
-                } { "Convert…" }
+                } { "✨Optimize…" }
             }
             div class="seg" role="group" aria-label="View" {
                 a href=(a.with(|x| x.view = View::Grid).url(l))

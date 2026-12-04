@@ -1503,7 +1503,7 @@ pub fn step(
             .book_label(book)?
             .map(|(name, ..)| name)
             .unwrap_or_default();
-        let message = format!("converting {name}");
+        let message = format!("optimizing {name}");
         catalog.set_op(op, "running", done, total, &message)?;
         // A pause or a cancel is looked for every few seconds, between pages.
         let last_look = std::cell::Cell::new(std::time::Instant::now());

@@ -320,7 +320,8 @@ cannot be shown (`koma::copies`; the plan and the measurements are in
   and in `koma scrub`) keeps a page copy only if it is of this version and
   its page is in a book, and an old-style one only while its page still
   has old copies listed: files left by a kill, or by an older Koma-1, go.
-- The book converter (M9 wave 3, `convert.rs`) is described in
+- The book converter (M9 wave 3, `convert.rs`; "✨Optimize Pages" in the
+  UI since the page copies rework, its URLs still `/convert`) is described in
   [prototype/m9-progress.md](prototype/m9-progress.md#the-converter-as-built);
   its estimates and the Storage page (wave 4, `estimate.rs`, `storage.rs`,
   catalogue schema 25) in
