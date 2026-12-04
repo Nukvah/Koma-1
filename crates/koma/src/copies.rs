@@ -10,11 +10,15 @@
 //! - A **screen copy** ([`Kind::Screen`]) for a page bigger than its
 //!   library's [`Screen`] threshold, or in a format browsers cannot show
 //!   ([`shown_by_browsers`]): brought down to the setting's edge.
-//! - Every copy is a JPEG through jpegli, chroma at full resolution
-//!   (4:4:4), at its kind's quality ([`Kind::quality`]); gray pages as gray.
-//!   Each is made from the original, once: never from another copy.
+//! - Covers and thumbnails are AVIF through libaom ([`Kind::avif`]: 10-bit,
+//!   tuned for image quality, at the owner's settings), each with a JPEG
+//!   next to it for browsers without AVIF ([`formats`]); screen copies are
+//!   JPEG only. JPEGs go through jpegli, chroma at full resolution (4:4:4),
+//!   at their kind's quality ([`Kind::quality`]); gray pages stay gray in
+//!   both. Each is made from the original, once: never from another copy.
 //! - A copy no smaller than the original is dropped, the original serves,
-//!   unless browsers cannot show the original.
+//!   unless browsers cannot show the original: for covers and thumbnails
+//!   the AVIF is what is compared, as every browser Koma-1 serves shows it.
 //!
 //! Pages are decoded by [`variants::decode`], with its [`Limits`].
 
@@ -35,7 +39,10 @@ use crate::variants::{self, Error, JobEnd, Limits, Pixels};
 
 /// Raised when what copies are made, or how, changes: older ones are made
 /// again.
-pub const VERSION: i64 = 1;
+/// 2: covers and thumbnails in AVIF, with a JPEG at quality 90 for
+/// browsers without it. A page keeps serving the copies of the version it
+/// was made with until the worker makes it again.
+pub const VERSION: i64 = 2;
 
 /// The box a cover fills: a card at most about 300 CSS pixels wide, 2:3,
 /// on a 2x screen.
@@ -44,12 +51,33 @@ pub const COVER_BOX: (u32, u32) = (600, 900);
 /// The box a thumbnail fills: the reader's scrubber and page grids.
 pub const THUMB_BOX: (u32, u32) = (240, 360);
 
-/// jpegli quality of covers: distance 0.28. One a book, looked at most.
-pub const COVER_QUALITY: f32 = 98.0;
+/// jpegli quality of covers' JPEG: distance 1.0. Only browsers without
+/// AVIF take it ([`COVER_AVIF`]).
+pub const COVER_QUALITY: f32 = 90.0;
 
-/// jpegli quality of thumbnails: distance 1.0, beyond what can be seen at
-/// their size; there is one for every page.
+/// jpegli quality of thumbnails' JPEG: distance 1.0, as covers'.
 pub const THUMB_QUALITY: f32 = 90.0;
+
+/// Covers in AVIF: quality 91, speed 6, 10-bit, tuned for image quality.
+/// The owner saw no difference up to 92, which is a fifth bigger; speed 6
+/// takes about 0.3 s on one core, where speed 1 took 10 to 20.
+pub const COVER_AVIF: koma_avif::Options = koma_avif::Options {
+    quality: 91,
+    speed: 6,
+    depth: 10,
+    tune_iq: true,
+};
+
+/// Thumbnails in AVIF: quality 85, speed 6, 10-bit, tuned for image
+/// quality. Every page has one, so the owner chose speed 6 (under 0.1 s on
+/// one core, against 1 to 5 s at speed 1 for files about 5% smaller), and
+/// raised the quality from 80 to make up for it.
+pub const THUMB_AVIF: koma_avif::Options = koma_avif::Options {
+    quality: 85,
+    speed: 6,
+    depth: 10,
+    tune_iq: true,
+};
 
 /// jpegli quality of screen copies: distance 0.46 (jpegli's distance is
 /// `0.1 + (100 - quality) * 0.09`). The owner chose it over 92 (0.82), whose
@@ -92,6 +120,26 @@ impl Kind {
             Kind::Thumb => THUMB_QUALITY,
             Kind::Screen => SCREEN_QUALITY,
         }
+    }
+
+    /// Its AVIF's settings, for the kinds made in AVIF too.
+    pub fn avif(self) -> Option<koma_avif::Options> {
+        match self {
+            Kind::Cover => Some(COVER_AVIF),
+            Kind::Thumb => Some(THUMB_AVIF),
+            Kind::Screen => None,
+        }
+    }
+}
+
+/// The files a copy of `kind` made with `version` has, by extension, the
+/// one shown first first: from version 2, covers and thumbnails in AVIF
+/// and JPEG; before, and screen copies, JPEG only.
+pub fn formats(kind: Kind, version: i64) -> &'static [&'static str] {
+    if version >= 2 && kind.avif().is_some() {
+        &["avif", "jpg"]
+    } else {
+        &["jpg"]
     }
 }
 
@@ -218,8 +266,13 @@ fn scaled(width: u32, height: u32, to: u32, of: u32) -> (u32, u32) {
 /// A copy shown in a page's place, as the catalogue gives it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CopyRef {
-    /// One of this chain, made with [`VERSION`].
-    New { kind: Kind, width: u32 },
+    /// One of this chain, made with `version` (a page keeps those of the
+    /// version it was made with until it is made again).
+    New {
+        kind: Kind,
+        width: u32,
+        version: i64,
+    },
     /// One of the chain before schema 27 (`old_copies`): shown until the
     /// page has its new copies, then removed.
     Old {
@@ -230,39 +283,70 @@ pub enum CopyRef {
 }
 
 impl CopyRef {
-    /// Its URL, for the page `hash`.
-    pub fn url(&self, hash: &blake3::Hash) -> String {
+    /// Its URLs, for the page `hash`.
+    pub fn src(&self, hash: &blake3::Hash) -> Src {
         match self {
-            CopyRef::New { kind, width } => url(hash, *kind, *width),
+            CopyRef::New {
+                kind,
+                width,
+                version,
+            } => Src::of(hash, *kind, *width, *version),
             CopyRef::Old {
                 width,
                 version,
                 format,
-            } => format!(
+            } => Src::only(format!(
                 "/p/{}.{}",
                 hash.to_hex(),
                 crate::blobs::variant_suffix(*width, *version, format)
-            ),
+            )),
         }
     }
 }
 
-/// The URL of a page's copy: `/p/<hash>.<kind>.<width>.c<version>.jpg`.
-/// The name says its size and version, so it is cached for good.
-pub fn url(hash: &blake3::Hash, kind: Kind, width: u32) -> String {
+/// Where a picture is: its AVIF, for a `<source type="image/avif">`, if
+/// it has one, and the URL every browser shows (a JPEG copy, or the page).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Src {
+    pub avif: Option<String>,
+    pub url: String,
+}
+
+impl Src {
+    /// A picture with one file.
+    pub fn only(url: String) -> Self {
+        Src { avif: None, url }
+    }
+
+    /// A page's copy made with `version`.
+    pub fn of(hash: &blake3::Hash, kind: Kind, width: u32, version: i64) -> Self {
+        let formats = formats(kind, version);
+        Src {
+            avif: formats
+                .contains(&"avif")
+                .then(|| url(hash, kind, width, version, "avif")),
+            url: url(hash, kind, width, version, "jpg"),
+        }
+    }
+}
+
+/// The URL of a page's copy:
+/// `/p/<hash>.<kind>.<width>.c<version>.<format>`. The name says its size
+/// and version, so it is cached for good.
+pub fn url(hash: &blake3::Hash, kind: Kind, width: u32, version: i64, format: &str) -> String {
     format!(
         "/p/{}.{}",
         hash.to_hex(),
-        crate::blobs::copy_suffix(kind, width, VERSION)
+        crate::blobs::copy_suffix(kind, width, version, format)
     )
 }
 
 /// The picture shown for a cover: its copy ([`crate::catalog::Cover::copy`]),
 /// else the page itself.
-pub fn cover_src(c: &crate::catalog::Cover) -> String {
+pub fn cover_src(c: &crate::catalog::Cover) -> Src {
     match &c.copy {
-        Some(copy) => copy.url(&c.hash),
-        None => format!("/p/{}.{}", c.hash.to_hex(), c.format),
+        Some(copy) => copy.src(&c.hash),
+        None => Src::only(format!("/p/{}.{}", c.hash.to_hex(), c.format)),
     }
 }
 
@@ -271,14 +355,15 @@ pub fn cover_src(c: &crate::catalog::Cover) -> String {
 pub fn thumb_src(
     catalog: &crate::catalog::Catalog,
     page: &crate::catalog::Page,
-) -> Result<String, crate::catalog::Error> {
+) -> Result<Src, crate::catalog::Error> {
+    let version = catalog.copies_version(&page.hash)?.unwrap_or(VERSION);
     Ok(catalog
         .copies_of(&page.hash)?
         .into_iter()
         .find(|c| c.0 == Kind::Thumb)
         .map_or_else(
-            || crate::html::page_url(page),
-            |(kind, width, _)| url(&page.hash, kind, width),
+            || Src::only(crate::html::page_url(page)),
+            |(kind, width, _)| Src::of(&page.hash, kind, width, version),
         ))
 }
 
@@ -290,17 +375,37 @@ pub struct Copy {
     pub height: u32,
     /// A JPEG.
     pub bytes: Vec<u8>,
+    /// The AVIF, for the kinds made in AVIF too ([`Kind::avif`]).
+    pub avif: Option<Vec<u8>>,
+}
+
+impl Copy {
+    /// Its files: `(format, bytes)`, as [`formats`] names them.
+    pub fn files(&self) -> Vec<(&'static str, &[u8])> {
+        let mut out = Vec::with_capacity(2);
+        if let Some(a) = &self.avif {
+            out.push(("avif", a.as_slice()));
+        }
+        out.push(("jpg", self.bytes.as_slice()));
+        out
+    }
+
+    /// The bytes of all its files.
+    pub fn length(&self) -> u64 {
+        self.files().iter().map(|f| f.1.len() as u64).sum()
+    }
 }
 
 impl fmt::Debug for Copy {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} {}x{} ({} bytes)",
+            "{} {}x{} ({} bytes, AVIF {:?})",
             self.kind.name(),
             self.width,
             self.height,
-            self.bytes.len()
+            self.bytes.len(),
+            self.avif.as_ref().map(Vec::len)
         )
     }
 }
@@ -359,7 +464,20 @@ fn from_pixels(pixels: Pixels, wanted: &[Wanted], original_len: usize) -> Result
                     e => Error::Encode(e.to_string()),
                 }
             })?;
-        if bytes.len() >= original_len {
+        let avif = match w.kind.avif() {
+            Some(options) => Some(
+                koma_avif::encode_with(&data, w.width, w.height, gray, &options).map_err(|e| {
+                    match e {
+                        koma_avif::Error::Dimensions => Error::Limit("too large for AVIF"),
+                        e => Error::Encode(e.to_string()),
+                    }
+                })?,
+            ),
+            None => None,
+        };
+        // What browsers take: the AVIF where there is one.
+        let shown = avif.as_ref().map_or(bytes.len(), Vec::len);
+        if shown >= original_len {
             continue;
         }
         out.push(Copy {
@@ -367,6 +485,7 @@ fn from_pixels(pixels: Pixels, wanted: &[Wanted], original_len: usize) -> Result
             width: w.width,
             height: w.height,
             bytes,
+            avif,
         });
     }
     Ok(out)
@@ -409,25 +528,33 @@ fn make_page(library: &Path, blobs: &BlobStore, limits: &Limits, task: &CopyTask
     };
     let mut rows = Vec::with_capacity(copies.len());
     for c in &copies {
-        if let Err(e) = write_blob(blobs, &task.hash, c) {
-            let path = blobs.copy_path(&task.hash, c.kind, c.width);
-            return Made::Failed(ScanError::Io(path, e));
+        for (format, bytes) in c.files() {
+            if let Err(e) = write_blob(blobs, &task.hash, c, format, bytes) {
+                let path = blobs.copy_path(&task.hash, c.kind, c.width, format);
+                return Made::Failed(ScanError::Io(path, e));
+            }
         }
-        rows.push((c.kind, c.width, c.height, c.bytes.len() as u64));
+        rows.push((c.kind, c.width, c.height, c.length()));
     }
     Made::Done(Ok(rows))
 }
 
-fn write_blob(blobs: &BlobStore, hash: &blake3::Hash, c: &Copy) -> io::Result<()> {
+fn write_blob(
+    blobs: &BlobStore,
+    hash: &blake3::Hash,
+    c: &Copy,
+    format: &str,
+    bytes: &[u8],
+) -> io::Result<()> {
     let (temp, mut file) = blobs.temp()?;
-    file.write_all(&c.bytes)?;
+    file.write_all(bytes)?;
     file.sync_data()?;
     drop(file);
     blobs
         .commit(
             &temp,
             hash,
-            &crate::blobs::copy_suffix(c.kind, c.width, VERSION),
+            &crate::blobs::copy_suffix(c.kind, c.width, VERSION, format),
         )
         .map(drop)
 }
@@ -448,11 +575,13 @@ fn remove_replaced(
         if version == VERSION && keep.iter().any(|k| (k.0, k.1) == (kind, width)) {
             continue;
         }
-        let path = blobs.copy_path_of(hash, kind, width, version);
-        match fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(ScanError::Io(path, e)),
+        for format in formats(kind, version) {
+            let path = blobs.copy_path_of(hash, kind, width, version, format);
+            match fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(ScanError::Io(path, e)),
+            }
         }
     }
     Ok(())

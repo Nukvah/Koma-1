@@ -229,13 +229,27 @@ The worker makes a copy only where the original is too heavy to show, or
 cannot be shown (`koma::copies`; the plan and the measurements are in
 [prototype/page-copies-plan.md](prototype/page-copies-plan.md)):
 
-| Copy | Made for | Size | jpegli quality (distance) |
-|---|---|---|---|
-| cover | a present book's cover page | fills 600 x 900 | 98 (0.28) |
-| thumbnail | every page | fills 240 x 360 | 90 (1.0) |
-| screen | a page whose long edge is over the library's threshold, or that browsers cannot show (JPEG XL, BMP) | the library's edge, long side | 96 (0.46) |
+| Copy | Made for | Size | AVIF (libaom) | jpegli quality (distance) |
+|---|---|---|---|---|
+| cover | a present book's cover page | fills 600 x 900 | quality 91, speed 6, 10-bit, tune IQ | 90 (1.0), for browsers without AVIF |
+| thumbnail | every page | fills 240 x 360 | quality 85, speed 6, 10-bit, tune IQ | 90 (1.0), for browsers without AVIF |
+| screen | a page whose long edge is over the library's threshold, or that browsers cannot show (JPEG XL, BMP) | the library's edge, long side | none | 96 (0.46) |
 
-- One format: JPEG through `koma-jpegli` (jpegli from libjxl 0.10.2, C++
+- Covers and thumbnails (copies version 2) are AVIF through `koma-avif`, at
+  the owner's settings (`copies::COVER_AVIF`, `THUMB_AVIF`), each with a
+  JPEG next to it: pages offer both in a `<picture>` (`<source
+  type="image/avif">`, then the `<img>`), and the reader's script asks for
+  the AVIF once a 1x1 one has decoded. The AVIF is what is compared with
+  the page: a copy no smaller is dropped. Both are speed 6: on one core of
+  the dev container (made-up pages with heavy grain) a thumbnail takes
+  0.08 s and a 635 x 900 cover about 0.3 s, against 4.4 s and 11 to 21 s
+  at speed 1, which the owner first asked for (thumbnails then at quality
+  80: 40 KB, where 85 at speed 6 makes 37 KB). Making every
+  page again for version 2 takes the worker a while; meanwhile each page
+  keeps serving its version 1 JPEGs (the catalogue and the reader carry
+  the version each page was made with), and the sweep keeps them.
+
+- JPEGs go through `koma-jpegli` (jpegli from libjxl 0.10.2, C++
   built with CMake, so building needs `cmake` and a C++ compiler), 4:4:4,
   progressive. The crate takes a whole quality and turns it into jpegli's
   distance, `0.1 + (100 - quality) * 0.09`.
@@ -288,8 +302,10 @@ cannot be shown (`koma::copies`; the plan and the measurements are in
 - Copies belong to page content, not to books: `copies` and `copy_pages`
   (catalogue schema 27; 28 adds `old_copies.length`) are keyed by the page's hash, so a page in two
   books, or a book moved, is not redone. Their bytes are blobs next to the
-  page, `<data>/blobs/ab/<hash>.<kind>.<width>.c<version>.jpg`, served at
-  `/p/<hash>.<kind>.<width>.c<version>.jpg` (`copies::url`). Copies of a
+  page, `<data>/blobs/ab/<hash>.<kind>.<width>.c<version>.<format>`, served
+  at `/p/<hash>.<kind>.<width>.c<version>.<format>` (`copies::url`; the
+  formats of each kind and version in `copies::formats`); a copy's length
+  is that of all its files. Copies of a
   page that leaves the library are removed when the worker frees unused
   blobs (or by `koma scrub`).
 - Once the job queue is empty, every present book with a page lacking
@@ -318,18 +334,20 @@ cannot be shown (`koma::copies`; the plan and the measurements are in
   A page whose copies failed keeps its old ones. Storage shows "Old page
   copies" until none is left.
 - The sweep (`BlobStore::sweep`, at the worker's start, after an erase,
-  and in `koma scrub`) keeps a page copy only if it is of this version and
-  its page is in a book, and an old-style one only while its page still
+  and in `koma scrub`) keeps a page copy only if its page is in a book and
+  it is of this version, or of the older one the page still serves, and an old-style one only while its page still
   has old copies listed: files left by a kill, or by an older Koma-1, go.
 - The book converter's Default preset encodes AVIF with libaom
   (`koma-avif`: quality 70, speed 6, as `avifenc -q 70 -s 6`, the values it
-  was chosen on; one thread and one tile, so the bytes do not depend on the
-  machine): colour pages in YUV 4:4:4, gray ones in 4:0:0. It used rav1e
+  was chosen on, 10-bit and tuned for image quality as the owner asked
+  (`convert::AVIF_OPTIONS`); one thread and one tile, so the bytes do not
+  depend on the machine): colour pages in YUV 4:4:4, gray ones in 4:0:0. It used rav1e
   (through `ravif`) before, whose speeds do not trade quality for time as
   libaom's do; catalogue schema 29 forgets the estimate samples made with
-  it. libaom takes about 25 bytes a pixel (a 50 MP photo: 1.4 GB at its
-  peak, 18 s on one core of the dev container), so the converter counts 28
-  a pixel when it runs pages side by side; a page that needs more runs
+  it, and 30 those made at 8 bits before tune IQ. At 10 bits libaom takes
+  about 38 bytes a pixel (a 50 MP photo: 1.9 GB at its peak, 24 s on one
+  core of the dev container; 8 bits took 1.4 GB and 18 s), so the
+  converter counts 40 a pixel when it runs pages side by side; a page that needs more runs
   alone. No page is left out for memory: when a book has pages whose encode
   would take more than all the memory the process may use, ✨Optimize Pages
   warns of it (how many, the largest, what it needs and what there is) and

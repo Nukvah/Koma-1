@@ -13,8 +13,8 @@ and collections as an endless grid or a sortable table, what was read and
 added lately, search as you type from anywhere (`/`), series pages,
 downloads of the originals, and a reader: pages one or two at a time or as a
 strip, with a scrubber, thumbnails and zoom, and EPUB books as text with
-their contents. Pages are shown as they are; the worker makes a JPEG cover and
-thumbnail of each, and a screen-sized copy of a page too large to read on
+their contents. Pages are shown as they are; the worker makes an AVIF cover and
+thumbnail of each (with a JPEG for browsers without AVIF), and a screen-sized copy of a page too large to read on
 (over 3000 or 3700 px, as each library's settings say). Everyone signs in (a password, a passkey, or a sign-in proxy); each account
 keeps its own reading positions and reader settings across devices, and has a private folder,
 `/data/library/~name`, that nobody else sees. The admin (in the shared libraries) and users (in their own

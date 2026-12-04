@@ -138,11 +138,14 @@ pub struct PageImage {
     pub screen: Option<(u32, u32)>,
     /// Its thumbnail's width, if it has one.
     pub thumb: Option<u32>,
+    /// The [`copies::VERSION`] its copies were made with: a page keeps
+    /// those of the version before until it is made again.
+    pub version: i64,
 }
 
 impl PageImage {
     /// A page whose header gave no size is taken as a usual 2:3 page.
-    pub fn new(page: &Page, copies: &[(Kind, u32, u32)]) -> Self {
+    pub fn new(page: &Page, copies: &[(Kind, u32, u32)], version: i64) -> Self {
         let (width, height) = page.size.map_or((1440, 2160), |s| (s.width, s.height));
         let find = |k| copies.iter().find(|c| c.0 == k);
         Self {
@@ -152,6 +155,7 @@ impl PageImage {
             height,
             screen: find(Kind::Screen).map(|c| (c.1, c.2)),
             thumb: find(Kind::Thumb).map(|c| c.1),
+            version,
         }
     }
 
@@ -165,10 +169,14 @@ impl PageImage {
         format!("/p/{}.{}", self.hash.to_hex(), self.format)
     }
 
+    fn screen_url(&self, width: u32) -> String {
+        copies::url(&self.hash, Kind::Screen, width, self.version, "jpg")
+    }
+
     /// The picture's `src`: its screen copy, else the page itself.
     fn url(&self) -> String {
         match self.screen {
-            Some((w, _)) => copies::url(&self.hash, Kind::Screen, w),
+            Some((w, _)) => self.screen_url(w),
             None => self.own_url(),
         }
     }
@@ -180,7 +188,7 @@ impl PageImage {
         match self.screen {
             Some((w, _)) if self.shows_itself() => format!(
                 "{} {w}w, {} {}w",
-                copies::url(&self.hash, Kind::Screen, w),
+                self.screen_url(w),
                 self.own_url(),
                 self.width
             ),
@@ -200,11 +208,14 @@ impl PageImage {
     /// loaded when near the view; else its screen copy, else itself.
     pub fn thumb(&self, alt: &str) -> Markup {
         let src = match self.thumb {
-            Some(w) => copies::url(&self.hash, Kind::Thumb, w),
-            None => self.url(),
+            Some(w) => copies::Src::of(&self.hash, Kind::Thumb, w, self.version),
+            None => copies::Src::only(self.url()),
         };
         html! {
-            img src=(src) width=(self.width) height=(self.height) alt=(alt) loading="lazy" decoding="async";
+            picture class="av" {
+                (super::library::avif_source(&src))
+                img src=(src.url) width=(self.width) height=(self.height) alt=(alt) loading="lazy" decoding="async";
+            }
         }
     }
 
@@ -860,9 +871,9 @@ pub fn finished(f: &Finished<'_>) -> String {
     .into_string()
 }
 
-/// The book's pages for the reader's script: `{"v": copies version,
-/// "p": [{"h", "f", "w", "ht", "s": [screen copy width, height] or null,
-/// "t": thumbnail width or null}],
+/// The book's pages for the reader's script: `{"p": [{"h", "f", "w", "ht",
+/// "s": [screen copy width, height] or null, "t": thumbnail width or null,
+/// "c": the copies' version}],
 /// "vid": [{"h", "f", "at", "n", "d", "w", "ht"}]}`.
 pub fn pages_json(pages: &[PageImage], videos: &[crate::catalog::Video]) -> String {
     let p: Vec<serde_json::Value> = pages
@@ -875,6 +886,7 @@ pub fn pages_json(pages: &[PageImage], videos: &[crate::catalog::Video]) -> Stri
                 "ht": p.height,
                 "s": p.screen,
                 "t": p.thumb,
+                "c": p.version,
             })
         })
         .collect();
@@ -894,7 +906,7 @@ pub fn pages_json(pages: &[PageImage], videos: &[crate::catalog::Video]) -> Stri
             })
         })
         .collect();
-    serde_json::json!({ "v": copies::VERSION, "p": p, "vid": vids }).to_string()
+    serde_json::json!({ "p": p, "vid": vids }).to_string()
 }
 
 #[cfg(test)]
@@ -910,19 +922,20 @@ mod tests {
             height: 4000,
             screen,
             thumb: Some(540),
+            version: 2,
         };
         let h = blake3::hash(b"Starfall").to_hex();
         // A big photo: its screen copy, the page itself where the browser
         // wants more pixels.
         let big = page("jpg", Some((2560, 1707)));
-        assert_eq!(big.url(), format!("/p/{h}.screen.2560.c1.jpg"));
+        assert_eq!(big.url(), format!("/p/{h}.screen.2560.c2.jpg"));
         assert_eq!(
             big.srcset(),
-            format!("/p/{h}.screen.2560.c1.jpg 2560w, /p/{h}.jpg 6000w")
+            format!("/p/{h}.screen.2560.c2.jpg 2560w, /p/{h}.jpg 6000w")
         );
         // Most browsers cannot show JPEG XL: its copy alone.
         let jxl = page("jxl", Some((2560, 1707)));
-        assert_eq!(jxl.url(), format!("/p/{h}.screen.2560.c1.jpg"));
+        assert_eq!(jxl.url(), format!("/p/{h}.screen.2560.c2.jpg"));
         assert!(jxl.srcset().is_empty());
         // No copy: the page itself.
         let small = page("png", None);
@@ -932,7 +945,9 @@ mod tests {
             small
                 .thumb("")
                 .into_string()
-                .contains(&format!("/p/{h}.thumb.540.c1.jpg"))
+                .contains(&format!(
+                    "<source type=\"image/avif\" srcset=\"/p/{h}.thumb.540.c2.avif\"><img src=\"/p/{h}.thumb.540.c2.jpg\""
+                ))
         );
     }
 

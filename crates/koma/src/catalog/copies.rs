@@ -8,8 +8,14 @@ use super::{
 };
 use crate::copies::{Kind, Screen};
 
+/// A copy of a book's page: `(page number, kind, width, height, version
+/// made with)`.
+pub type BookCopy = (i64, Kind, u32, u32, i64);
+
 /// Schema 27: page copies. Their bytes are blobs named
-/// `<hash>.<kind>.<width>.c<version>.jpg` (`blobs::copy_suffix`).
+/// `<hash>.<kind>.<width>.c<version>.<format>` (`blobs::copy_suffix`;
+/// formats by kind and version: `copies::formats`); a copy's length is
+/// that of all its files.
 pub(super) const COPIES: &str = "CREATE TABLE IF NOT EXISTS copies (
     hash      BLOB NOT NULL,          -- the page's
     kind      TEXT NOT NULL,          -- copies::Kind: cover, thumb, screen
@@ -56,6 +62,10 @@ pub(super) const MIGRATE_27_TO_28: &str = "ALTER TABLE old_copies ADD COLUMN len
 /// the estimate samples made with rav1e are forgotten (their blobs freed
 /// with the next sweep), so estimates are measured again.
 pub(super) const MIGRATE_28_TO_29: &str = "DELETE FROM convert_samples WHERE preset = 'default';";
+
+/// Schema 29 to 30: the Default preset is 10-bit and tuned for image
+/// quality now (`convert::AVIF_OPTIONS`): its samples are made again.
+pub(super) const MIGRATE_29_TO_30: &str = "DELETE FROM convert_samples WHERE preset = 'default';";
 
 /// Libraries' screen copy setting, for a new catalogue and an old one.
 pub(super) const LIBRARY_SCREEN: &str =
@@ -351,33 +361,31 @@ impl Catalog {
         )
     }
 
-    /// The copies of every page of a book made with `version`, as
-    /// `(page number, kind, width, height)`, by page.
-    pub fn book_copies(
-        &self,
-        book_id: i64,
-        version: i64,
-    ) -> Result<Vec<(i64, Kind, u32, u32)>, Error> {
+    /// The copies of every page of a book, as `(page number, kind, width,
+    /// height, version made with)`, by page: a page keeps serving those of
+    /// an older version until it is made again.
+    pub fn book_copies(&self, book_id: i64) -> Result<Vec<BookCopy>, Error> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT pages.number, copies.kind, copies.width, copies.height FROM pages
+            "SELECT pages.number, copies.kind, copies.width, copies.height, cp.version FROM pages
              JOIN copies ON copies.hash = pages.hash
-             JOIN copy_pages cp ON cp.hash = pages.hash AND cp.version = ?2
+             JOIN copy_pages cp ON cp.hash = pages.hash
              WHERE pages.book_id = ?1
              ORDER BY pages.number",
         )?;
-        let rows = stmt.query_map(params![book_id, version], |r| {
+        let rows = stmt.query_map(params![book_id], |r| {
             Ok((
                 r.get::<_, i64>(0)?,
                 r.get::<_, String>(1)?,
                 r.get(2)?,
                 r.get(3)?,
+                r.get(4)?,
             ))
         })?;
         let mut out = Vec::new();
         for row in rows {
-            let (n, kind, w, h) = row?;
+            let (n, kind, w, h, v) = row?;
             if let Some(k) = Kind::parse(&kind) {
-                out.push((n, k, w, h));
+                out.push((n, k, w, h, v));
             }
         }
         Ok(out)
@@ -498,6 +506,23 @@ impl Catalog {
             [],
             |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u64)),
         )
+    }
+
+    /// The pages whose copies were made with a version before `version`:
+    /// they are served until the page is made again, so the sweep keeps
+    /// their files ([`crate::blobs::BlobStore::sweep`]).
+    pub fn pages_with_copies_before(&self, version: i64) -> Result<super::Hashes, Error> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT hash FROM copy_pages WHERE version < ?1")?;
+        let rows = stmt.query_map([version], |r| r.get::<_, Vec<u8>>(0))?;
+        let mut out = super::Hashes::new();
+        for h in rows {
+            if let Ok(h) = <[u8; 32]>::try_from(h?.as_slice()) {
+                out.insert(h);
+            }
+        }
+        Ok(out)
     }
 
     /// The pages with old copies not removed yet, whose old-style files

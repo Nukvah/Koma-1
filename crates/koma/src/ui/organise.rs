@@ -1005,7 +1005,7 @@ pub struct DetailBook {
     pub id: i64,
     pub label: String,
     /// Its cover's URL and colour.
-    pub cover: Option<String>,
+    pub cover: Option<crate::copies::Src>,
     pub colour: Option<String>,
     pub pages: i64,
     pub size: u64,
@@ -1036,7 +1036,7 @@ pub struct DetailsPage<'a> {
     /// The books' names, which a cosplay variant's fields are read from.
     pub names: &'a [String],
     /// One book: its first pages, for its cover: (number from 1, URL).
-    pub pages: &'a [(i64, String)],
+    pub pages: &'a [(i64, crate::copies::Src)],
     pub cover: i64,
 }
 
@@ -1078,7 +1078,9 @@ pub fn details_page(p: &DetailsPage<'_>) -> Markup {
                         @for b in p.books.iter().take(6) {
                             div class="fl-cover" {
                                 span class="fl-coverimg" style=[b.colour.as_ref().map(|c| format!("--c:{c}"))] {
-                                    @if let Some(u) = &b.cover { img src=(u) alt="" loading="lazy"; }
+                                    @if let Some(u) = &b.cover {
+                                        picture class="av" { (super::library::avif_source(u)) img src=(u.url) alt="" loading="lazy"; }
+                                    }
                                 }
                                 span class="dim small" { (b.label) }
                             }
@@ -1092,7 +1094,10 @@ pub fn details_page(p: &DetailsPage<'_>) -> Markup {
                                 @for (n, url) in p.pages {
                                     label {
                                         input type="radio" name="cover" value=(n) checked[*n == p.cover];
-                                        img src=(url) alt={ "Page " (n) } loading="lazy";
+                                        picture class="av" {
+                                            (super::library::avif_source(url))
+                                            img src=(url.url) alt={ "Page " (n) } loading="lazy";
+                                        }
                                         span class="small" { (n) }
                                     }
                                 }

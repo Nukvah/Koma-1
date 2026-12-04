@@ -160,11 +160,13 @@ quality 70, speed 6 preset was tested on.
   |---|---|---|---|
   | photo 8688 x 5792, colour | 9.1 MB | 17.8 s | about 1.2 GB in libaom (1.4 GB with the page and its YUV copy) |
   | scan 1600 x 2400, gray | 0.96 MB | 2.1 s | |
+  | the same at 10 bits, tune IQ (the owner's ask, schema 30): photo | 9.2 MB | 24.1 s | about 1.9 GB for the whole run |
+  | scan, 10 bits, tune IQ | 0.98 MB | 3.7 s | |
 
   Tiling (2 x 2, 4 x 4) changes nothing in memory; 4:2:0 would take about
   40% less (0.7 GB) at the cost of colour detail, so it is not used.
 - So a 50 MP colour page does not fit the 1 GB budget container. The
-  converter counts 28 bytes a pixel for the encoder when it runs pages side
+  converter counts 40 bytes a pixel (28 at 8 bits) for the encoder when it runs pages side
   by side, and runs alone a page that needs more. A page whose encode would
   need more than all the process may use is optimized all the same: the
   owner ruled out leaving pages behind, so ✨Optimize Pages warns of such
@@ -203,3 +205,28 @@ choice, instead of a pull request a wave).
 2. The converter keeps lossy AVIF as the heavy-encoding job, on libaom.
 3. Covers at quality 98; thumbnails at distance 1.0 unless the owner asks
    for 98 there too.
+
+### As built (wave 7: AVIF covers and thumbnails)
+
+- The owner's settings: covers AVIF quality 91, thumbnails 85, both at
+  speed 6 (first speed 1, thumbnails at 80, changed for the time below),
+  10-bit, tune IQ, each with a JPEG at quality 90 for browsers without
+  AVIF (covers' JPEG down from 98). Screen copies stay JPEG 96. Copies
+  version 2; a page serves its version 1 JPEGs until it is made again.
+- Measured (`koma_avif::tests::measure`, optimised, one core, heavy grain):
+
+  | Copy | Speed 1 | Speed 4 | Speed 6 |
+  |---|---|---|---|
+  | thumbnail 254 x 360, smooth page | 4 KB, 1.2 s | 4 KB, 0.27 s | 4 KB, 0.06 s |
+  | thumbnail 254 x 360, heavy grain | 40 KB, 4.1 to 4.8 s | | quality 85: 37 KB, 0.08 s |
+  | cover 635 x 900, smooth page | 115 KB, 11.5 s | 121 KB, 2.6 s | 123 KB, 0.29 s |
+  | cover 635 x 900, heavy grain | 553 KB, 20 to 21 s | | |
+
+  Speed 1 saves about 5% over speed 6 at the same quality, at 40 times the
+  time; every page has a thumbnail, so at speed 1 a library of 500,000
+  pages would take days of one core. Thumbnails went to quality 85 at
+  speed 6, and covers to speed 6 at 91 (92 looks no different and is a
+  fifth bigger).
+- The Default preset of ✨Optimize Pages is 10-bit, tune IQ too (quality 70,
+  speed 6): see the wave 6 table.
+

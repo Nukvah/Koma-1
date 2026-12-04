@@ -84,7 +84,12 @@ fn copies_made(lib: &Path, data: &Path) -> BTreeMap<String, Vec<Made>> {
                     .unwrap()
                     .into_iter()
                     .map(|(k, w, h)| {
-                        let bytes = fs::read(blobs.copy_path(&page.hash, k, w)).unwrap();
+                        // Each of its files (AVIF and JPEG for covers and
+                        // thumbnails), one after the other.
+                        let bytes: Vec<u8> = koma::copies::formats(k, koma::copies::VERSION)
+                            .iter()
+                            .flat_map(|f| fs::read(blobs.copy_path(&page.hash, k, w, f)).unwrap())
+                            .collect();
                         ((k, w, h), bytes)
                     })
                     .collect();

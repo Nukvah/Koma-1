@@ -651,6 +651,7 @@ fn set_preview(theme: Theme, query: &str) -> String {
                     height: if i % 7 == 3 { 800 } else { 1200 },
                     screen: None,
                     thumb: None,
+                    version: koma::copies::VERSION,
                 })
                 .collect();
             (v.id, pages, Vec::new())

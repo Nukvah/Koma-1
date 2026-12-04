@@ -79,7 +79,17 @@ const P = m => pages.p[m - 1];
 const isV = m => !!(pages && P(m) && P(m).v);
 const N = () => pages ? pages.p.length : total;
 const own = p => '/p/' + p.h + '.' + p.f;
-const copy = (p, kind, w) => '/p/' + p.h + '.' + kind + '.' + w + '.c' + pages.v + '.jpg';
+// A copy, of the version its page was made with (`c`): covers and
+// thumbnails from version 2 are AVIF, with a JPEG for browsers without it.
+const copy = (p, kind, w, f) => '/p/' + p.h + '.' + kind + '.' + w + '.c' + p.c + '.' + (f || 'jpg');
+// Whether this browser shows AVIF (10-bit, as thumbnails are): a 1×1 one
+// decoded once. Until it answers, thumbnails are taken as JPEG.
+let avif = false;
+{
+  const probe = new Image();
+  probe.onload = () => { avif = probe.width === 1; };
+  probe.src = 'data:image/avif;base64,AAAAHGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZgAAAOltZXRhAAAAAAAAACFoZGxyAAAAAAAAAABwaWN0AAAAAAAAAAAAAAAAAAAAAA5waXRtAAAAAAABAAAAHmlsb2MAAAAARAAAAQABAAAAAQAAAQ0AAAAYAAAAKGlpbmYAAAAAAAEAAAAaaW5mZQIAAAAAAQAAYXYwMUNvbG9yAAAAAGhpcHJwAAAASWlwY28AAAAUaXNwZQAAAAAAAAABAAAAAQAAAA5waXhpAAAAAAEKAAAADGF2MUOBAFwAAAAAE2NvbHJuY2x4AAIAAgAGgAAAABdpcG1hAAAAAAAAAAEAAQQBAoMEAAAAIG1kYXQSAAoHGAAGuBAQNTILGUYhiaZoJJA/q6A=';
+}
 // A page browsers cannot show (JPEG XL, BMP): its copy stands in for it.
 const itself = p => ['jpg', 'png', 'webp', 'gif', 'avif'].includes(p.f) || !p.s;
 const srcset = p => {
@@ -93,7 +103,8 @@ const srcset = p => {
 // thumbnail; the page itself while it has none (made yet, or needed).
 const small = p => {
   if (p.v) return '';
-  return p.t ? copy(p, 'thumb', p.t) : p.s ? copy(p, 'screen', p.s[0]) : own(p);
+  if (p.t) return copy(p, 'thumb', p.t, avif && p.c >= 2 ? 'avif' : 'jpg');
+  return p.s ? copy(p, 'screen', p.s[0]) : own(p);
 };
 // A video's place on the stage (M10): its own file, played as it is.
 const vsrc = p => '/v/' + p.h + '.' + p.f;

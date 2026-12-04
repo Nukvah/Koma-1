@@ -43,20 +43,27 @@ impl BlobStore {
         self.path(hash, &variant_suffix(width, version, format))
     }
 
-    /// Where a page's copy is kept.
-    pub fn copy_path(&self, hash: &blake3::Hash, kind: crate::copies::Kind, width: u32) -> PathBuf {
-        self.copy_path_of(hash, kind, width, crate::copies::VERSION)
+    /// Where a page's copy's file in `format` is kept.
+    pub fn copy_path(
+        &self,
+        hash: &blake3::Hash,
+        kind: crate::copies::Kind,
+        width: u32,
+        format: &str,
+    ) -> PathBuf {
+        self.copy_path_of(hash, kind, width, crate::copies::VERSION, format)
     }
 
-    /// Where a page's copy made with `version` is kept.
+    /// Where a page's copy made with `version`, in `format`, is kept.
     pub fn copy_path_of(
         &self,
         hash: &blake3::Hash,
         kind: crate::copies::Kind,
         width: u32,
         version: i64,
+        format: &str,
     ) -> PathBuf {
-        self.path(hash, &copy_suffix(kind, width, version))
+        self.path(hash, &copy_suffix(kind, width, version, format))
     }
 
     /// A temporary file in the store, renamed into place by [`BlobStore::commit`].
@@ -161,9 +168,10 @@ impl BlobStore {
 
 impl BlobStore {
     /// Removes every blob not needed: a blob itself (`<hash>.<ext>`) unless
-    /// its hash is in `own`; a page copy (`<hash>.<kind>.<width>.c<n>.jpg`)
-    /// unless it is of this [`crate::copies::VERSION`] and its page's hash
-    /// is in `made`; a copy of the chain before schema 27
+    /// its hash is in `own`; a page copy
+    /// (`<hash>.<kind>.<width>.c<n>.<format>`) unless its page's hash is in
+    /// `made` and it is of this [`crate::copies::VERSION`], or of an older
+    /// one for a page in `older` (still served until it is made again); a copy of the chain before schema 27
     /// (`<hash>.<width>.v<n>.<format>`) unless its page's hash is in `old`,
     /// the pages whose old copies are still listed. The temporary folder,
     /// and names that are not a hash, are left. Returns how many files went,
@@ -172,6 +180,7 @@ impl BlobStore {
         &self,
         own: &HashSet<[u8; 32]>,
         made: &HashSet<[u8; 32]>,
+        older: &HashSet<[u8; 32]>,
         old: &HashSet<[u8; 32]>,
     ) -> io::Result<(usize, u64)> {
         let current = format!("c{}", crate::copies::VERSION);
@@ -199,8 +208,9 @@ impl BlobStore {
                 let parts: Vec<&str> = rest.split('.').collect();
                 let keep = match parts.as_slice() {
                     [_] => own.contains(hash.as_bytes()),
-                    [_, _, v, "jpg"] if v.starts_with('c') => {
-                        *v == current && made.contains(hash.as_bytes())
+                    [_, _, v, _] if v.starts_with('c') => {
+                        made.contains(hash.as_bytes())
+                            && (*v == current || older.contains(hash.as_bytes()))
                     }
                     [_, v, _] if v.starts_with('v') => old.contains(hash.as_bytes()),
                     _ => made.contains(hash.as_bytes()),
@@ -285,9 +295,12 @@ pub fn free_unused(data: &Path, catalog: &crate::catalog::Catalog) {
         .and_then(|()| catalog.used_hashes().map_err(|e| e.to_string()))
         .and_then(|(own, made)| {
             let old = catalog.pages_with_old_copies().map_err(|e| e.to_string())?;
-            Ok((own, made, old))
+            let older = catalog
+                .pages_with_copies_before(crate::copies::VERSION)
+                .map_err(|e| e.to_string())?;
+            Ok((own, made, older, old))
         })
-        .map(|(mut own, made, old)| {
+        .map(|(mut own, made, older, old)| {
             // A takeout that can still be downloaded keeps its books' bytes,
             // even if they were erased since.
             if let Ok(Some(a)) =
@@ -300,11 +313,11 @@ pub fn free_unused(data: &Path, catalog: &crate::catalog::Catalog) {
                     }
                 }
             }
-            (own, made, old)
+            (own, made, older, old)
         })
-        .and_then(|(own, made, old)| {
+        .and_then(|(own, made, older, old)| {
             BlobStore::new(data)
-                .sweep(&own, &made, &old)
+                .sweep(&own, &made, &older, &old)
                 .map_err(|e| e.to_string())
         });
     match swept {
@@ -323,8 +336,8 @@ pub fn variant_suffix(width: u32, version: i64, format: &str) -> String {
     format!("{width}.v{version}.{format}")
 }
 
-/// `cover.600.c1.jpg`: the part of a copy's name after the page hash, as in
-/// its URL.
-pub fn copy_suffix(kind: crate::copies::Kind, width: u32, version: i64) -> String {
-    format!("{}.{width}.c{version}.jpg", kind.name())
+/// `cover.600.c2.avif`: the part of a copy's name after the page hash, as
+/// in its URL.
+pub fn copy_suffix(kind: crate::copies::Kind, width: u32, version: i64, format: &str) -> String {
+    format!("{}.{width}.c{version}.{format}", kind.name())
 }

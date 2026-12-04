@@ -56,11 +56,21 @@ pub const AVIF_QUALITY: u8 = 70;
 /// chosen on libaom at these two values. A book is converted once.
 pub const AVIF_SPEED: u8 = 6;
 
+/// The Default preset's encode: [`AVIF_QUALITY`] at [`AVIF_SPEED`], 10-bit,
+/// tuned for image quality (`tune=iq`), as the owner asked for it and for
+/// covers and thumbnails (`crate::copies::COVER_AVIF`).
+pub const AVIF_OPTIONS: koma_avif::Options = koma_avif::Options {
+    quality: AVIF_QUALITY,
+    speed: AVIF_SPEED,
+    depth: 10,
+    tune_iq: true,
+};
+
 /// What libaom and libavif take to encode a colour page, per pixel, at the
-/// Default preset (4:4:4, one tile): measured about 25 on a 50 MP photo
-/// (1.4 GB at its peak), with some room. Gray pages take less; they are
-/// counted the same.
-const AVIF_BYTES_PER_PIXEL: u64 = 28;
+/// Default preset (4:4:4, 10-bit, one tile): measured about 38 on a 50 MP
+/// photo (1.9 GB at its peak, the page's pixels included), with some room.
+/// Gray pages take less; they are counted the same.
+const AVIF_BYTES_PER_PIXEL: u64 = 40;
 
 /// A converted page may differ from the original by this much on average
 /// (per channel, 0 to 255) before it is taken as broken: AVIF at quality 70
@@ -238,11 +248,9 @@ fn mean_diff(a: &variants::Pixels, b: &variants::Pixels) -> u64 {
 /// 4:0:0), so the page stays exactly gray; colour: YUV 4:4:4. One thread
 /// (one tile), so the bytes do not depend on the machine.
 fn encode_avif(p: &variants::Pixels) -> Result<Vec<u8>, variants::Error> {
-    koma_avif::encode(&p.data, p.width, p.height, p.gray, AVIF_QUALITY, AVIF_SPEED).map_err(|e| {
-        match e {
-            koma_avif::Error::Dimensions => variants::Error::Limit("too large for AVIF"),
-            e => variants::Error::Encode(e.to_string()),
-        }
+    koma_avif::encode_with(&p.data, p.width, p.height, p.gray, &AVIF_OPTIONS).map_err(|e| match e {
+        koma_avif::Error::Dimensions => variants::Error::Limit("too large for AVIF"),
+        e => variants::Error::Encode(e.to_string()),
     })
 }
 

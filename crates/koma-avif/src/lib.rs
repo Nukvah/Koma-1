@@ -44,12 +44,29 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// How a picture is encoded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Options {
+    /// libavif's quality, 0 to 100 (as `avifenc -q`).
+    pub quality: u8,
+    /// libaom's speed, 0 (slowest) to 10 (as `avifenc -s`).
+    pub speed: u8,
+    /// Bits a sample in the file: 8, 10 or 12. The pixels given are 8-bit
+    /// either way; more bits keep smooth gradients from banding.
+    pub depth: u32,
+    /// libaom's `tune=iq` (image quality: tuned for stills as people see
+    /// them, with libavif's own quality to quantizer table), instead of
+    /// its default.
+    pub tune_iq: bool,
+}
+
 /// Encodes 8-bit pixels, rows top to bottom with no padding, as an AVIF
 /// still picture: `gray`, one byte a pixel, as YUV 4:0:0 (luma only, so
 /// the page stays exactly gray); else packed RGB, three bytes a pixel, as
-/// YUV 4:4:4. Full range, BT.601 matrix. `quality` is libavif's (0 to 100,
-/// as `avifenc -q`), `speed` libaom's (0 slowest to 10, as `avifenc -s`).
-/// One thread and one tile, so the bytes depend only on the input.
+/// YUV 4:4:4. Full range, BT.601 matrix, 8 bits, libaom's default tuning.
+/// `quality` is libavif's (0 to 100, as `avifenc -q`), `speed` libaom's (0
+/// slowest to 10, as `avifenc -s`). One thread and one tile, so the bytes
+/// depend only on the input.
 pub fn encode(
     pixels: &[u8],
     width: u32,
@@ -58,8 +75,25 @@ pub fn encode(
     quality: u8,
     speed: u8,
 ) -> Result<Vec<u8>, Error> {
+    let options = Options {
+        quality,
+        speed,
+        depth: 8,
+        tune_iq: false,
+    };
+    encode_with(pixels, width, height, gray, &options)
+}
+
+/// As [`encode`], with every [`Options`].
+pub fn encode_with(
+    pixels: &[u8],
+    width: u32,
+    height: u32,
+    gray: bool,
+    options: &Options,
+) -> Result<Vec<u8>, Error> {
     let layout = if gray { Layout::Gray } else { Layout::Rgb };
-    encode_as(pixels, width, height, layout, 8, quality, speed)
+    encode_as(pixels, width, height, layout, options)
 }
 
 /// Encodes packed 8-bit RGBA pixels (`width * height * 4` bytes) as an
@@ -74,10 +108,13 @@ pub fn encode_rgba(
     quality: u8,
     speed: u8,
 ) -> Result<Vec<u8>, Error> {
-    if ![8, 10, 12].contains(&depth) {
-        return Err(Error::Settings);
-    }
-    encode_as(pixels, width, height, Layout::Rgba, depth, quality, speed)
+    let options = Options {
+        quality,
+        speed,
+        depth,
+        tune_iq: false,
+    };
+    encode_as(pixels, width, height, Layout::Rgba, &options)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -92,16 +129,22 @@ fn encode_as(
     width: u32,
     height: u32,
     layout: Layout,
-    depth: u32,
-    quality: u8,
-    speed: u8,
+    options: &Options,
 ) -> Result<Vec<u8>, Error> {
     if width == 0 || height == 0 || width > MAX_DIMENSION || height > MAX_DIMENSION {
         return Err(Error::Dimensions);
     }
-    if quality > 100 || speed > 10 {
+    let Options {
+        quality,
+        speed,
+        depth,
+        tune_iq,
+    } = *options;
+    if quality > 100 || speed > 10 || ![8, 10, 12].contains(&depth) {
         return Err(Error::Settings);
     }
+    // A sample's bytes in the image's planes.
+    let sample = if depth > 8 { 2 } else { 1 };
     let gray = layout == Layout::Gray;
     let channels = match layout {
         Layout::Gray => 1,
@@ -122,10 +165,12 @@ fn encode_as(
 
     // SAFETY: every pointer libavif returns is checked for null before use
     // and freed once, by its guard. The image's planes are allocated by
-    // libavif for `width` x `height` (gray: at 8 bits); the gray copy writes `width`
-    // bytes into each of its `height` rows of `yuvRowBytes[0]` bytes (at
-    // least `width`), reading `width` bytes of each row of `pixels`, whose
-    // length was checked above. The RGB image only lends `pixels` to
+    // libavif for `width` x `height` at `depth`; the gray copy writes
+    // `width` samples of `sample` bytes into each of its `height` rows of
+    // `yuvRowBytes[0]` bytes (at least `width * sample`, checked), unaligned
+    // for two-byte samples, reading `width` bytes of each row of `pixels`,
+    // whose length was checked above. The option's key and value are
+    // NUL-terminated literals. The RGB image only lends `pixels` to
     // libavif, which reads `rowBytes * height` bytes from it (the same
     // checked length), converts them to the image's depth (allocating its
     // planes, alpha included for RGBA) and never writes through it.
@@ -144,15 +189,21 @@ fn encode_as(
             ))?;
             let plane = (*image.0).yuvPlanes[0];
             let row_bytes = (*image.0).yuvRowBytes[0] as usize;
-            if plane.is_null() || row_bytes < width as usize {
+            if plane.is_null() || row_bytes < width as usize * sample {
                 return Err(Error::Encode("no luma plane".into()));
             }
-            for y in 0..rows {
-                ptr::copy_nonoverlapping(
-                    pixels.as_ptr().add(y * width as usize),
-                    plane.add(y * row_bytes),
-                    width as usize,
-                );
+            let max = (1u32 << depth) - 1;
+            for (y, row) in pixels.chunks_exact(width as usize).enumerate() {
+                let dst = plane.add(y * row_bytes);
+                if sample == 1 {
+                    ptr::copy_nonoverlapping(row.as_ptr(), dst, row.len());
+                } else {
+                    for (x, &v) in row.iter().enumerate() {
+                        // Full range: 0 stays 0, 255 becomes the top.
+                        let wide = ((u32::from(v) * max + 127) / 255) as u16;
+                        dst.cast::<u16>().add(x).write_unaligned(wide);
+                    }
+                }
             }
         } else {
             let mut rgb = sys::avifRGBImage::default();
@@ -180,6 +231,13 @@ fn encode_as(
         (*encoder.0).autoTiling = 0;
         (*encoder.0).tileRowsLog2 = 0;
         (*encoder.0).tileColsLog2 = 0;
+        if tune_iq {
+            check(sys::avifEncoderSetCodecSpecificOption(
+                encoder.0,
+                c"tune".as_ptr(),
+                c"iq".as_ptr(),
+            ))?;
+        }
 
         let mut out = Output(sys::avifRWData::default());
         check(sys::avifEncoderWrite(encoder.0, image.0, &mut out.0))?;
@@ -305,6 +363,35 @@ mod tests {
     }
 
     #[test]
+    fn ten_bit_gray_tuned_for_image_quality() {
+        let (w, h) = (60u32, 90u32);
+        let px: Vec<u8> = (0..w * h).map(|i| (i % w * 4) as u8).collect();
+        let options = Options {
+            quality: 80,
+            speed: 6,
+            depth: 10,
+            tune_iq: true,
+        };
+        let out = encode_with(&px, w, h, true, &options).unwrap();
+        match decode(&out) {
+            avif_decode::Image::Gray16(img) => {
+                assert_eq!((img.width() as u32, img.height() as u32), (w, h));
+                // The left edge is black, the right nearly white.
+                let row = &img.buf()[..w as usize];
+                assert!(row[0].value() >> 8 < 8, "{:?}", row[0]);
+                assert!(
+                    row[w as usize - 1].value() >> 8 > 220,
+                    "{:?}",
+                    row[w as usize - 1]
+                );
+            }
+            _ => panic!("not 16-bit gray"),
+        }
+        let colour: Vec<u8> = px.iter().flat_map(|&v| [v, 40, 255 - v]).collect();
+        assert!(encode_with(&colour, w, h, false, &options).is_ok());
+    }
+
+    #[test]
     fn ten_bits_with_alpha() {
         let px: Vec<u8> = [200u8, 60, 30, 128].repeat(40 * 30);
         let out = encode_rgba(&px, 40, 30, 10, 90, 8).unwrap();
@@ -343,18 +430,64 @@ mod tests {
         let scan: Vec<u8> = (0..1600u32 * 2400)
             .map(|i| grain(i % 1600, i / 1600, 4))
             .collect();
+        // Page copies: covers and thumbnails as made (koma::copies), tune
+        // IQ, 10 bits, speed 6 (and speed 1, as first asked).
+        let copy = |q, speed| Options {
+            quality: q,
+            speed,
+            depth: 10,
+            tune_iq: true,
+        };
+        let part = |px: &[u8], w: u32, h: u32, c: usize| -> Vec<u8> {
+            (0..h as usize)
+                .flat_map(|y| px[y * 8688 * c..][..w as usize * c].to_vec())
+                .collect()
+        };
+        for (name, w, h, gray, q, speed) in [
+            ("thumbnail 254 x 360, q80 s1", 254, 360, false, 80, 1),
+            ("thumbnail 254 x 360", 254, 360, false, 85, 6),
+            ("thumbnail 254 x 360, gray", 254, 360, true, 85, 6),
+            ("cover 635 x 900, s1", 635, 900, false, 91, 1),
+            ("cover 635 x 900", 635, 900, false, 91, 6),
+        ] {
+            let px = if gray {
+                part(&scan_wide(&photo), w, h, 1)
+            } else {
+                part(&photo, w, h, 3)
+            };
+            let t = std::time::Instant::now();
+            let out = encode_with(&px, w, h, gray, &copy(q, speed)).unwrap();
+            println!(
+                "{name}: {} KB in {:.2} s",
+                out.len() / 1024,
+                t.elapsed().as_secs_f64()
+            );
+        }
         for (name, px, w, h, gray) in [
             ("photo 8688 x 5792", &photo, w, h, false),
             ("scan 1600 x 2400, gray", &scan, 1600, 2400, true),
         ] {
             let t = std::time::Instant::now();
-            let out = encode(px, w, h, gray, 70, 6).unwrap();
+            // The converter's Default preset: quality 70, speed 6, 10-bit,
+            // tune IQ (koma::convert::AVIF_OPTIONS).
+            let default = Options {
+                quality: 70,
+                speed: 6,
+                depth: 10,
+                tune_iq: true,
+            };
+            let out = encode_with(px, w, h, gray, &default).unwrap();
             println!(
                 "{name}: {} KB in {:.1} s",
                 out.len() / 1024,
                 t.elapsed().as_secs_f64()
             );
         }
+    }
+
+    /// The photo's first channel, as a gray picture of its size.
+    fn scan_wide(photo: &[u8]) -> Vec<u8> {
+        photo.as_chunks::<3>().0.iter().map(|c| c[0]).collect()
     }
 
     #[test]

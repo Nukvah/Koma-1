@@ -17,7 +17,7 @@ mod copies;
 
 pub use rusqlite::Error;
 
-const SCHEMA_VERSION: i64 = 29;
+const SCHEMA_VERSION: i64 = 30;
 
 /// A job claimed this many times without finishing is given up: the worker
 /// died on it each time (crash, out of memory), so it would only die again.
@@ -983,6 +983,7 @@ impl Catalog {
                 steps.push_str(copies::COPIES);
                 steps.push_str(copies::MIGRATE_26_TO_27);
                 steps.push_str(copies::MIGRATE_28_TO_29);
+                steps.push_str(copies::MIGRATE_29_TO_30);
                 // No catalogue of 26 or before has the column (before 20
                 // the table is made by a step above, without it); one taken
                 // back to 26 by hand, as tests do, may.
@@ -999,12 +1000,15 @@ impl Catalog {
                 ))?;
                 Ok(())
             }
-            27 | 28 => {
+            27..=29 => {
                 let mut steps = String::new();
                 if version == 27 {
                     steps.push_str(copies::MIGRATE_27_TO_28);
                 }
-                steps.push_str(copies::MIGRATE_28_TO_29);
+                if version <= 28 {
+                    steps.push_str(copies::MIGRATE_28_TO_29);
+                }
+                steps.push_str(copies::MIGRATE_29_TO_30);
                 self.conn.execute_batch(&format!(
                     "BEGIN; {steps} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 ))
@@ -1896,6 +1900,7 @@ impl Catalog {
                          ORDER BY k.kind = 'cover' DESC LIMIT 1),
                         EXISTS (SELECT 1 FROM copy_pages cp WHERE cp.hash = pages.hash
                                 AND cp.version = ?2 AND cp.error IS NULL),
+                        (SELECT cp.version FROM copy_pages cp WHERE cp.hash = pages.hash),
                         (SELECT o.width || ':' || o.version || ':' || o.format FROM old_copies o
                          WHERE o.hash = pages.hash AND o.width >= 720 AND o.format = 'jpg'
                          ORDER BY o.width LIMIT 1)
@@ -1907,12 +1912,16 @@ impl Catalog {
             .query_row(params![book_id, crate::copies::VERSION], |r| {
                 let new: Option<String> = r.get(3)?;
                 let made: bool = r.get(4)?;
-                let old: Option<String> = r.get(5)?;
+                let version: Option<i64> = r.get(5)?;
+                let old: Option<String> = r.get(6)?;
+                // The copies are those of the version the page was made
+                // with, until it is made again.
                 let new = new.and_then(|n| {
                     let (kind, width) = n.split_once(':')?;
                     Some(CopyRef::New {
                         kind: Kind::parse(kind)?,
                         width: width.parse().ok()?,
+                        version: version?,
                     })
                 });
                 let copy = match new {

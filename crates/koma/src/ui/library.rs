@@ -894,10 +894,20 @@ pub(crate) fn shade(id: i64) -> &'static str {
 /// ([`crate::copies::cover_src`]). In a `<picture>`, as the cards' styles
 /// expect.
 pub(crate) fn picture(c: &Cover) -> Markup {
+    let src = crate::copies::cover_src(c);
     html! {
         picture {
-            img src=(crate::copies::cover_src(c)) alt="" loading="lazy" decoding="async";
+            (avif_source(&src))
+            img src=(src.url) alt="" loading="lazy" decoding="async";
         }
+    }
+}
+
+/// A `<source>` for a picture's AVIF, if it has one: inside a `<picture>`,
+/// before its `<img>`, which browsers without AVIF show.
+pub(crate) fn avif_source(src: &crate::copies::Src) -> Markup {
+    html! {
+        @if let Some(a) = &src.avif { source type="image/avif" srcset=(a); }
     }
 }
 

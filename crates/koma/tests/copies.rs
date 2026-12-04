@@ -148,11 +148,26 @@ fn books_indexed(db: &Path) -> i64 {
         .unwrap_or(0)
 }
 
-/// Every copy of a page is in its file, at its size.
+/// Every copy of a page is in its files (AVIF and JPEG for covers and
+/// thumbnails, JPEG for screen copies), at its size, and its length is
+/// theirs.
 fn check_files(catalog: &Catalog, blobs: &BlobStore, hash: &blake3::Hash) {
     for (kind, w, h) in catalog.copies_of(hash).unwrap() {
-        let bytes = fs::read(blobs.copy_path(hash, kind, w)).unwrap();
-        assert_eq!(size_of(&bytes), (w, h), "{}", kind.name());
+        let formats = copies::formats(kind, VERSION);
+        let want: &[&str] = if kind == Kind::Screen {
+            &["jpg"]
+        } else {
+            &["avif", "jpg"]
+        };
+        assert_eq!(formats, want, "{}", kind.name());
+        for format in formats {
+            let bytes = fs::read(blobs.copy_path(hash, kind, w, format)).unwrap();
+            assert_eq!(size_of(&bytes), (w, h), "{} {format}", kind.name());
+            match *format {
+                "jpg" => assert!(bytes.starts_with(&[0xff, 0xd8, 0xff]), "{}", kind.name()),
+                _ => assert_eq!(&bytes[4..12], b"ftypavif", "{}", kind.name()),
+            }
+        }
     }
 }
 
@@ -200,8 +215,8 @@ fn every_page_gets_its_copies_once() {
 }
 
 #[test]
-fn copies_are_jpegs_smaller_than_their_page() {
-    let root = temp_root("jpeg");
+fn copies_shown_are_smaller_than_their_page() {
+    let root = temp_root("smaller");
     let lib = library(&root);
     let data = root.join("data");
     let mut catalog = Catalog::open(&db(&data)).unwrap();
@@ -209,9 +224,14 @@ fn copies_are_jpegs_smaller_than_their_page() {
     let blobs = BlobStore::new(&data);
     for page in contents(&catalog) {
         for (kind, w, _) in catalog.copies_of(&page.hash).unwrap() {
-            let bytes = fs::read(blobs.copy_path(&page.hash, kind, w)).unwrap();
-            assert!(bytes.starts_with(&[0xff, 0xd8, 0xff]), "{}", kind.name());
-            assert!((bytes.len() as u64) < page.length);
+            // The file browsers take first: the AVIF where there is one.
+            let shown = copies::formats(kind, VERSION)[0];
+            let bytes = fs::read(blobs.copy_path(&page.hash, kind, w, shown)).unwrap();
+            assert!(
+                (bytes.len() as u64) < page.length,
+                "{} {shown}",
+                kind.name()
+            );
         }
     }
     let _ = fs::remove_dir_all(&root);
@@ -225,13 +245,15 @@ fn a_new_version_makes_every_page_again_and_removes_the_old_files() {
     let mut catalog = Catalog::open(&db(&data)).unwrap();
     scan(&lib, &data, &mut catalog).unwrap();
 
-    // As if made by the version before: the same files under its name.
+    // As if made by the version before (1: JPEGs only): the JPEGs under its
+    // name, no AVIF.
     let (old, blobs) = (VERSION - 1, BlobStore::new(&data));
     let mut files = 0;
     for page in contents(&catalog) {
         for (kind, w, _) in catalog.copies_of(&page.hash).unwrap() {
-            let now = blobs.copy_path(&page.hash, kind, w);
-            fs::rename(&now, blobs.copy_path_of(&page.hash, kind, w, old)).unwrap();
+            let now = blobs.copy_path(&page.hash, kind, w, "jpg");
+            fs::rename(&now, blobs.copy_path_of(&page.hash, kind, w, old, "jpg")).unwrap();
+            fs::remove_file(blobs.copy_path(&page.hash, kind, w, "avif")).unwrap();
             files += 1;
         }
     }
@@ -247,6 +269,22 @@ fn a_new_version_makes_every_page_again_and_removes_the_old_files() {
             .filter(|p| p.to_string_lossy().ends_with(&suffix))
             .count()
     };
+    assert_eq!(count(old), files);
+
+    // Meanwhile pages show the copies they have, under the old version.
+    for page in contents(&catalog) {
+        if let Some(t) = catalog
+            .copies_of(&page.hash)
+            .unwrap()
+            .iter()
+            .find(|c| c.0 == Kind::Thumb)
+        {
+            let src = copies::Src::of(&page.hash, Kind::Thumb, t.1, old);
+            assert!(src.avif.is_none() && src.url.ends_with(&format!(".c{old}.jpg")));
+        }
+    }
+    // The sweep keeps them while they are served.
+    koma::blobs::free_unused(&data, &catalog);
     assert_eq!(count(old), files);
 
     // The next pass makes each page again under this version, and leaves
@@ -345,7 +383,7 @@ fn covers_show_the_old_copies_until_the_new_ones_are_made() {
         );
         assert_eq!(
             copies::cover_src(&cover),
-            format!("/p/{}.720.v5.jpg", cover.hash.to_hex())
+            copies::Src::only(format!("/p/{}.720.v5.jpg", cover.hash.to_hex()))
         );
     }
 
@@ -358,7 +396,8 @@ fn covers_show_the_old_copies_until_the_new_ones_are_made() {
             cover.copy,
             Some(CopyRef::New {
                 kind: Kind::Cover,
-                width: 635
+                width: 635,
+                version: VERSION
             })
         );
     }
@@ -438,7 +477,7 @@ fn the_sweep_keeps_only_the_copies_still_wanted() {
 
     // Left by a kill, or by an older Koma-1: a copy of another version, an
     // old-style copy no longer listed, and one listed again.
-    let other_version = blobs.copy_path_of(&page, Kind::Thumb, 254, VERSION - 1);
+    let other_version = blobs.copy_path_of(&page, Kind::Thumb, 254, VERSION - 1, "jpg");
     let unlisted = blobs.variant_path(&page, 1080, 5, "webp");
     let listed = blobs.variant_path(&covers[1], 720, 5, "jpg");
     for f in [&other_version, &unlisted, &listed] {
@@ -491,7 +530,7 @@ fn schema_27_gets_old_copies_lengths_and_forgets_rav1e_samples() {
         .unwrap()
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 29);
+    assert_eq!(version, 30);
     // Estimate samples of the Default preset were made with rav1e: forgotten,
     // to be measured again with libaom.
     let presets: Vec<String> = rusqlite::Connection::open(db(&data))
@@ -503,6 +542,37 @@ fn schema_27_gets_old_copies_lengths_and_forgets_rav1e_samples() {
         .collect::<Result<_, _>>()
         .unwrap();
     assert_eq!(presets, ["lossless"]);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn schema_29_forgets_samples_made_before_10_bit_tune_iq() {
+    let root = temp_root("schema-29");
+    let data = root.join("data");
+    drop(Catalog::open(&db(&data)).unwrap());
+    rusqlite::Connection::open(db(&data))
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO convert_samples VALUES (x'00', 'default', NULL, NULL, 10, 900, 0);
+             INSERT INTO convert_samples VALUES (x'00', 'lossless', NULL, NULL, 10, 30, 0);
+             PRAGMA user_version = 29;",
+        )
+        .unwrap();
+    drop(Catalog::open(&db(&data)).unwrap());
+    let conn = rusqlite::Connection::open(db(&data)).unwrap();
+    let version: i64 = conn
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 30);
+    let presets: Vec<String> = conn
+        .prepare("SELECT preset FROM convert_samples")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(presets, ["lossless"]);
+    drop(conn);
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -821,13 +891,22 @@ async fn copies_are_served_at_their_own_immutable_urls() {
 
     tokio::task::spawn_blocking(move || {
         let hex = big.to_hex();
-        for (kind, width) in [(Kind::Cover, 635), (Kind::Thumb, 254)] {
-            let url = copies::url(&big, kind, width);
-            let name = format!("{}.{width}.c{VERSION}.jpg", kind.name());
+        for (kind, width, format) in [
+            (Kind::Cover, 635, "avif"),
+            (Kind::Cover, 635, "jpg"),
+            (Kind::Thumb, 254, "avif"),
+            (Kind::Thumb, 254, "jpg"),
+        ] {
+            let url = copies::url(&big, kind, width, VERSION, format);
+            let name = format!("{}.{width}.c{VERSION}.{format}", kind.name());
             assert_eq!(url, format!("/p/{hex}.{name}"));
             let (status, headers, body) = get(addr, &url);
             assert_eq!(status, 200, "{url}");
-            assert!(headers.contains("content-type: image/jpeg"), "{headers}");
+            let mime = if format == "jpg" { "jpeg" } else { "avif" };
+            assert!(
+                headers.contains(&format!("content-type: image/{mime}")),
+                "{headers}"
+            );
             assert!(
                 headers.contains("cache-control: public, max-age=31536000, immutable"),
                 "{headers}"
@@ -849,12 +928,14 @@ async fn copies_are_served_at_their_own_immutable_urls() {
             format!("/p/{hex}.thumb.0254.c{v}.jpg"),
             format!("/p/{hex}.thumb.254.jpg"), // no version
             format!("/p/{hex}.thumb.254.{v}.jpg"),
-            format!("/p/{hex}.thumb.254.c{v}.png"), // copies are JPEGs
+            format!("/p/{hex}.thumb.254.c{v}.png"), // copies are AVIF and JPEG
+            format!("/p/{hex}.thumb.254.c1.avif"),  // version 1 had no AVIF
+            format!("/p/{hex}.thumb.254.c1.jpg"),   // nor is the page made with it
             format!("/p/{hex}.poster.254.c{v}.jpg"), // no such kind
             format!("/p/{hex}.thumb.-254.c{v}.jpg"),
             format!("/p/{hex}.thumb.254.c{v}.jpg.x"),
             format!("/p/{hex}.720.v5.jpg"), // no copy of the chain before
-            copies::url(&small, Kind::Thumb, 60), // too small to have any
+            copies::url(&small, Kind::Thumb, 60, v, "jpg"), // too small to have any
         ] {
             assert_eq!(get(addr, &missing).0, 404, "{missing}");
         }
@@ -911,7 +992,7 @@ fn the_screen_setting_remakes_the_screen_copies_alone() {
     let (mid, tall) = (pages[0].hash, pages[1].hash);
     assert_eq!(screen_copy(&catalog, &mid), Some((1652, 2560)));
     assert_eq!(screen_copy(&catalog, &tall), Some((1707, 2560)));
-    let thumb = blobs.copy_path(&tall, Kind::Thumb, 240);
+    let thumb = blobs.copy_path(&tall, Kind::Thumb, 240, "avif");
     let kept = fs::metadata(&thumb).unwrap().modified().unwrap();
 
     // 3200: the first page loses its copy, the second gets a bigger one;
@@ -920,8 +1001,8 @@ fn the_screen_setting_remakes_the_screen_copies_alone() {
     scan(&lib, &data, &mut catalog).unwrap();
     assert_eq!(screen_copy(&catalog, &mid), None);
     assert_eq!(screen_copy(&catalog, &tall), Some((2133, 3200)));
-    assert!(!blobs.copy_path(&mid, Kind::Screen, 1652).exists());
-    assert!(!blobs.copy_path(&tall, Kind::Screen, 1707).exists());
+    assert!(!blobs.copy_path(&mid, Kind::Screen, 1652, "jpg").exists());
+    assert!(!blobs.copy_path(&tall, Kind::Screen, 1707, "jpg").exists());
     for page in &pages {
         check_files(&catalog, &blobs, &page.hash);
     }
@@ -932,7 +1013,7 @@ fn the_screen_setting_remakes_the_screen_copies_alone() {
     scan(&lib, &data, &mut catalog).unwrap();
     assert_eq!(screen_copy(&catalog, &mid), Some((1652, 2560)));
     assert_eq!(screen_copy(&catalog, &tall), Some((1707, 2560)));
-    assert!(!blobs.copy_path(&tall, Kind::Screen, 2133).exists());
+    assert!(!blobs.copy_path(&tall, Kind::Screen, 2133, "jpg").exists());
     for page in &pages {
         check_files(&catalog, &blobs, &page.hash);
     }

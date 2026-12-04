@@ -1600,7 +1600,7 @@ struct DetailsData {
     /// values each has.
     values: HashMap<&'static str, (Option<String>, Vec<String>)>,
     /// The first book's first pages, for the cover picker: (number, url).
-    pages: Vec<(i64, String)>,
+    pages: Vec<(i64, crate::copies::Src)>,
     /// The books are variants of a set in a cosplay library.
     cosplay: bool,
     /// The books' names, as the cosplay fields were read from them.

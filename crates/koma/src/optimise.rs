@@ -356,11 +356,14 @@ pub async fn convert_page(
             let mut out = Vec::new();
             for s in samples {
                 let done = c.sample_done(&s.hash, cmp)?;
+                let version = c.copies_version(&s.hash)?.unwrap_or(crate::copies::VERSION);
                 let thumb = c
                     .copies_of(&s.hash)?
                     .into_iter()
                     .find(|k| k.0 == crate::copies::Kind::Thumb)
-                    .map(|(kind, width, _)| crate::copies::url(&s.hash, kind, width));
+                    .map(|(kind, width, _)| {
+                        crate::copies::url(&s.hash, kind, width, version, "jpg")
+                    });
                 let label = c
                     .book_label(s.book)?
                     .map(|(name, number, kind, _)| {

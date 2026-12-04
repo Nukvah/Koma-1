@@ -123,7 +123,8 @@ async fn the_reader_page() {
         // screen, it has no screen copy to stand in for it.
         let v = koma::copies::VERSION;
         assert!(page.contains(&format!("<img id=\"pg\" src=\"/p/{big}.png\" width=")), "{page}");
-        assert!(!page.contains("srcset"), "{page}");
+        let pg = page.split("<img id=\"pg\"").nth(1).and_then(|r| r.split('>').next()).unwrap();
+        assert!(!pg.contains("srcset"), "{pg}");
         assert!(page.contains("width=\"1200\" height=\"1800\" alt=\"Page 1\" fetchpriority=\"high\""));
         // The bars open with the page, and the tap zones are shown once.
         assert!(page.contains("<body class=\"rd open hint\""), "{page}");
@@ -187,13 +188,14 @@ async fn the_reader_page() {
         assert_eq!(status, 200);
         let body = json.split_once("\r\n\r\n").unwrap().1;
         let j: serde_json::Value = serde_json::from_str(body).unwrap();
-        assert_eq!(j["v"], v);
         let p = j["p"].as_array().unwrap();
         assert_eq!(p.len(), 3);
         assert_eq!(p[0]["h"], big.as_str());
         assert_eq!(p[0]["w"], 1200);
         assert_eq!(p[0]["s"], serde_json::Value::Null);
         assert_eq!(p[0]["t"], 240);
+        // Each page says the version its copies were made with.
+        assert_eq!(p[0]["c"], v);
         assert_eq!(p[1]["s"], serde_json::Value::Null);
         assert_eq!(p[1]["t"], serde_json::Value::Null);
         assert_eq!(get(addr, "/b/999").0, 404);

@@ -1488,7 +1488,10 @@ async fn reader(
                 Some(crate::pack::Media::Page(i)) => {
                     let page = c.page(book_id, *i as i64)?.ok_or(Failure::NotFound)?;
                     let copies = c.copies_of(&page.hash)?;
-                    Ok(ui::reader::PageImage::new(&page, &copies))
+                    let version = c
+                        .copies_version(&page.hash)?
+                        .unwrap_or(crate::copies::VERSION);
+                    Ok(ui::reader::PageImage::new(&page, &copies, version))
                 }
                 None => return Err(Failure::NotFound),
             };
@@ -1825,14 +1828,20 @@ async fn epub_chapter(
 
 /// A book's pages with their copies, for the reader.
 fn reader_pages(c: &Catalog, book_id: i64) -> Result<Vec<ui::reader::PageImage>, Failure> {
-    type Copies = Vec<(crate::copies::Kind, u32, u32)>;
+    type Copies = (i64, Vec<(crate::copies::Kind, u32, u32)>);
     let mut made: std::collections::HashMap<i64, Copies> = Default::default();
-    for (number, kind, width, height) in c.book_copies(book_id, crate::copies::VERSION)? {
-        made.entry(number).or_default().push((kind, width, height));
+    for (number, kind, width, height, version) in c.book_copies(book_id)? {
+        let e = made.entry(number).or_insert((version, Vec::new()));
+        e.1.push((kind, width, height));
     }
     Ok(c.pages(book_id)?
         .iter()
-        .map(|p| ui::reader::PageImage::new(p, &made.remove(&p.number).unwrap_or_default()))
+        .map(|p| {
+            let (version, copies) = made
+                .remove(&p.number)
+                .unwrap_or((crate::copies::VERSION, Vec::new()));
+            ui::reader::PageImage::new(p, &copies, version)
+        })
         .collect())
 }
 
@@ -2044,7 +2053,9 @@ async fn download(
 enum PageFile {
     /// `<hash>.<ext>`: the page as it is.
     Page,
-    /// `<hash>.<kind>.<width>.c<version>.jpg`: a copy (crate::copies).
+    /// `<hash>.<kind>.<width>.c<version>.<format>`: a copy (crate::copies),
+    /// in one of the formats of its kind and version
+    /// ([`crate::copies::formats`]).
     Copy(crate::copies::Kind, u32, i64),
     /// `<hash>.<width>.v<version>.<ext>`: a copy of the chain before
     /// (`old_copies`), until the worker removes it.
@@ -2059,7 +2070,10 @@ fn page_file(rest: &str) -> Option<(PageFile, &str)> {
         [kind, w, v, ext] => {
             let kind = crate::copies::Kind::parse(kind)?;
             let version = v.strip_prefix('c').and_then(number)?;
-            (*ext == "jpg").then_some((PageFile::Copy(kind, number(w)?, i64::from(version)), *ext))
+            let version = i64::from(version);
+            crate::copies::formats(kind, version)
+                .contains(ext)
+                .then_some((PageFile::Copy(kind, number(w)?, version), *ext))
         }
         [w, v, ext] => {
             let version = v.strip_prefix('v').and_then(number)?;
@@ -2100,7 +2114,7 @@ async fn page_bytes(
                 PageFile::Page => None,
                 PageFile::Copy(kind, width, version) => c
                     .has_copy(&hash, kind, width, version)?
-                    .then(|| inner.blobs.copy_path(&hash, kind, width)),
+                    .then(|| inner.blobs.copy_path_of(&hash, kind, width, version, &ext)),
                 PageFile::Old(width, version) => c
                     .has_old_copy(&hash, width, version, &ext)?
                     .then(|| inner.blobs.variant_path(&hash, width, version, &ext)),
