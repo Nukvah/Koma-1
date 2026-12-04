@@ -15,6 +15,7 @@ pub mod catalog;
 pub mod cli;
 pub mod colour;
 pub mod convert;
+pub mod copies;
 pub mod curate;
 pub mod download;
 pub mod drops;

@@ -40,7 +40,10 @@ impl std::error::Error for Error {}
 
 /// Encodes packed 8-bit pixels (`width * height` of them, rows top to bottom,
 /// no padding; one byte each when `gray`, else three, RGB) as a progressive
-/// JPEG with optimised Huffman tables, at `quality` (1 to 100, as libjpeg's).
+/// JPEG with optimised Huffman tables, chroma at full resolution (4:4:4), at
+/// `quality` (1 to 100, as libjpeg's). jpegli takes a whole quality (the
+/// fraction is dropped) and turns it into its distance:
+/// `0.1 + (100 - quality) * 0.09` from 30 up, so 90 is distance 1.0.
 pub fn encode(
     pixels: &[u8],
     width: u32,
@@ -67,6 +70,10 @@ pub fn encode(
         let mut c = jpegli::Compress::new(space);
         c.set_size(width as usize, height as usize);
         c.set_quality(quality);
+        if !gray {
+            // jpegli's default too; set so that it stays so.
+            c.set_chroma_sampling_pixel_sizes((1, 1), (1, 1));
+        }
         c.set_optimize_coding(true);
         c.set_progressive_mode();
         let mut started = c.start_compress(Vec::new())?;
@@ -103,6 +110,16 @@ mod tests {
         assert!(j.starts_with(&[0xff, 0xd8]) && j.ends_with(&[0xff, 0xd9]));
         // SOF2: progressive.
         assert!(j.windows(2).any(|w| w == [0xff, 0xc2]));
+    }
+
+    #[test]
+    fn keeps_chroma_at_full_resolution() {
+        let j = encode(&gradient(300, 200), 300, 200, false, 85.0).unwrap();
+        let sof = j.windows(2).position(|w| w == [0xff, 0xc2]).unwrap();
+        assert_eq!(j[sof + 9], 3, "components");
+        for c in 0..3 {
+            assert_eq!(j[sof + 11 + c * 3], 0x11, "component {c}: 1x1 sampling");
+        }
     }
 
     #[test]

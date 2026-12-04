@@ -28,16 +28,26 @@ too heavy to show, or cannot be shown at all.
 
 | What | When | Size | Encoder |
 |---|---|---|---|
-| Cover | every book: its cover page | 600 wide | jpegli, quality 98, 4:4:4 |
-| Thumbnail | every page | 240 wide | jpegli, distance 1.0, 4:4:4 |
-| Screen copy | a page whose long edge is over the library's threshold, or that browsers cannot show (JPEG XL, BMP) | the library's size, long edge | jpegli, distance 0.8, 4:4:4 |
+| Cover | every book: its cover page | fills 600 x 900 | jpegli, quality 98 (distance 0.28), 4:4:4 |
+| Thumbnail | every page | fills 240 x 360 | jpegli, quality 90 (distance 1.0), 4:4:4 |
+| Screen copy | a page whose long edge is over the library's threshold, or that browsers cannot show (JPEG XL, BMP) | the library's size, long edge | jpegli, quality 96 (distance 0.46), 4:4:4 |
 
 - No WebP, no AVIF copies: one format, the fastest to decode everywhere.
 - Every copy is made from the original, once: never from another copy.
 - A copy no smaller than the original is dropped, as now.
 - Grayscale pages get grayscale copies (one channel).
-- Cover at 600: cards are at most about 300 CSS px wide, so 600 covers a
-  2x screen; the 720 copy used now is replaced. Quality 98 on the cover
+- Cover and thumbnail "fill" their box: brought down until both sides are
+  at least the box's, as cards crop to 2:3 (`object-fit: cover`), so a
+  landscape photo's cover is 1350 x 900, as sharp in its card as a page's
+  600 x 900. Cards are at most about 300 CSS px wide: 600 covers a 2x
+  screen; the 720 copy used now is replaced.
+- A strip (long edge at least 3 times the short one: webtoons, panoramas)
+  is measured by its short edge for the screen copy, so it is not brought
+  down to a sliver.
+- jpegli takes a whole quality and turns it into its distance,
+  `0.1 + (100 - quality) * 0.09`; the `jpegli` crate offers no direct
+  distance. Screen copies were planned at distance 0.8 (quality 92); the
+  owner saw its faults and chose 96. Quality 98 on the cover
   only: one file a book, so a few MB a library. On the 240 thumbnails
   (every page, shown small in the scrubber and set grids) distance 1.0 is
   already beyond what can be seen, and 98 would about double them.
@@ -56,9 +66,23 @@ too heavy to show, or cannot be shown at all.
   of them asks for; it changes only when that largest size changes.
   Covers and thumbnails do not depend on the setting.
 
-Measured, not guessed, before wave 2 is merged: on made-up pages (a 50 MP
-photo, a 1600 x 2400 scan, a line-art PNG) the size and encode time of each
-copy, recorded in this file as the M9 numbers were.
+### Measured (wave 2)
+
+Made-up pages (`copies::tests::measure`), one thread, optimised build
+(`--profile local`); time is decode, resize and every copy of the page.
+The photo is drawn with heavy grain, harder to compress than most real
+photos: real ones should come out smaller.
+
+| Page | Original | Cover | Thumbnail | Screen 2560 | Screen 3200 | Time |
+|---|---|---|---|---|---|---|
+| 50 MP photo, 8688 x 5792, JPEG q92 | 17.4 MB | 1350 x 900, 312 KB | 540 x 360, 25 KB | 2560 x 1707, 608 KB | 3200 x 2133, 1083 KB | 0.8 s |
+| scan, 1600 x 2400, JPEG q92 | 1.3 MB | 160 KB | 9 KB | none | none | 0.05 s |
+| line art, 1600 x 2400, PNG | 3.7 MB | 157 KB | 25 KB | none | none | 0.01 s |
+
+(Time measured with screen copies at quality 92; 96 costs a little more.)
+For the 50 MP gallery: about 0.9 MB of copies for a 17 MB photo, 5%. At
+quality 98 a cover costs about three times what a screen copy does per
+pixel.
 
 ## Reader and grids
 
