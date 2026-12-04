@@ -48,7 +48,7 @@ One binary, three modes:
 | `koma worker` | Indexes the library once at start, then makes page copies and carries out the changes made in the UI. |
 | `koma scan` | Scans the library once and exits (3 if some books could not be read). |
 | `koma import <folder> --into <library> [--apply]` | Plans bringing a folder of books into a library, once (an unpacked takeout needs no `--into`); `--apply` hands it to the worker (undoable on `/jobs`). Hard links where possible, copies otherwise; the folder is only read. |
-| `koma scrub` | Integrity checks. Today: nothing to check. |
+| `koma scrub` | With the worker stopped: frees what nothing needs, re-hashes every stored book and page, and reports any changed or missing (exit 3). |
 | `koma account link <name>` | Prints a sign-in link for an account (made if missing): a lost password, or the first account. |
 | `koma healthcheck` | Exits 0 if the local server is healthy; the image's `HEALTHCHECK`. |
 
