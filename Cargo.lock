@@ -1362,6 +1362,7 @@ dependencies = [
  "axum",
  "blake3",
  "bytes",
+ "crc32fast",
  "ed25519-dalek",
  "fast_image_resize",
  "flate2",

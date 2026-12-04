@@ -16,6 +16,9 @@ p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "std
 sha2 = "0.11.2"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
 blake3 = "1.8"
+# CRC-32 of zip entries and stored books, with the CPU's CRC instructions
+# (already in the build through flate2).
+crc32fast = "1.5"
 # Streaming downloads: a response body fed from a blocking reader.
 bytes = "1.12"
 # Page copies: pure-Rust decoders (no colour-management or EXR/TIFF extras),

@@ -1171,12 +1171,7 @@ fn index_book(path: &Path, blobs: &BlobStore) -> Result<Indexed, String> {
     let file = File::open(path).map_err(|e| e.to_string())?;
     let meta_files = archive_meta_files(&file, &entries);
     let limits = PageLimits::default();
-    let pages = pages
-        .iter()
-        .enumerate()
-        .map(|(number, entry)| page_of(&file, entry, number as i64, &limits, blobs))
-        .collect::<Result<Vec<_>, PageError>>()
-        .map_err(|e| e.to_string())?;
+    let pages = pages_of(&file, &pages, &limits, blobs).map_err(|e| e.to_string())?;
     let names: Vec<&str> = archive::pages(&entries)
         .iter()
         .map(|e| e.name.as_str())
@@ -1188,6 +1183,57 @@ fn index_book(path: &Path, blobs: &BlobStore) -> Result<Indexed, String> {
         .collect::<Result<Vec<_>, PageError>>()
         .map_err(|e| e.to_string())?;
     Ok((pages, videos, meta_files))
+}
+
+/// A zip's pages, read (hashed and checked, inflated into the blob store if
+/// compressed) on the worker's threads, as many at once as it makes copies
+/// ([`variants::workers`]): reading a book is mostly hashing, and the copies
+/// of the book wait for it. The first error, in page order, is the book's.
+fn pages_of(
+    file: &File,
+    entries: &[&zip::Entry],
+    limits: &PageLimits,
+    blobs: &BlobStore,
+) -> Result<Vec<Page>, PageError> {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let threads = variants::workers().clamp(1, entries.len().max(1));
+    if threads == 1 {
+        return entries
+            .iter()
+            .enumerate()
+            .map(|(number, entry)| page_of(file, entry, number as i64, limits, blobs))
+            .collect();
+    }
+    let (next, failed) = (AtomicUsize::new(0), AtomicBool::new(false));
+    let mut read: Vec<(usize, Result<Page, PageError>)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut got = Vec::new();
+                    while !failed.load(Ordering::Relaxed) {
+                        let number = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(entry) = entries.get(number) else {
+                            break;
+                        };
+                        let page = page_of(file, entry, number as i64, limits, blobs);
+                        if page.is_err() {
+                            failed.store(true, Ordering::Relaxed);
+                        }
+                        got.push((number, page));
+                    }
+                    got
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))
+            .collect()
+    });
+    // Every page claimed was read, so the numbers have no gaps up to the
+    // first error.
+    read.sort_by_key(|(number, _)| *number);
+    read.into_iter().map(|(_, page)| page).collect()
 }
 
 /// One video of a zip set: read in place if stored (as Koma-1 packs sets),
