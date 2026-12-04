@@ -11,7 +11,9 @@
 //! - [`library`]: a whole library of made-up series, with the reading order
 //!   every book is expected to have;
 //! - [`speed`]: that library with what the browser speed run also needs (a
-//!   collection, a longer book, an EPUB, a cosplay set).
+//!   collection, a longer book, an EPUB, a cosplay set);
+//! - [`seeds`]: first inputs for the fuzz targets of the newer parsers (RAR,
+//!   PDF, JPEG XL, EPUB pages, the sandbox's frames).
 //!
 //! Every title and name here is invented.
 
@@ -22,6 +24,7 @@ pub mod library;
 pub mod pdf;
 pub mod png;
 pub mod rar;
+pub mod seeds;
 pub mod sevenz;
 pub mod speed;
 pub mod zip;

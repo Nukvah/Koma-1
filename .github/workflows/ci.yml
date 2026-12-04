@@ -107,6 +107,8 @@ jobs:
           mkdir -p fuzz/corpus/zip_index fuzz/corpus/sevenz
           find "$RUNNER_TEMP/library" -name '*.cbz' -exec cp {} fuzz/corpus/zip_index/ \;
           find "$RUNNER_TEMP/library" -name '*.cb7' -exec cp {} fuzz/corpus/sevenz/ \;
+          # RAR, PDF, JPEG XL, EPUB pages and the sandbox's frames.
+          cargo run --quiet -p xtask -- fixtures fuzz/corpus --fuzz
           # Page images for the variants target, named by content.
           mkdir -p fuzz/corpus/variants "$RUNNER_TEMP/pages"
           find "$RUNNER_TEMP/library" -name '*.cbz' -print0 | while IFS= read -r -d '' book; do

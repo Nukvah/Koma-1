@@ -22,14 +22,15 @@ use report::Report;
 
 const USAGE: &str = "\
 Usage: cargo xtask budgets --image <tag>
-       cargo xtask fixtures <dir> [--speed]
+       cargo xtask fixtures <dir> [--speed | --fuzz]
 
   --image <tag>   Check every budget against this locally built image
                   (needs Docker; build it with: docker build -t koma:dev .)
 
 fixtures writes a made-up library of CBZ and CB7 files for testing and trying koma;
 with --speed, the library the browser speed run reads (it adds a collection, an
-EPUB and a cosplay set).
+EPUB and a cosplay set); with --fuzz, seeds for the fuzz targets of RAR, PDF,
+JPEG XL, EPUB pages and the sandbox's frames, a folder each.
 ";
 
 fn main() -> ExitCode {

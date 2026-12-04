@@ -379,7 +379,7 @@ fn child_run(args: &[OsString]) -> Result<(), String> {
             )
             .map_err(|e| e.to_string())?;
         }
-        Format::Rar => rar(file, videos, &mut out)?,
+        Format::Rar => rar(file, videos, RAR_WORKSPACE, &mut out)?,
         Format::Pdf | Format::PdfCheck => {
             // Parsed whole: hayro reads a PDF from memory.
             let mut bytes = Vec::new();
@@ -432,13 +432,17 @@ fn child_run(args: &[OsString]) -> Result<(), String> {
 /// size before its bytes, so each wanted one is held (within its limit)
 /// until the extractor moves on to the next, which it does only once the
 /// member's checksum has passed; the last is sent once the whole archive is.
-fn rar(file: File, videos: bool, out: &mut impl Write) -> Result<(), String> {
+fn rar<R: Read + io::Seek + Send + 'static>(
+    file: R,
+    videos: bool,
+    workspace: u64,
+    out: &mut impl Write,
+) -> Result<(), String> {
     use std::cell::RefCell;
     use std::rc::Rc;
     let options = || {
         rars::ArchiveReadOptions::default()
-            // A dictionary of 4 GiB (RAR 5) or more (RAR 7) is refused.
-            .with_max_reader_workspace_bytes(512 << 20)
+            .with_max_reader_workspace_bytes(workspace)
             .with_max_member_output_bytes(crate::video::MAX_VIDEO_BYTES)
             .with_threads(1)
     };
@@ -499,6 +503,45 @@ fn rar(file: File, videos: bool, out: &mut impl Write) -> Result<(), String> {
     }
     read.map_err(|e| e.to_string())?;
     sent(&mut out, &held).map_err(|e| e.to_string())
+}
+
+/// The most a RAR's decoder may hold: a dictionary of 4 GiB (RAR 5) or
+/// more (RAR 7) is refused.
+const RAR_WORKSPACE: u64 = 512 << 20;
+
+/// For the fuzz targets only, not an API: the child's RAR reader on `bytes`
+/// (its decoder held to `workspace` bytes), its frames read back by the
+/// parent's reader as a book would be. Returns whether it was read.
+#[doc(hidden)]
+pub fn fuzz_rar(bytes: Vec<u8>, workspace: u64) -> bool {
+    let mut out = Vec::new();
+    let read = rar(io::Cursor::new(bytes), true, workspace, &mut out);
+    out.extend_from_slice(&0xFFFFu16.to_le_bytes());
+    let framed = fuzz_frames(&out);
+    // Whatever the child sends, the parent can read back.
+    assert!(
+        read.is_err() || framed,
+        "the child's own frames were refused"
+    );
+    read.is_ok()
+}
+
+/// For the fuzz targets only, not an API: the parent's frame reader on
+/// `bytes`, as if a child had sent them. Returns whether they were all
+/// read; a member's bytes are never more than its frame says.
+#[doc(hidden)]
+pub fn fuzz_frames(bytes: &[u8]) -> bool {
+    let limits = Limits {
+        members: 1000,
+        total_bytes: 64 << 20,
+        ..Limits::default()
+    };
+    frames(bytes, true, &limits, &mut |_, size, data| {
+        let n = io::copy(data, &mut io::sink())?;
+        assert!(n <= size, "{n} bytes from a member of {size}");
+        Ok(())
+    })
+    .is_ok()
 }
 
 /// One frame: the member's header, then exactly `size` bytes of `data`.

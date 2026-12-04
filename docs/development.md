@@ -192,9 +192,14 @@ nightly): `zip_index`, `sevenz`, `page_size`, `video_header`, `metadata`, `names
 `variants` (decoding, resizing and encoding a page), `epub` (the
 package, the contents, and the chapter cleaner, whose output must keep to
 its allowlist of tags and attributes) and `webauthn` (what a browser sends
-to add or use a passkey: client data, CBOR, COSE keys, DER signatures). CI runs
-each for 60 seconds on every pull request, seeded with the made-up library,
-and keeps any crashing input as a build artifact. To run one locally:
+to add or use a passkey: client data, CBOR, COSE keys, DER signatures). The
+formats of M11 have theirs too: `rar` (the sandbox child's RAR reader, its
+frames read back by the parent), `pdf` (read through, and small inputs
+drawn), `jxl` (JPEG XL pages), `epub_picture` (whether a fixed-layout page
+is one picture) and `sandbox_frames` (the parent's reader of what a child
+sends). CI runs each for 60 seconds on every pull request, seeded with the
+made-up library and `cargo xtask fixtures <dir> --fuzz` (a folder of seeds
+per newer target), and keeps any crashing input as a build artifact. To run one locally:
 
 ```sh
 cargo install cargo-fuzz
@@ -304,7 +309,8 @@ serving never resizes or transcodes (`koma::variants`):
   `variant_pages` are keyed by the page's hash, so a page in two books, or a
   book moved, is not redone. Their bytes are blobs next to the page,
   `<data>/blobs/ab/<hash>.<width>.v<version>.<format>`. Variants of a page
-  that leaves the library stay on disk until `koma scrub` removes them.
+  that leaves the library are removed when the worker frees unused blobs
+  (or by `koma scrub`).
 - Once the job queue is empty, every present book with a page lacking
   variants gets a `variants` job. Index jobs always go first, so a new book is
   readable before its variants exist. A job records each page as soon as it
