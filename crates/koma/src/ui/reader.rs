@@ -214,7 +214,7 @@ impl PageImage {
         html! {
             picture class="av" {
                 (super::library::avif_source(&src))
-                img src=(src.url) width=(self.width) height=(self.height) alt=(alt) loading="lazy" decoding="async";
+                img src=(src.url) width=(self.width) height=(self.height) alt=(alt) loading="lazy";
             }
         }
     }

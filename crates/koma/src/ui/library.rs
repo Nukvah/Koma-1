@@ -892,29 +892,28 @@ pub(crate) fn shade(id: i64) -> &'static str {
 
 /// A cover's picture: its cover copy, else the page itself
 /// ([`crate::copies::cover_src`]). In a `<picture>`, as the cards' styles
-/// expect.
+/// expect. Neither lazy nor decoded asynchronously: with both, Chrome at
+/// times left a decoded cover unpainted in its card (rounded, clipped,
+/// moved on hover) until the pointer went over it, the card showing only
+/// its colour.
 pub(crate) fn picture(c: &Cover) -> Markup {
     picture_with(c, false)
 }
 
-/// Covers a grid loads at once, before the page is drawn: about the first
-/// screen of it. The rest are lazy, so a large library does not fetch
-/// hundreds of covers on opening.
+/// Covers of a chunk fetched first: about the first screen of it.
 pub(crate) const EAGER_COVERS: usize = 18;
 
-/// [`picture`], loaded at once if `eager` (a cover on the first screen):
-/// lazy pictures are fetched and decoded only after the page is drawn, so
-/// for a moment the card shows only its colour.
-pub(crate) fn picture_with(c: &Cover, eager: bool) -> Markup {
+/// A grid's cover: never lazy. A grid comes in chunks the script appends
+/// well before they are in view, and a lazy picture is fetched only about
+/// a screen before it is, too late to be in when it scrolls in: the card
+/// showed only its colour. `first` (the first screen of a chunk) is
+/// fetched before the rest.
+pub(crate) fn picture_with(c: &Cover, first: bool) -> Markup {
     let src = crate::copies::cover_src(c);
     html! {
         picture {
             (avif_source(&src))
-            @if eager {
-                img src=(src.url) alt="" fetchpriority="high";
-            } @else {
-                img src=(src.url) alt="" loading="lazy" decoding="async";
-            }
+            img src=(src.url) alt="" fetchpriority=[first.then_some("high")];
         }
     }
 }
@@ -1860,9 +1859,10 @@ mod tests {
             EAGER_COVERS,
             "{p}"
         );
-        assert_eq!(p.matches("loading=\"lazy\"").count(), 4, "{p}");
-        // The eager ones come first.
-        assert!(p.find("fetchpriority").unwrap() < p.find("loading=\"lazy\"").unwrap());
+        // None lazy; the first screen first.
+        assert!(!p.contains("loading=\"lazy\""), "{p}");
+        let last_high = p.rfind("fetchpriority").unwrap();
+        assert_eq!(p[last_high..].matches("<img ").count(), 4, "{p}");
     }
 
     #[test]

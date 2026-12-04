@@ -1056,11 +1056,14 @@ other way round, `aria-sort` says which). Each cover is the cover copy
 book (or the page its metadata names); else its screen copy, or the page
 itself if it needs none; until its copies are made after the upgrade to
 schema 27, the old 720 JPEG copy. Covers are looked up only for the cards on the page.
-The first `EAGER_COVERS` (18, about a screen) of each chunk load at once,
-with high priority; the rest are lazy, so that a card does not show only
-its colour while the first screen's pictures are fetched after the page
-is drawn. The script's camera hides cards far from view by setting their
-elements aside, not their HTML, so a cover comes back already decoded.
+Covers are neither lazy nor decoded asynchronously: the script appends a
+chunk three screens before its end, so its covers are in before they are
+in view, and the first `EAGER_COVERS` (18, about a screen) of each are
+fetched first. With `loading="lazy"` and `decoding="async"`, Chrome at
+times left a loaded cover unpainted until the pointer went over its card,
+which showed only its colour. Cards stay in the page once appended (the
+browser drops the pictures it no longer shows); a chunk that fails to load
+is asked for again.
 
 The shelf is paged in SQL: `series.collection` is a generated column
 (schema 10) and `series_shelf (library, collection, name)` and

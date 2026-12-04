@@ -2,43 +2,26 @@
 // page is parsed. The grid scrolls on without end; without this script its
 // chunks are pages with a link to the next, which is what this follows.
 //
-// - Near the end, the next chunk (the pager's next link) is fetched and its
-//   covers appended; the pager is swapped for the new one.
-// - The camera: a cover far from view keeps only its box, at the height
-//   every tile has (measured once), and its contents wait in memory as they
-//   are (the elements, not their HTML, so a picture comes back loaded and
-//   decoded, not as a new lazy one showing only its colour); the page stays
-//   as light however far the library goes.
+// - Three screens before the end, the next chunk (the pager's next link) is
+//   fetched and its covers appended, the pager swapped for the new one; a
+//   chunk that fails is asked for again. Its covers are not lazy: they load
+//   as soon as it is in, well before they are in view.
+// - Cards stay as they are once in: the browser itself drops the pictures
+//   it no longer shows, where a card taken out and put back would be laid
+//   out, painted and decoded again, showing only its colour meanwhile.
 // - The URL follows the chunk at the top of the view once scrolling stops,
 //   so reload and back come back there.
 
 const grid = document.querySelector('.covers[data-scroll]');
 if (grid && 'IntersectionObserver' in window) {
-  const away = new Map();
-  let height = 0;
-  addEventListener('resize', () => {
-    height = 0;
-    for (const c of away.keys()) c.style.height = '';
-  });
-  const cam = new IntersectionObserver(es => {
-    for (const { target: c, isIntersecting: near } of es) {
-      if (near) {
-        if (away.has(c)) {
-          c.append(away.get(c));
-          away.delete(c);
-          c.style.height = '';
-        }
-      } else if (!away.has(c)) {
-        height ||= grid.firstElementChild.offsetHeight;
-        const kept = document.createDocumentFragment();
-        kept.append(...c.childNodes);
-        away.set(c, kept);
-        c.style.height = height + 'px';
-      }
-    }
-  }, { rootMargin: '300% 0px' });
-
+  // The first card of each chunk, with its URL.
   const marks = [];
+  const mark = (first, url) => {
+    if (!first) return;
+    first.dataset.url = url;
+    marks.push(first);
+  };
+  mark(grid.firstElementChild, location.pathname + location.search);
   let settle;
   addEventListener('scroll', () => {
     clearTimeout(settle);
@@ -51,47 +34,48 @@ if (grid && 'IntersectionObserver' in window) {
     }, 150);
   }, { passive: true });
 
-  const add = (tiles, url) => tiles.forEach((t, i) => {
-    cam.observe(t);
-    if (!i) {
-      t.dataset.url = url;
-      marks.push(t);
-    }
-  });
-  add([...grid.children], location.pathname + location.search);
-
   let pager = document.querySelector('nav.pager');
   let busy = false;
-  const more = new IntersectionObserver(async es => {
-    if (busy || !es.some(e => e.isIntersecting)) return;
+  // Watching the pager afresh makes the observer say at once whether it is
+  // still near: after a chunk, the next follows while the end is close.
+  const watch = () => {
+    more.disconnect();
+    if (pager) more.observe(pager);
+  };
+  const load = async () => {
     const next = pager && pager.querySelector('a[rel=next]');
     if (!next) return more.disconnect();
     busy = true;
     try {
       const r = await fetch(next.href);
-      if (!r.ok) return;
+      if (!r.ok) throw new Error(String(r.status));
       const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
       const got = doc.querySelector('.covers');
-      if (!got) return;
+      if (!got) throw new Error('no covers');
       const tiles = [...got.children];
       grid.append(...tiles);
       const u = new URL(next.href);
-      add(tiles, u.pathname + u.search);
+      mark(tiles[0], u.pathname + u.search);
       const np = doc.querySelector('nav.pager');
-      more.disconnect();
-      if (!np) {
+      if (np) {
+        pager.replaceWith(np);
+        pager = np;
+      } else {
         pager.remove();
         pager = null;
-        return;
       }
-      pager.replaceWith(np);
-      pager = np;
-      more.observe(pager);
-    } finally {
       busy = false;
+      watch();
+    } catch {
+      // Asked again in a while: the server busy, or the network gone.
+      busy = false;
+      setTimeout(watch, 3000);
     }
-  }, { rootMargin: '200% 0px' });
-  if (pager) more.observe(pager);
+  };
+  const more = new IntersectionObserver(es => {
+    if (!busy && es.some(e => e.isIntersecting)) load();
+  }, { rootMargin: '300% 0px' });
+  watch();
 }
 
 // The sort menu closes on Escape and on a click elsewhere.
