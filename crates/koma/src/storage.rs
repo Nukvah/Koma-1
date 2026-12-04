@@ -268,7 +268,7 @@ async fn storage(state: &AppState, me: &Viewer, all: bool) -> Result<Storage, Fa
                     (Some(e), None) => format!("{library} · {e}"),
                     (None, None) => library,
                 };
-                let cover = c.book_cover(id, crate::html::COVER_WIDTH, crate::variants::VERSION)?;
+                let cover = c.book_cover(id)?;
                 biggest.push(BigBook {
                     id,
                     series,
@@ -315,7 +315,7 @@ async fn storage(state: &AppState, me: &Viewer, all: bool) -> Result<Storage, Fa
             Ok(Storage {
                 disk: None,
                 books: c.stored_bytes()?,
-                copies: c.one("SELECT SUM(length) FROM variants")?,
+                copies: c.one("SELECT SUM(length) FROM copies")?,
                 kept: c.kept_totals()?,
                 trash: c.conn.query_row(
                     "SELECT count(*), COALESCE(SUM(size), 0) FROM trash",

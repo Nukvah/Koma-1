@@ -68,9 +68,13 @@ pub fn fill(
             break;
         }
         for (hash, place) in batch {
-            let thumb = ["webp", "jpg"].into_iter().find_map(|ext| {
-                fs::read(blobs.variant_path(&hash, variants::THUMB, variants::VERSION, ext)).ok()
-            });
+            // Its thumbnail, a small picture to decode, where the page may
+            // be a 50-megapixel photo.
+            let thumb = catalog
+                .copies_of(&hash)?
+                .into_iter()
+                .find(|c| c.0 == crate::copies::Kind::Thumb)
+                .and_then(|(kind, width, _)| fs::read(blobs.copy_path(&hash, kind, width)).ok());
             let bytes = match thumb {
                 Some(b) => Ok(b),
                 None => {

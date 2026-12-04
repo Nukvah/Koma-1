@@ -5,7 +5,8 @@
 //! ([`crate::blobs::free_unused`]): those of books gone for good and page
 //! copies of pages no longer in the library. Then every content blob
 //! (`blobs/ab/<hash>.<ext>`) is read again and its BLAKE3 checked against
-//! its name; page copies (`<hash>.<width>.v<n>.<format>`) are named after
+//! its name; page copies (`<hash>.<kind>.<width>.c<n>.jpg`, and
+//! `<hash>.<width>.v<n>.<format>` from before schema 27) are named after
 //! their page, not their bytes, and are skipped. A blob whose bytes differ
 //! is a book changed in place (an imported file is a hard link to its blob)
 //! or a bad disk: it is logged with the books it touches and left as it is.

@@ -1651,26 +1651,8 @@ async fn details_data(
                     e.1.push(v);
                 }
                 let label = crate::ui::library::book_label(&book.name, d.number, d.kind.as_deref());
-                let cover =
-                    c.book_cover(book.id, crate::html::COVER_WIDTH, crate::variants::VERSION)?;
-                let url = cover.as_ref().map(|cv| {
-                    let has = |f: &str| cv.variant_formats.iter().any(|x| x == f);
-                    if has("webp") {
-                        crate::variants::url(
-                            &cv.hash,
-                            crate::html::COVER_WIDTH,
-                            crate::variants::Format::Webp,
-                        )
-                    } else if has("jpg") || has("jpeg") {
-                        crate::variants::url(
-                            &cv.hash,
-                            crate::html::COVER_WIDTH,
-                            crate::variants::Format::Jpeg,
-                        )
-                    } else {
-                        format!("/p/{}.{}", cv.hash.to_hex(), cv.format)
-                    }
-                });
+                let cover = c.book_cover(book.id)?;
+                let url = cover.as_ref().map(crate::copies::cover_src);
                 let format = if book.photos {
                     "photo folder".to_owned()
                 } else {
@@ -1695,17 +1677,7 @@ async fn details_data(
             let mut pages = Vec::new();
             if found.len() == 1 {
                 for p in c.pages(found[0].id)?.into_iter().take(24) {
-                    let url = match c
-                        .variants_of(&p.hash)?
-                        .iter()
-                        .find(|v| v.0 == crate::html::COVER_WIDTH && v.2 != "avif")
-                    {
-                        Some(v) => match crate::variants::Format::from_ext(&v.2) {
-                            Some(f) => crate::variants::url(&p.hash, v.0, f),
-                            None => crate::html::page_url(&p),
-                        },
-                        None => crate::html::page_url(&p),
-                    };
+                    let url = crate::copies::thumb_src(c, &p)?;
                     pages.push((p.number + 1, url));
                 }
             }
@@ -1933,9 +1905,7 @@ pub async fn trash_page(
             for t in items.iter().take(if all { usize::MAX } else { TRASH_PAGE }) {
                 let books = c.trash_books(t.id)?;
                 let cover = match books.first() {
-                    Some((b, ..)) => {
-                        c.book_cover(*b, crate::html::COVER_WIDTH, crate::variants::VERSION)?
-                    }
+                    Some((b, ..)) => c.book_cover(*b)?,
                     None => None,
                 };
                 about.push((

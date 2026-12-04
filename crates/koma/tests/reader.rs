@@ -119,16 +119,11 @@ async fn the_reader_page() {
             "<script type=\"module\" src=\"{}\"></script>",
             koma::ui::assets::reader_js_url()
         )));
-        // The page with its variants: AVIF, then WebP, JPEG to fall back on, the
-        // page itself last; shown whole in the window.
-        let v = koma::variants::VERSION;
-        assert!(page.contains(&format!(
-            "<picture><source type=\"image/avif\" srcset=\"/p/{big}.240.v{v}.avif 240w, /p/{big}.720.v{v}.avif 720w, /p/{big}.1080.v{v}.avif 1080w, /p/{big}.png 1200w\" sizes=\"min(100vw, 66.7vh)\">\
-             <source type=\"image/webp\" srcset=\"/p/{big}.240.v{v}.webp 240w, /p/{big}.720.v{v}.webp 720w, /p/{big}.1080.v{v}.webp 1080w, /p/{big}.png 1200w\" sizes=\"min(100vw, 66.7vh)\">"
-        )), "{page}");
-        assert!(page.contains(&format!(
-            "<img id=\"pg\" src=\"/p/{big}.png\" srcset=\"/p/{big}.240.v{v}.jpg 240w, /p/{big}.720.v{v}.jpg 720w, /p/{big}.1080.v{v}.jpg 1080w, /p/{big}.png 1200w\""
-        )));
+        // The page itself, shown whole in the window: no bigger than a
+        // screen, it has no screen copy to stand in for it.
+        let v = koma::copies::VERSION;
+        assert!(page.contains(&format!("<img id=\"pg\" src=\"/p/{big}.png\" width=")), "{page}");
+        assert!(!page.contains("srcset"), "{page}");
         assert!(page.contains("width=\"1200\" height=\"1800\" alt=\"Page 1\" fetchpriority=\"high\""));
         // The bars open with the page, and the tap zones are shown once.
         assert!(page.contains("<body class=\"rd open hint\""), "{page}");
@@ -197,8 +192,10 @@ async fn the_reader_page() {
         assert_eq!(p.len(), 3);
         assert_eq!(p[0]["h"], big.as_str());
         assert_eq!(p[0]["w"], 1200);
-        assert_eq!(p[0]["s"], serde_json::json!([[240, 7], [720, 7], [1080, 7]]));
-        assert_eq!(p[1]["s"], serde_json::json!([]));
+        assert_eq!(p[0]["s"], serde_json::Value::Null);
+        assert_eq!(p[0]["t"], 240);
+        assert_eq!(p[1]["s"], serde_json::Value::Null);
+        assert_eq!(p[1]["t"], serde_json::Value::Null);
         assert_eq!(get(addr, "/b/999").0, 404);
 
         // The end of the volume: the next one, from its start; the last

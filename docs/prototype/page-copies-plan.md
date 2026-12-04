@@ -1,6 +1,6 @@
 # Page copies, redesigned: originals first
 
-A plan for the owner's review: nothing here is built yet. It replaces the
+A plan, agreed with the owner, built in waves (status below). It replaces the
 page-copy chain of M5 and M9 (`variants.rs`, described in
 [development.md](../development.md)), and moves the book converter
 (`convert.rs`) from rav1e to libaom.
@@ -99,9 +99,14 @@ pixel.
 ## Catalogue (schema 27)
 
 - New table `copies (hash, kind, width, height, length)`, kind `cover`,
-  `thumb` or `screen`, files `blobs/ab/<hash>.<kind>.c1.jpg`.
+  `thumb` or `screen`, files `blobs/ab/<hash>.<kind>.<width>.c1.jpg` (the
+  width in the name, so a screen copy of another size never shares a URL
+  with the old one).
+- `copy_pages (hash, version, error, screen, cover)`: what each page was
+  made for. `old_copies (hash, width, version, format)`: the old chain's
+  copies, listed by the upgrade, until their files are removed.
 - `variants` and `variant_pages` dropped; `variant_failures` kept for
-  retries, renamed `copy_failures`.
+  retries under its name (emptied by the upgrade).
 - `libraries.widths` becomes `libraries.screen` (2560 or 3200), and
   `setting_changes.widths` (accounts) likewise. Libraries that kept no
   page copies at all get 2560: screen copies are only made where the
@@ -153,7 +158,17 @@ quality 70, speed 6 preset was tested on.
 | 5 | Settings: "page copies" becomes "Screen copies" (2560 or 3200), its change job deleting the old size and making the new (screen approved first, AGENTS.md) |
 | 6 | The converter on libaom; rav1e and ravif removed; estimates re-measured; docs (`development.md`, README, licences) |
 
-Each wave one pull request, green before the next.
+All waves go on one branch, each green before the next (the owner's
+choice, instead of a pull request a wave).
+
+| Wave | Status |
+|---|---|
+| 1 | Skipped: the broken covers were not reproduced (AVIF covers at 8, 10 and 12 bits, 50 MP, were served and drawn), and the owner saw them come back after a refresh. To look at again if seen after the rework |
+| 2 | Done. `jpegli_set_distance` cannot be bound without `unsafe` (the crate keeps its `cinfo` private), so qualities are whole numbers, mapped as above |
+| 3 | Done. Also: copies of a page made with another `VERSION` have their files removed when it is made again; a page too small for any copy is recorded without being read; covers show the old 720 JPEG until their page's new copies are made. The Settings select already reads "Screen copies of large pages" (2560 or 3200), ahead of wave 5's approval |
+| 4 | To do |
+| 5 | To do: the screen is to be approved by the owner |
+| 6 | To do |
 
 ## Settled with the owner
 

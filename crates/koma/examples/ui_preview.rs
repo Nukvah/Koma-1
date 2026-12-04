@@ -649,7 +649,8 @@ fn set_preview(theme: Theme, query: &str) -> String {
                     format: "svg".into(),
                     width: if i % 7 == 3 { 1200 } else { 800 },
                     height: if i % 7 == 3 { 800 } else { 1200 },
-                    variants: Vec::new(),
+                    screen: None,
+                    thumb: None,
                 })
                 .collect();
             (v.id, pages, Vec::new())

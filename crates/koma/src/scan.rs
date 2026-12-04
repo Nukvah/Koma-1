@@ -70,7 +70,7 @@ pub struct ScanReport {
     pub unstored: Option<String>,
     /// Folders not read because their modification time is unchanged.
     pub folders_skipped: usize,
-    /// Pages whose variants were made (or found impossible to make).
+    /// Pages whose copies were made (or found impossible to make).
     pub variant_pages: usize,
 }
 
@@ -488,32 +488,22 @@ pub fn run_jobs(
     blobs
         .clean_temp()
         .map_err(|e| ScanError::Io(data.join("blobs"), e))?;
-    // Once the queue is empty, pages still lacking variants are looked for
-    // once: new books, and any left by an older version of the variants.
+    // Once the queue is empty, pages still needing copies are looked for
+    // once: new books, new covers, changed settings, older versions.
     let mut looked_for_variants = false;
     while !should_stop() {
         let Some(job) = catalog.claim_job()? else {
             if !looked_for_variants {
                 looked_for_variants = true;
                 // Indexing is done: bring search up to date before the
-                // (long) variants work starts.
+                // (long) copies work starts.
                 if report.indexed + report.removed + report.moved > 0
                     || catalog.search_needs_filling()?
                 {
                     catalog.rebuild_search()?;
                 }
-                let (version, min_width) = (variants::VERSION, variants::WIDTHS[0]);
-                variants::retry_failed(data, catalog)?;
-                if catalog.queue_missing_variants(version, min_width)?
-                    + catalog.queue_missing_width(version, min_width, variants::THUMB)?
-                    + catalog.queue_missing_format(
-                        version,
-                        min_width,
-                        variants::Format::Avif.bit(),
-                    )?
-                    + catalog.queue_other_widths(version, min_width)?
-                    > 0
-                {
+                crate::copies::retry_failed(data, catalog)?;
+                if catalog.queue_copies(crate::copies::VERSION)? > 0 {
                     continue;
                 }
             }
@@ -529,7 +519,7 @@ pub fn run_jobs(
             }
         };
         if job.attempts > MAX_ATTEMPTS && job.kind == JobKind::Variants {
-            variants::give_up_page(catalog, &job.path)?;
+            crate::copies::give_up_page(catalog, &job.path)?;
             catalog.finish_job(job.id)?;
             catalog.enqueue(JobKind::Variants, &job.path)?;
             continue;
@@ -555,9 +545,9 @@ pub fn run_jobs(
             }
             JobKind::Variants => {
                 // A job the worker died on runs one page at a time, so that
-                // the page that kills it is found (`variants::give_up_page`).
+                // the page that kills it is found (`copies::give_up_page`).
                 let one_at_a_time = job.attempts > 1;
-                variants::run_job(
+                crate::copies::run_job(
                     library,
                     &blobs,
                     catalog,

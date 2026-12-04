@@ -1,6 +1,6 @@
 //! Libraries from the folder layout, end to end: which series land in which
 //! library and collection, the pages that show them, and the upgrade from
-//! schema 7 that keeps the catalogue (and its costly page variants).
+//! schema 7 that keeps the catalogue (the old page copies listed for removal).
 
 use std::fs;
 use std::io::{Read, Write};
@@ -109,7 +109,7 @@ fn series_land_in_their_library() {
 }
 
 /// The catalogue of schema 7 (before libraries, search, collections and EPUB) is
-/// upgraded in place, every step: the same series, books and page variants, now with
+/// upgraded in place, every step: the same series, books and the old page copies listed, now with
 /// their library.
 #[test]
 fn schema_7_is_upgraded_in_place() {
@@ -123,7 +123,7 @@ fn schema_7_is_upgraded_in_place() {
     drop(catalog);
 
     // Turn it back into schema 7, as an earlier Koma-1 left it, with a
-    // variant row standing for the work an upgrade must not lose.
+    // copy of the old chain, listed by the upgrade for removal.
     let conn = rusqlite::Connection::open(&db).unwrap();
     conn.execute_batch(
         "DROP TABLE toc;
@@ -135,9 +135,16 @@ fn schema_7_is_upgraded_in_place() {
          DROP TABLE libraries;
          DROP INDEX series_library;
          ALTER TABLE series DROP COLUMN library;
-         ALTER TABLE variant_pages DROP COLUMN formats;
-         ALTER TABLE variant_pages DROP COLUMN widths;
+         DROP TABLE copies;
+         DROP TABLE copy_pages;
+         DROP TABLE old_copies;
+         CREATE TABLE variants (hash BLOB NOT NULL, width INTEGER NOT NULL,
+             format TEXT NOT NULL, height INTEGER NOT NULL, length INTEGER NOT NULL,
+             PRIMARY KEY (hash, width, format)) WITHOUT ROWID;
+         CREATE TABLE variant_pages (hash BLOB PRIMARY KEY, version INTEGER NOT NULL,
+             error TEXT) WITHOUT ROWID;
          INSERT INTO variant_pages (hash, version, error) VALUES (x'00', 1, NULL);
+         INSERT INTO variants VALUES (x'00', 720, 'jpg', 1020, 1000);
          PRAGMA user_version = 7;",
     )
     .unwrap();
@@ -145,23 +152,21 @@ fn schema_7_is_upgraded_in_place() {
 
     let catalog = Catalog::open(&db).unwrap();
     assert_eq!(catalog.series_with_counts().unwrap(), before);
-    assert_eq!(catalog.variant_page_count(1).unwrap(), 1);
+    // The copies of before are listed for removal; the page gets new ones.
+    assert_eq!(catalog.copy_page_count(1).unwrap(), 0);
     assert_eq!(catalog.library_keys().unwrap().len(), 3);
     drop(catalog);
     let conn = rusqlite::Connection::open(&db).unwrap();
     let version: i64 = conn
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 26);
-    let formats: i64 = conn
-        .query_row("SELECT formats FROM variant_pages", [], |r| r.get(0))
+    assert_eq!(version, 27);
+    let old: (i64, i64, String) = conn
+        .query_row("SELECT width, version, format FROM old_copies", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
         .unwrap();
-    // Made before AVIF: JPEG and WebP, at every width.
-    assert_eq!(formats, 3);
-    let widths: i64 = conn
-        .query_row("SELECT widths FROM variant_pages", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(widths, 7);
+    assert_eq!(old, (720, 1, "jpg".to_owned()));
     let _ = fs::remove_dir_all(&root);
 }
 

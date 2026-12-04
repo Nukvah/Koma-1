@@ -16,10 +16,13 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 pub use rusqlite::Error;
 
-const SCHEMA_VERSION: i64 = 8;
+const SCHEMA_VERSION: i64 = 9;
 
 /// Schema 3 to 4: variant widths in library settings.
 const WIDTHS: &str = "ALTER TABLE setting_changes ADD COLUMN widths INTEGER NOT NULL DEFAULT 7;";
+/// Schema 8 to 9: screen copy setting in library settings (crate::copies);
+/// `widths` is no longer read.
+const SCREEN: &str = "ALTER TABLE setting_changes ADD COLUMN screen INTEGER NOT NULL DEFAULT 2560;";
 
 /// Schema 4 to 5: the roles are admin, user and guest (M9). A curator, who
 /// organised the shared libraries, is a user, who organises only their own;
@@ -128,7 +131,7 @@ CREATE TABLE setting_changes (
     colour    TEXT NOT NULL,         -- a name from crate::libraries::COLOURS
     account   INTEGER,
     at        INTEGER NOT NULL,
-    widths    INTEGER NOT NULL DEFAULT 7 -- page variant widths (crate::variants::width_bit)
+    widths    INTEGER NOT NULL DEFAULT 7 -- no longer read: `screen` (schema 9)
 );
 ";
 
@@ -264,8 +267,8 @@ pub struct SettingChange {
     pub kind: String,
     pub direction: String,
     pub colour: String,
-    /// Bits of [`crate::variants::width_bit`].
-    pub widths: u8,
+    /// Its screen copy setting.
+    pub screen: crate::copies::Screen,
 }
 
 /// A user made a guest: its private libraries went to the trash by the
@@ -389,28 +392,31 @@ impl Accounts {
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         match version {
             0 => conn.execute_batch(&format!(
-                "BEGIN; {SCHEMA} {OPS} {KEPT_NAMES} {TAKEOUTS} {THEME} {SEARCHES} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN; {SCHEMA} {OPS} {KEPT_NAMES} {TAKEOUTS} {THEME} {SEARCHES} {SCREEN} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))?,
             1 => conn.execute_batch(&format!(
-                "BEGIN; {OPS} {KEPT_NAMES} {WIDTHS} {ROLES} {TAKEOUTS} {THEME} {SEARCHES} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN; {OPS} {KEPT_NAMES} {WIDTHS} {ROLES} {TAKEOUTS} {THEME} {SEARCHES} {SCREEN} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))?,
             2 => conn.execute_batch(&format!(
-                "BEGIN; {KEPT_NAMES} {WIDTHS} {ROLES} {TAKEOUTS} {THEME} {SEARCHES} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN; {KEPT_NAMES} {WIDTHS} {ROLES} {TAKEOUTS} {THEME} {SEARCHES} {SCREEN} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))?,
             3 => conn.execute_batch(&format!(
-                "BEGIN; {WIDTHS} {ROLES} {TAKEOUTS} {THEME} {SEARCHES} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN; {WIDTHS} {ROLES} {TAKEOUTS} {THEME} {SEARCHES} {SCREEN} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))?,
             4 => conn.execute_batch(&format!(
-                "BEGIN; {ROLES} {TAKEOUTS} {THEME} {SEARCHES} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN; {ROLES} {TAKEOUTS} {THEME} {SEARCHES} {SCREEN} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))?,
             5 => conn.execute_batch(&format!(
-                "BEGIN; {TAKEOUTS} {THEME} {SEARCHES} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN; {TAKEOUTS} {THEME} {SEARCHES} {SCREEN} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))?,
             6 => conn.execute_batch(&format!(
-                "BEGIN; {THEME} {SEARCHES} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN; {THEME} {SEARCHES} {SCREEN} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))?,
             7 => conn.execute_batch(&format!(
-                "BEGIN; {SEARCHES} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN; {SEARCHES} {SCREEN} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+            ))?,
+            8 => conn.execute_batch(&format!(
+                "BEGIN; {SCREEN} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
             ))?,
             SCHEMA_VERSION => {}
             _ => return Err(Error::InvalidQuery),
@@ -1454,7 +1460,7 @@ impl Accounts {
 
     pub fn queue_change(&self, c: &SettingChange, account: i64) -> Result<i64, Error> {
         self.conn.execute(
-            "INSERT INTO setting_changes (folder, name, kind, direction, colour, account, at, widths) \
+            "INSERT INTO setting_changes (folder, name, kind, direction, colour, account, at, screen) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 c.folder,
@@ -1464,7 +1470,7 @@ impl Accounts {
                 c.colour,
                 account,
                 now(),
-                c.widths
+                c.screen.edge()
             ],
         )?;
         Ok(self.conn.last_insert_rowid())
@@ -1473,7 +1479,7 @@ impl Accounts {
     /// Changes queued after `id`, oldest first.
     pub fn changes_after(&self, id: i64) -> Result<Vec<SettingChange>, Error> {
         let mut st = self.conn.prepare(
-            "SELECT id, folder, name, kind, direction, colour, widths FROM setting_changes \
+            "SELECT id, folder, name, kind, direction, colour, screen FROM setting_changes \
              WHERE id > ?1 ORDER BY id",
         )?;
         st.query_map([id], |r| {
@@ -1484,7 +1490,7 @@ impl Accounts {
                 kind: r.get(3)?,
                 direction: r.get(4)?,
                 colour: r.get(5)?,
-                widths: r.get(6)?,
+                screen: crate::copies::Screen::from_edge(r.get(6)?).unwrap_or_default(),
             })
         })?
         .collect()
@@ -1635,7 +1641,8 @@ mod tests {
             // As schema 4 had them: no themes yet.
             a.conn
                 .execute_batch(
-                    "ALTER TABLE accounts DROP COLUMN theme; ALTER TABLE accounts DROP COLUMN follow;",
+                    "ALTER TABLE accounts DROP COLUMN theme; ALTER TABLE accounts DROP COLUMN follow;
+                     ALTER TABLE setting_changes DROP COLUMN screen;",
                 )
                 .unwrap();
             a.conn.pragma_update(None, "user_version", 4).unwrap();
@@ -1660,7 +1667,8 @@ mod tests {
             a.create("mirelle", Role::Admin, Some("x")).unwrap();
             a.conn
                 .execute_batch(
-                    "ALTER TABLE accounts DROP COLUMN theme; ALTER TABLE accounts DROP COLUMN follow;",
+                    "ALTER TABLE accounts DROP COLUMN theme; ALTER TABLE accounts DROP COLUMN follow;
+                     ALTER TABLE setting_changes DROP COLUMN screen;",
                 )
                 .unwrap();
             a.conn.pragma_update(None, "user_version", 6).unwrap();

@@ -232,9 +232,7 @@ pub async fn reading_page(
                 let found = match c.series_by_id(id)? {
                     Some(s) if viewer.sees(&s.path) => {
                         let cover = match c.first_book(id)? {
-                            Some(b) => {
-                                c.book_cover(b, crate::html::COVER_WIDTH, crate::variants::VERSION)?
-                            }
+                            Some(b) => c.book_cover(b)?,
                             None => None,
                         };
                         Some((s.name, cover))
@@ -859,7 +857,7 @@ async fn settings_with(
     Ok((status, Html(html)).into_response())
 }
 
-/// `POST /libraries`: folder, name, kind, dir, colour, widths. Queued; the
+/// `POST /libraries`: folder, name, kind, dir, colour, screen. Queued; the
 /// worker writes it into the catalogue.
 pub async fn settings_save(
     State(state): State<AppState>,
@@ -885,20 +883,20 @@ pub async fn settings_save(
     }
     let name = field(&f, "name").trim().to_owned();
     // A form from before the setting keeps what the library has.
-    let widths = match field(&f, "widths") {
-        "" => Some(library.widths),
-        w => w
-            .parse::<u8>()
+    let screen = match field(&f, "screen") {
+        "" => Some(library.screen),
+        s => s
+            .parse::<u32>()
             .ok()
-            .filter(|w| crate::libraries::WIDTH_CHOICES.iter().any(|c| c.0 == *w)),
+            .and_then(crate::copies::Screen::from_edge),
     };
     let change = match (
         Kind::parse(field(&f, "kind")),
         Direction::from_code(field(&f, "dir")),
         colour(field(&f, "colour")),
-        widths,
+        screen,
     ) {
-        (Some(kind), Some(dir), Some(c), Some(widths))
+        (Some(kind), Some(dir), Some(c), Some(screen))
             if !name.is_empty()
                 && name.chars().count() <= 64
                 && !name.chars().any(char::is_control) =>
@@ -910,7 +908,7 @@ pub async fn settings_save(
                 kind: kind.as_str().to_owned(),
                 direction: dir.code().to_owned(),
                 colour: c.0.to_owned(),
-                widths,
+                screen,
             }
         }
         _ => {
@@ -919,7 +917,7 @@ pub async fn settings_save(
                 &me,
                 Some(&library.folder),
                 None,
-                Some("A name (at most 64 characters), a type, a direction, a colour and page copies, please."),
+                Some("A name (at most 64 characters), a type, a direction, a colour and a screen copy size, please."),
                 StatusCode::BAD_REQUEST,
             )
             .await;

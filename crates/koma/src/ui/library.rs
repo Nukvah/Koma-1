@@ -16,7 +16,6 @@ use super::shell::{Here, Shell, page};
 use crate::auth::Viewer;
 use crate::catalog::Cover;
 use crate::libraries::{Library, encode_path_part};
-use crate::variants::{self, Format};
 
 /// Series a grid chunk holds: whole rows at most column counts (2 to 6,
 /// 10, 12).
@@ -891,22 +890,13 @@ pub(crate) fn shade(id: i64) -> &'static str {
     SHADES[id.rem_euclid(SHADES.len() as i64) as usize]
 }
 
-/// A cover's picture: its variant at [`crate::html::COVER_WIDTH`] (WebP
-/// where the browser takes it, else JPEG), else the page itself.
+/// A cover's picture: its cover copy, else the page itself
+/// ([`crate::copies::cover_src`]). In a `<picture>`, as the cards' styles
+/// expect.
 pub(crate) fn picture(c: &Cover) -> Markup {
-    let has = |f: Format| c.variant_formats.iter().any(|x| x == f.ext());
-    let w = crate::html::COVER_WIDTH;
-    let src = match (has(Format::Jpeg), has(Format::Webp)) {
-        (true, _) => variants::url(&c.hash, w, Format::Jpeg),
-        (false, true) => variants::url(&c.hash, w, Format::Webp),
-        (false, false) => format!("/p/{}.{}", c.hash.to_hex(), c.format),
-    };
     html! {
         picture {
-            @if has(Format::Webp) && has(Format::Jpeg) {
-                source type="image/webp" srcset=(variants::url(&c.hash, w, Format::Webp));
-            }
-            img src=(src) alt="" loading="lazy" decoding="async";
+            img src=(crate::copies::cover_src(c)) alt="" loading="lazy" decoding="async";
         }
     }
 }

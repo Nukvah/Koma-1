@@ -2,11 +2,13 @@
 //! hash: every book's bytes (M9, wave 2d), an archive's file as its original
 //! `<hash>.<ext>` and a photo folder's images as their pages, hard-linked
 //! from the library (no more space); pages that were compressed, inflated
-//! once; chapters of EPUBs; and page variants.
+//! once; chapters of EPUBs; and page copies.
 //!
 //! `blobs/ab/abcdef….png`: two-character fan-out keeps directories small.
-//! A page's variants sit next to it, named by width and the
-//! `variants::VERSION` they were made with: `blobs/ab/abcdef….720.v1.webp`.
+//! A page's copies sit next to it, named by kind, width and the
+//! `copies::VERSION` they were made with: `blobs/ab/abcdef….cover.600.c1.jpg`.
+//! Copies of the chain before (`variants`) are named by width and version:
+//! `blobs/ab/abcdef….720.v2.webp`, until the worker removes them.
 
 use std::collections::HashSet;
 use std::fs::{self, File};
@@ -39,6 +41,22 @@ impl BlobStore {
         format: &str,
     ) -> PathBuf {
         self.path(hash, &variant_suffix(width, version, format))
+    }
+
+    /// Where a page's copy is kept.
+    pub fn copy_path(&self, hash: &blake3::Hash, kind: crate::copies::Kind, width: u32) -> PathBuf {
+        self.copy_path_of(hash, kind, width, crate::copies::VERSION)
+    }
+
+    /// Where a page's copy made with `version` is kept.
+    pub fn copy_path_of(
+        &self,
+        hash: &blake3::Hash,
+        kind: crate::copies::Kind,
+        width: u32,
+        version: i64,
+    ) -> PathBuf {
+        self.path(hash, &copy_suffix(kind, width, version))
     }
 
     /// A temporary file in the store, renamed into place by [`BlobStore::commit`].
@@ -262,7 +280,7 @@ pub fn fill_crcs(data: &Path, catalog: &crate::catalog::Catalog) {
 /// calls this. Errors are logged.
 pub fn free_unused(data: &Path, catalog: &crate::catalog::Catalog) {
     let swept = catalog
-        .forget_unused_variants()
+        .forget_unused_copies()
         .map_err(|e| e.to_string())
         .and_then(|()| catalog.used_hashes().map_err(|e| e.to_string()))
         .map(|(mut own, made)| {
@@ -299,4 +317,10 @@ pub fn free_unused(data: &Path, catalog: &crate::catalog::Catalog) {
 /// its URL.
 pub fn variant_suffix(width: u32, version: i64, format: &str) -> String {
     format!("{width}.v{version}.{format}")
+}
+
+/// `cover.600.c1.jpg`: the part of a copy's name after the page hash, as in
+/// its URL.
+pub fn copy_suffix(kind: crate::copies::Kind, width: u32, version: i64) -> String {
+    format!("{}.{width}.c{version}.jpg", kind.name())
 }

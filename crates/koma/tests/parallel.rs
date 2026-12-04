@@ -1,4 +1,4 @@
-//! Pages made several at once give the same variants as one at a time: the
+//! Pages made several at once give the same copies as one at a time: the
 //! same rows and the same bytes. A file of its own, so that the number of
 //! pages at once (a setting of the whole process) is this test's alone.
 
@@ -8,8 +8,9 @@ use std::path::{Path, PathBuf};
 
 use koma::blobs::BlobStore;
 use koma::catalog::Catalog;
+use koma::copies::Kind;
 use koma::scan::scan;
-use koma::variants::{self, VERSION};
+use koma::variants;
 use koma_fixtures::png;
 use koma_fixtures::zip::{Compression, ZipWriter};
 
@@ -50,8 +51,8 @@ fn cbz(path: &Path, pages: &[Vec<u8>]) {
     fs::write(path, z.finish()).unwrap();
 }
 
-/// Two books of pages just wide enough for a 720 copy and a thumbnail
-/// (AVIF is slow in test builds), gray and colour, one page shared.
+/// Two books of pages with a thumbnail each (and their covers a cover
+/// copy), gray and colour, one page shared.
 fn library(root: &Path) -> PathBuf {
     let lib = root.join("library");
     let shared = png::page(800, 1150, 7);
@@ -64,11 +65,11 @@ fn library(root: &Path) -> PathBuf {
     lib
 }
 
-/// Every variant made, by page hash: `(width, height, format)` and its bytes.
-/// A variant: `(width, height, format)` and its bytes.
-type Made = ((u32, u32, String), Vec<u8>);
+/// A copy: `(kind, width, height)` and its bytes.
+type Made = ((Kind, u32, u32), Vec<u8>);
 
-fn variants_made(lib: &Path, data: &Path) -> BTreeMap<String, Vec<Made>> {
+/// Every copy made, by page hash.
+fn copies_made(lib: &Path, data: &Path) -> BTreeMap<String, Vec<Made>> {
     fs::create_dir_all(data).unwrap();
     let mut catalog = Catalog::open(&data.join("koma.db")).unwrap();
     let report = scan(lib, data, &mut catalog).unwrap();
@@ -79,13 +80,12 @@ fn variants_made(lib: &Path, data: &Path) -> BTreeMap<String, Vec<Made>> {
         for book in catalog.books(series.id).unwrap() {
             for page in catalog.pages(book.id).unwrap() {
                 let made: Vec<_> = catalog
-                    .variants_of(&page.hash)
+                    .copies_of(&page.hash)
                     .unwrap()
                     .into_iter()
-                    .map(|(w, h, f)| {
-                        let bytes =
-                            fs::read(blobs.variant_path(&page.hash, w, VERSION, &f)).unwrap();
-                        ((w, h, f), bytes)
+                    .map(|(k, w, h)| {
+                        let bytes = fs::read(blobs.copy_path(&page.hash, k, w)).unwrap();
+                        ((k, w, h), bytes)
                     })
                     .collect();
                 assert!(!made.is_empty(), "page {} of {}", page.number, book.path);
@@ -102,10 +102,10 @@ fn several_pages_at_once_make_the_same_bytes_as_one() {
     let lib = library(&root);
 
     variants::set_workers(1);
-    let one = variants_made(&lib, &root.join("one"));
+    let one = copies_made(&lib, &root.join("one"));
     variants::set_workers(4);
     assert_eq!(variants::workers(), 4);
-    let four = variants_made(&lib, &root.join("four"));
+    let four = copies_made(&lib, &root.join("four"));
 
     assert_eq!(one.len(), 7);
     assert_eq!(

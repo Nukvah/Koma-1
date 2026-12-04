@@ -71,35 +71,29 @@ let n = +body.dataset.n;
 let pages = null;
 let view = 'single';
 
-// A page's sources: each variant in the best format the browser takes
-// (AVIF, WebP, JPEG), and itself. With Save-Data, the 720 one only. AVIF:
-// the browser chose it for the page the HTML came with.
-const webp = (() => {
-  try { return document.createElement('canvas').toDataURL('image/webp').startsWith('data:image/webp'); } catch { return false; }
-})();
-const ok = /\.avif$/.test(($('#pg') || {}).currentSrc) ? 7 : webp ? 3 : 1;
-const ext = m => m & ok & 4 ? 'avif' : m & ok & 2 ? 'webp' : 'jpg';
+// A page's sources (src/copies.rs): the page itself; for a page too large
+// to read on a screen, its screen copy too, which the browser takes unless
+// it wants more pixels (zoom, a 4K screen). With Save-Data, the copy only.
 const save = !!(navigator.connection && navigator.connection.saveData);
 const P = m => pages.p[m - 1];
 const isV = m => !!(pages && P(m) && P(m).v);
 const N = () => pages ? pages.p.length : total;
-const url = (p, w, f) => '/p/' + p.h + (w ? '.' + w + '.v' + pages.v + '.' : '.') + f;
-// A JPEG XL page with copies: most browsers cannot show it, so its largest
-// copy stands in for it.
-const itself = p => p.f !== 'jxl' || !p.s.some(([, m]) => m & ok);
+const own = p => '/p/' + p.h + '.' + p.f;
+const copy = (p, kind, w) => '/p/' + p.h + '.' + kind + '.' + w + '.c' + pages.v + '.jpg';
+// A page browsers cannot show (JPEG XL, BMP): its copy stands in for it.
+const itself = p => ['jpg', 'png', 'webp', 'gif', 'avif'].includes(p.f) || !p.s;
 const srcset = p => {
   if (p.v) return '';
-  const vs = p.s.filter(([w, m]) => m & ok && (!save || w === 720));
-  const set = vs.map(([w, m]) => url(p, w, ext(m)) + ' ' + w + 'w');
-  if ((!save || !vs.length) && itself(p)) set.push(url(p, 0, p.f) + ' ' + p.w + 'w');
+  if (!p.s) return own(p) + ' ' + p.w + 'w';
+  const set = [copy(p, 'screen', p.s[0]) + ' ' + p.s[0] + 'w'];
+  if (!save && itself(p)) set.push(own(p) + ' ' + p.w + 'w');
   return set.join(', ');
 };
-// The smallest picture of a page, for thumbnails and the scrubber: the
-// page itself while its smaller copies are not made yet.
+// The smallest picture of a page, for thumbnails and the scrubber: its
+// thumbnail; the page itself while it has none (made yet, or needed).
 const small = p => {
   if (p.v) return '';
-  const v = p.s.find(([, m]) => m & ok);
-  return v ? url(p, v[0], ext(v[1])) : url(p, 0, p.f);
+  return p.t ? copy(p, 'thumb', p.t) : p.s ? copy(p, 'screen', p.s[0]) : own(p);
 };
 // A video's place on the stage (M10): its own file, played as it is.
 const vsrc = p => '/v/' + p.h + '.' + p.f;

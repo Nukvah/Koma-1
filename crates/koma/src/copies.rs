@@ -19,11 +19,19 @@
 //! Pages are decoded by [`variants::decode`], with its [`Limits`].
 
 use std::fmt;
+use std::fs;
+use std::io::{self, Write};
+use std::path::Path;
+use std::sync::{Mutex, mpsc};
 
 use fast_image_resize::images::Image;
 use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
 
-use crate::variants::{self, Error, Limits, Pixels};
+use crate::blobs::BlobStore;
+use crate::catalog::{self, Catalog, CopyTask};
+use crate::log;
+use crate::scan::ScanError;
+use crate::variants::{self, Error, JobEnd, Limits, Pixels};
 
 /// Raised when what copies are made, or how, changes: older ones are made
 /// again.
@@ -207,6 +215,73 @@ fn scaled(width: u32, height: u32, to: u32, of: u32) -> (u32, u32) {
     (side(width), side(height))
 }
 
+/// A copy shown in a page's place, as the catalogue gives it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CopyRef {
+    /// One of this chain, made with [`VERSION`].
+    New { kind: Kind, width: u32 },
+    /// One of the chain before schema 27 (`old_copies`): shown until the
+    /// page has its new copies, then removed.
+    Old {
+        width: u32,
+        version: i64,
+        format: String,
+    },
+}
+
+impl CopyRef {
+    /// Its URL, for the page `hash`.
+    pub fn url(&self, hash: &blake3::Hash) -> String {
+        match self {
+            CopyRef::New { kind, width } => url(hash, *kind, *width),
+            CopyRef::Old {
+                width,
+                version,
+                format,
+            } => format!(
+                "/p/{}.{}",
+                hash.to_hex(),
+                crate::blobs::variant_suffix(*width, *version, format)
+            ),
+        }
+    }
+}
+
+/// The URL of a page's copy: `/p/<hash>.<kind>.<width>.c<version>.jpg`.
+/// The name says its size and version, so it is cached for good.
+pub fn url(hash: &blake3::Hash, kind: Kind, width: u32) -> String {
+    format!(
+        "/p/{}.{}",
+        hash.to_hex(),
+        crate::blobs::copy_suffix(kind, width, VERSION)
+    )
+}
+
+/// The picture shown for a cover: its copy ([`crate::catalog::Cover::copy`]),
+/// else the page itself.
+pub fn cover_src(c: &crate::catalog::Cover) -> String {
+    match &c.copy {
+        Some(copy) => copy.url(&c.hash),
+        None => format!("/p/{}.{}", c.hash.to_hex(), c.format),
+    }
+}
+
+/// The picture shown for a page in a grid: its thumbnail, if it has one,
+/// else the page itself (no bigger than a thumbnail, or not made yet).
+pub fn thumb_src(
+    catalog: &crate::catalog::Catalog,
+    page: &crate::catalog::Page,
+) -> Result<String, crate::catalog::Error> {
+    Ok(catalog
+        .copies_of(&page.hash)?
+        .into_iter()
+        .find(|c| c.0 == Kind::Thumb)
+        .map_or_else(
+            || crate::html::page_url(page),
+            |(kind, width, _)| url(&page.hash, kind, width),
+        ))
+}
+
 /// One made copy.
 #[derive(Clone)]
 pub struct Copy {
@@ -295,6 +370,313 @@ fn from_pixels(pixels: Pixels, wanted: &[Wanted], original_len: usize) -> Result
         });
     }
     Ok(out)
+}
+
+/// What a thread made of a page.
+enum Made {
+    /// Its file could not be read (changed or gone since it was indexed).
+    Unreadable(String),
+    /// Its copies, written to the blob store: `(kind, width, height,
+    /// length)` each, or why it has none.
+    Done(Result<Vec<(Kind, u32, u32, u64)>, Error>),
+    /// A copy could not be written.
+    Failed(ScanError),
+}
+
+/// Reads one page, makes its copies and writes their blobs: everything but
+/// the catalogue, so that it can run on any thread. A panic in a decoder or
+/// an encoder is the page's error, not the worker's end.
+fn make_page(library: &Path, blobs: &BlobStore, limits: &Limits, task: &CopyTask) -> Made {
+    // A page known to need none (no bigger than a thumbnail, shown by
+    // browsers) is not read at all.
+    if let Some((w, h)) = task.size
+        && wanted(w, h, &task.place.format, task.screen, task.cover).is_empty()
+    {
+        return Made::Done(Ok(Vec::new()));
+    }
+    let bytes = match variants::read_page(library, blobs, &task.hash, &task.place) {
+        Ok(b) => b,
+        Err(e) => return Made::Unreadable(e.to_string()),
+    };
+    let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        make(&bytes, &task.place.format, limits, task.screen, task.cover)
+    }))
+    .unwrap_or_else(|_| Err(Error::Encode("the encoder failed".into())));
+    drop(bytes);
+    let copies = match made {
+        Ok(c) => c,
+        Err(e) => return Made::Done(Err(e)),
+    };
+    let mut rows = Vec::with_capacity(copies.len());
+    for c in &copies {
+        if let Err(e) = write_blob(blobs, &task.hash, c) {
+            let path = blobs.copy_path(&task.hash, c.kind, c.width);
+            return Made::Failed(ScanError::Io(path, e));
+        }
+        rows.push((c.kind, c.width, c.height, c.bytes.len() as u64));
+    }
+    Made::Done(Ok(rows))
+}
+
+fn write_blob(blobs: &BlobStore, hash: &blake3::Hash, c: &Copy) -> io::Result<()> {
+    let (temp, mut file) = blobs.temp()?;
+    file.write_all(&c.bytes)?;
+    file.sync_data()?;
+    drop(file);
+    blobs
+        .commit(
+            &temp,
+            hash,
+            &crate::blobs::copy_suffix(c.kind, c.width, VERSION),
+        )
+        .map(drop)
+}
+
+/// Removes the files of a page's copies that its new ones, `keep`, do not
+/// replace: a screen copy of another size, one no longer wanted, or any
+/// made with another [`VERSION`] (named for it). Before the new ones are
+/// recorded, so that nothing served is lost: a file is gone only once its
+/// row is about to be.
+fn remove_replaced(
+    blobs: &BlobStore,
+    catalog: &Catalog,
+    hash: &blake3::Hash,
+    keep: &[(Kind, u32, u32, u64)],
+) -> Result<(), ScanError> {
+    let version = catalog.copies_version(hash)?.unwrap_or(VERSION);
+    for (kind, width, _) in catalog.copies_of(hash)? {
+        if version == VERSION && keep.iter().any(|k| (k.0, k.1) == (kind, width)) {
+            continue;
+        }
+        let path = blobs.copy_path_of(hash, kind, width, version);
+        match fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(ScanError::Io(path, e)),
+        }
+    }
+    Ok(())
+}
+
+/// Whether a page made for `made` needs nothing new for `task`: only its
+/// library's screen setting changed, and, at its size, its screen copy
+/// would be the same (or none either way).
+fn only_screen_changed(task: &CopyTask) -> bool {
+    let (Some((made_screen, made_cover)), Some((w, h))) = (task.made, task.size) else {
+        return false;
+    };
+    if task.cover && !made_cover {
+        return false;
+    }
+    let screen = |s| {
+        wanted(w, h, &task.place.format, s, false)
+            .into_iter()
+            .find(|c| c.kind == Kind::Screen)
+    };
+    screen(made_screen) == screen(task.screen)
+}
+
+/// Makes the copies of every page of the book at `rel` that needs them
+/// ([`CopyTask`]). Pages are made [`variants::workers`] at a time, as long
+/// as their decoded sizes fit [`variants::memory_budget`]; each page is
+/// still made on one thread, so its copies are the same bytes however many
+/// run. The catalogue is written here alone: each page's copies are
+/// recorded as soon as it is done, so a worker killed mid-book redoes only
+/// the pages it was on. `one_at_a_time` makes them in order, one by one: a
+/// job the worker died on is run that way, so that the page that kills it
+/// is the first one left (see [`give_up_page`]). A stop is honoured between
+/// pages: those started are finished first. Returns the job's end and how
+/// many pages were done.
+pub fn run_job(
+    library: &Path,
+    blobs: &BlobStore,
+    catalog: &mut Catalog,
+    rel: &str,
+    should_stop: &dyn Fn() -> bool,
+    one_at_a_time: bool,
+) -> Result<(JobEnd, usize), ScanError> {
+    let limits = Limits::default();
+    let mut done = 0;
+    let mut pages = Vec::new();
+    for task in catalog.pages_needing_copies(rel, VERSION)? {
+        if only_screen_changed(&task) {
+            catalog.set_copies_screen(&task.hash, task.screen)?;
+            done += 1;
+        } else {
+            pages.push(task);
+        }
+    }
+    let threads = if one_at_a_time {
+        1
+    } else {
+        variants::workers()
+    };
+    let threads = threads.clamp(1, pages.len().max(1));
+    let budget = variants::memory_budget();
+    let (task_tx, task_rx) = mpsc::channel::<(CopyTask, u64)>();
+    let task_rx = Mutex::new(task_rx);
+    let (made_tx, made_rx) = mpsc::channel::<((CopyTask, u64), Made)>();
+    let (done, stopped) = std::thread::scope(|scope| {
+        for _ in 0..threads {
+            let (task_rx, made_tx, limits) = (&task_rx, made_tx.clone(), &limits);
+            scope.spawn(move || {
+                loop {
+                    let next = task_rx.lock().map(|rx| rx.recv());
+                    let Ok(Ok(task)) = next else { return };
+                    let made = make_page(library, blobs, limits, &task.0);
+                    if made_tx.send((task, made)).is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+        drop(made_tx);
+        let mut pages = pages.into_iter().peekable();
+        let (mut in_flight, mut in_flight_cost) = (0usize, 0u64);
+        let mut stopped = false;
+        let mut failed: Option<ScanError> = None;
+        loop {
+            // Start pages while there is a thread and memory for them.
+            while failed.is_none() && !stopped && in_flight < threads {
+                let Some(task) = pages.peek() else { break };
+                let cost = match catalog.page_pixels(&task.hash) {
+                    Ok(p) => variants::page_cost(p, &limits),
+                    Err(e) => {
+                        failed = Some(e.into());
+                        break;
+                    }
+                };
+                if in_flight > 0 && in_flight_cost + cost > budget {
+                    break;
+                }
+                if should_stop() {
+                    stopped = true;
+                    break;
+                }
+                let Some(task) = pages.next() else { break };
+                if task_tx.send((task, cost)).is_err() {
+                    break;
+                }
+                in_flight += 1;
+                in_flight_cost += cost;
+            }
+            if in_flight == 0 {
+                break;
+            }
+            let Ok(((task, cost), made)) = made_rx.recv() else {
+                break;
+            };
+            in_flight -= 1;
+            in_flight_cost -= cost;
+            if failed.is_some() {
+                continue;
+            }
+            let wanted = (task.screen, task.cover);
+            let stored = match made {
+                Made::Unreadable(e) => {
+                    // The book changed or vanished since it was indexed: the
+                    // next scan reads it again, and its new pages get copies.
+                    log::info(
+                        "copies: cannot read a page",
+                        &[("path", &task.place.book_path), ("error", &e)],
+                    );
+                    continue;
+                }
+                Made::Failed(e) => Err(e),
+                Made::Done(Ok(rows)) => remove_replaced(blobs, catalog, &task.hash, &rows)
+                    .and_then(|()| {
+                        catalog
+                            .store_copies(&task.hash, VERSION, wanted, &rows, None)
+                            .map_err(ScanError::from)
+                    }),
+                Made::Done(Err(e)) => {
+                    if matches!(e, Error::Unsupported(_)) {
+                        // Not a failure, but said once: the page is
+                        // served as it is.
+                        log::info(
+                            "copies: page served as it is",
+                            &[("path", &task.place.book_path), ("why", &e.to_string())],
+                        );
+                    } else {
+                        log::error(
+                            "copies: page left as it is",
+                            &[("path", &task.place.book_path), ("error", &e.to_string())],
+                        );
+                    }
+                    catalog
+                        .store_copies(&task.hash, VERSION, wanted, &[], Some(&e.to_string()))
+                        .map_err(ScanError::from)
+                }
+            };
+            match stored {
+                Ok(()) => {
+                    done += 1;
+                    // The worker got past it: earlier deaths were not this
+                    // book's last page's doing.
+                    if let Err(e) = catalog.job_progressed(catalog::JobKind::Variants, rel) {
+                        failed = Some(e.into());
+                    }
+                }
+                Err(e) => failed = Some(e),
+            }
+        }
+        drop(task_tx);
+        match failed {
+            Some(e) => Err(e),
+            None => Ok((done, stopped)),
+        }
+    })?;
+    Ok((
+        if stopped {
+            JobEnd::Stopped
+        } else {
+            JobEnd::Done
+        },
+        done,
+    ))
+}
+
+/// Makes pages whose copies failed wanted again: on a schedule (after 1,
+/// 2, 4 and 8 days), and every one when the admin asked (Jobs, “Try failed
+/// pages again”, since the worker last looked). Returns how many.
+pub fn retry_failed(data: &Path, catalog: &Catalog) -> Result<usize, catalog::Error> {
+    const DONE: &str = "variants-retried";
+    let asked: Option<i64> = crate::accounts::Accounts::open_read_only(&data.join("accounts.db"))
+        .ok()
+        .flatten()
+        .and_then(|a| {
+            a.setting(crate::convert::settings::RETRY_COPIES)
+                .ok()
+                .flatten()
+        })
+        .and_then(|v| v.parse().ok());
+    let seen: Option<i64> = catalog.meta_value(DONE)?.and_then(|v| v.parse().ok());
+    let all = asked.is_some_and(|a| seen.is_none_or(|s| a > s));
+    let n = catalog.retry_failed_pages(crate::accounts::now(), all)?;
+    if let (true, Some(a)) = (all, asked) {
+        catalog.set_meta_value(DONE, &a.to_string())?;
+    }
+    if n > 0 {
+        log::info(
+            "copies: trying failed pages again",
+            &[("pages", &n.to_string())],
+        );
+    }
+    Ok(n)
+}
+
+/// After the worker died on a book's copies job each time: the page it was
+/// on (the first one still needing copies) is given up, so the rest of the
+/// book can go on.
+pub fn give_up_page(catalog: &mut Catalog, rel: &str) -> Result<(), catalog::Error> {
+    let e = "gave up: the worker stopped while making its copies each time";
+    if let Some(path) = catalog.give_up_copies(rel, VERSION, e)? {
+        log::error(
+            "copies: page left as it is",
+            &[("path", &path), ("error", e)],
+        );
+    }
+    Ok(())
 }
 
 #[cfg(test)]

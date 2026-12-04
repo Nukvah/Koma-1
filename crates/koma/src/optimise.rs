@@ -305,20 +305,10 @@ pub async fn convert_page(
             for s in samples {
                 let done = c.sample_done(&s.hash, cmp)?;
                 let thumb = c
-                    .has_variant(
-                        &s.hash,
-                        crate::variants::THUMB,
-                        crate::variants::VERSION,
-                        "webp",
-                    )?
-                    .then(|| {
-                        format!(
-                            "/p/{}.{}.v{}.webp",
-                            s.hash.to_hex(),
-                            crate::variants::THUMB,
-                            crate::variants::VERSION
-                        )
-                    });
+                    .copies_of(&s.hash)?
+                    .into_iter()
+                    .find(|k| k.0 == crate::copies::Kind::Thumb)
+                    .map(|(kind, width, _)| crate::copies::url(&s.hash, kind, width));
                 let label = c
                     .book_label(s.book)?
                     .map(|(name, number, kind, _)| {
@@ -565,12 +555,7 @@ pub async fn converter(state: &AppState) -> Result<Converter, Failure> {
         .accounts(|a| Ok((convert::kept_days(a), convert::window(a))))
         .await?;
     let (kept, copies) = match state
-        .query(|c| {
-            Ok((
-                c.kept_totals()?,
-                c.copy_status(crate::variants::VERSION, crate::variants::WIDTHS[0])?,
-            ))
-        })
+        .query(|c| Ok((c.kept_totals()?, c.copy_status(crate::copies::VERSION)?)))
         .await
     {
         Err(Failure::NotScanned) => Default::default(),

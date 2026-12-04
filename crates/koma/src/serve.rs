@@ -60,7 +60,7 @@ use crate::blobs::BlobStore;
 use crate::catalog::{self, Catalog};
 use crate::cli::Paths;
 use crate::libraries::{self, Library};
-use crate::{admin, auth, curate, download, html, kept, log, signal, ui, variants};
+use crate::{admin, auth, curate, download, kept, log, signal, ui};
 
 /// What every request handler shares. Cheap to clone.
 #[derive(Clone)]
@@ -704,7 +704,7 @@ fn read_on_of(
         at,
         of,
         epub: epub.get(&book).copied().unwrap_or(false),
-        cover: c.book_cover(book, html::COVER_WIDTH, variants::VERSION)?,
+        cover: c.book_cover(book)?,
     }))
 }
 
@@ -891,7 +891,7 @@ async fn collections(
 /// A series' cover: its first book's.
 fn series_cover(c: &Catalog, series_id: i64) -> Result<Option<catalog::Cover>, Failure> {
     Ok(match c.first_book(series_id)? {
-        Some(book) => c.book_cover(book, html::COVER_WIDTH, variants::VERSION)?,
+        Some(book) => c.book_cover(book)?,
         None => None,
     })
 }
@@ -1049,7 +1049,7 @@ fn find(
             length: b.pages,
             epub: b.text,
             progress: ui::series::Progress::of(positions.get(&id).copied(), b.pages, b.added, now),
-            cover: c.book_cover(id, html::COVER_WIDTH, variants::VERSION)?,
+            cover: c.book_cover(id)?,
         });
     }
     // People, genres and tags named like the first term that looks
@@ -1329,7 +1329,7 @@ async fn series(
                 {
                     book.name = t;
                 }
-                let cover = c.book_cover(book.id, html::COVER_WIDTH, variants::VERSION)?;
+                let cover = c.book_cover(book.id)?;
                 let (number, kind) = numbers.get(&book.id).cloned().unwrap_or_default();
                 let videos = c.videos_of(book.id)?;
                 let videos = (
@@ -1487,23 +1487,15 @@ async fn reader(
                 Some(crate::pack::Media::Video(j)) => Err(videos.swap_remove(*j)),
                 Some(crate::pack::Media::Page(i)) => {
                     let page = c.page(book_id, *i as i64)?.ok_or(Failure::NotFound)?;
-                    let mut made: Vec<(u32, u8)> = Vec::new();
-                    for (width, format) in c.page_variants(&page.hash, variants::VERSION)? {
-                        let bit =
-                            variants::Format::from_ext(&format).map_or(0, variants::Format::bit);
-                        match made.iter_mut().find(|(w, _)| *w == width) {
-                            Some((_, m)) => *m |= bit,
-                            None => made.push((width, bit)),
-                        }
-                    }
-                    Ok(ui::reader::PageImage::new(&page, made))
+                    let copies = c.copies_of(&page.hash)?;
+                    Ok(ui::reader::PageImage::new(&page, &copies))
                 }
                 None => return Err(Failure::NotFound),
             };
             let library = library_of_series(c, &viewer, &series)?;
             let rtl = right_to_left(c, book_id, &library)?;
             let label = label_of(c, &book)?;
-            let cover = c.book_cover(book_id, html::COVER_WIDTH, variants::VERSION)?;
+            let cover = c.book_cover(book_id)?;
             let (prev, next) = neighbours(c, &book)?;
             Ok(Ok((
                 book, series, page, total, rtl, library, label, cover, prev, next,
@@ -1654,7 +1646,7 @@ async fn finished(
             } else {
                 library.kind.words().book
             };
-            let cover = c.book_cover(book_id, html::COVER_WIDTH, variants::VERSION)?;
+            let cover = c.book_cover(book_id)?;
             let mut next_book = books.get(index + 1).cloned();
             // A cosplay set's last variant goes on into the next set: the
             // cosplayer's next, else the next cosplayer's first (M10).
@@ -1675,7 +1667,7 @@ async fn finished(
                 next_book = Some(b);
             }
             let next_cover = match &next_book {
-                Some(b) => c.book_cover(b.id, html::COVER_WIDTH, variants::VERSION)?,
+                Some(b) => c.book_cover(b.id)?,
                 None => None,
             };
             // Other series being read, the latest first.
@@ -1703,7 +1695,7 @@ async fn finished(
                     sid,
                     label_of(c, &other)?,
                     (at * 100 / of.max(1)).clamp(1, 99),
-                    c.book_cover(b, html::COVER_WIDTH, variants::VERSION)?,
+                    c.book_cover(b)?,
                 ));
             }
             Ok((
@@ -1831,20 +1823,16 @@ async fn epub_chapter(
         .into_response())
 }
 
-/// A book's pages with their variants, for the reader.
+/// A book's pages with their copies, for the reader.
 fn reader_pages(c: &Catalog, book_id: i64) -> Result<Vec<ui::reader::PageImage>, Failure> {
-    let mut made: std::collections::HashMap<i64, Vec<(u32, u8)>> = Default::default();
-    for (number, width, format) in c.book_variants(book_id, variants::VERSION)? {
-        let bit = variants::Format::from_ext(&format).map_or(0, variants::Format::bit);
-        let list = made.entry(number).or_default();
-        match list.iter_mut().find(|(w, _)| *w == width) {
-            Some((_, m)) => *m |= bit,
-            None => list.push((width, bit)),
-        }
+    type Copies = Vec<(crate::copies::Kind, u32, u32)>;
+    let mut made: std::collections::HashMap<i64, Copies> = Default::default();
+    for (number, kind, width, height) in c.book_copies(book_id, crate::copies::VERSION)? {
+        made.entry(number).or_default().push((kind, width, height));
     }
     Ok(c.pages(book_id)?
         .iter()
-        .map(|p| ui::reader::PageImage::new(p, made.remove(&p.number).unwrap_or_default()))
+        .map(|p| ui::reader::PageImage::new(p, &made.remove(&p.number).unwrap_or_default()))
         .collect())
 }
 
@@ -2051,8 +2039,39 @@ async fn download(
     }
 }
 
+/// What a `/p/` file name asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum PageFile {
+    /// `<hash>.<ext>`: the page as it is.
+    Page,
+    /// `<hash>.<kind>.<width>.c<version>.jpg`: a copy (crate::copies).
+    Copy(crate::copies::Kind, u32, i64),
+    /// `<hash>.<width>.v<version>.<ext>`: a copy of the chain before
+    /// (`old_copies`), until the worker removes it.
+    Old(u32, i64),
+}
+
+/// A `/p/` file name after the hash: what it asks for, and its extension.
+fn page_file(rest: &str) -> Option<(PageFile, &str)> {
+    let parts: Vec<&str> = rest.split('.').collect();
+    match parts.as_slice() {
+        [ext] => Some((PageFile::Page, ext)),
+        [kind, w, v, ext] => {
+            let kind = crate::copies::Kind::parse(kind)?;
+            let version = v.strip_prefix('c').and_then(number)?;
+            (*ext == "jpg").then_some((PageFile::Copy(kind, number(w)?, i64::from(version)), *ext))
+        }
+        [w, v, ext] => {
+            let version = v.strip_prefix('v').and_then(number)?;
+            Some((PageFile::Old(number(w)?, i64::from(version)), *ext))
+        }
+        _ => None,
+    }
+}
+
 /// `GET /p/<hash>.<ext>`: the page's bytes, from the archive in place or
-/// from the blob store. The URL names the content, so it is cached forever.
+/// from the blob store, or one of its copies ([`PageFile`]). The URL names
+/// the content, so it is cached forever.
 async fn page_bytes(
     State(state): State<AppState>,
     UrlPath(file): UrlPath<String>,
@@ -2060,23 +2079,11 @@ async fn page_bytes(
 ) -> Result<Response, Failure> {
     let (hex, rest) = file.split_once('.').ok_or(Failure::NotFound)?;
     let hash = blake3::Hash::from_hex(hex).map_err(|_| Failure::NotFound)?;
-    // `<hash>.<ext>`: the page as it is; `<hash>.<width>.v<version>.<ext>`: a variant.
-    let (variant, ext) = match rest.split_once('.') {
-        None => (None, rest),
-        Some((w, rest)) => {
-            let (v, ext) = rest.split_once('.').ok_or(Failure::NotFound)?;
-            let width = number(w).ok_or(Failure::NotFound)?;
-            let version = v
-                .strip_prefix('v')
-                .and_then(number)
-                .ok_or(Failure::NotFound)?;
-            (Some((width, i64::from(version))), ext)
-        }
-    };
+    let (want, ext) = page_file(rest).ok_or(Failure::NotFound)?;
     let content_type = content_type(ext).ok_or(Failure::NotFound)?;
-    let etag = match variant {
-        None => format!("\"{hex}\""),
-        Some((w, v)) => format!("\"{hex}.{w}.v{v}\""),
+    let etag = match want {
+        PageFile::Page => format!("\"{hex}\""),
+        _ => format!("\"{hex}.{rest}\""),
     };
     if headers
         .get(IF_NONE_MATCH)
@@ -2089,15 +2096,22 @@ async fn page_bytes(
     let inner = Arc::clone(&state.inner);
     let bytes = state
         .query(move |c| {
-            if let Some((width, version)) = variant {
-                if crate::variants::Format::from_ext(&ext).is_none()
-                    || !c.has_variant(&hash, width, version, &ext)?
-                {
-                    return Err(Failure::NotFound);
+            let copy = match want {
+                PageFile::Page => None,
+                PageFile::Copy(kind, width, version) => c
+                    .has_copy(&hash, kind, width, version)?
+                    .then(|| inner.blobs.copy_path(&hash, kind, width)),
+                PageFile::Old(width, version) => c
+                    .has_old_copy(&hash, width, version, &ext)?
+                    .then(|| inner.blobs.variant_path(&hash, width, version, &ext)),
+            };
+            match (&want, copy) {
+                (PageFile::Page, _) => {}
+                (_, None) => return Err(Failure::NotFound),
+                (_, Some(path)) => {
+                    return std::fs::read(&path)
+                        .map_err(|e| Failure::Internal(format!("{}: {e}", path.display())));
                 }
-                let path = inner.blobs.variant_path(&hash, width, version, &ext);
-                return std::fs::read(&path)
-                    .map_err(|e| Failure::Internal(format!("{}: {e}", path.display())));
             }
             let page = c.page_by_hash(&hash)?.ok_or(Failure::NotFound)?;
             if page.format != ext {

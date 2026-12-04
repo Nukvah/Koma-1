@@ -13,7 +13,7 @@ use super::settings::{Here, ago, avatar_colour, head, initial, notes, short_date
 use crate::accounts::{Account, Op, Role};
 use crate::html::human_size;
 use crate::journal::{OpState, TrashItem};
-use crate::libraries::{COLOURS, Direction, Kind, Library, WIDTH_CHOICES};
+use crate::libraries::{COLOURS, Direction, Kind, Library, SCREEN_CHOICES};
 
 // Libraries.
 
@@ -168,13 +168,13 @@ fn editor(r: &LibraryRow, me: i64, trash_days: i64) -> Markup {
                         }
                     }
                 }
-                label class="field" { "Page copies for the reader"
-                    select name="widths" {
-                        @for (bits, text) in WIDTH_CHOICES {
-                            option value=(bits) selected[bits == l.widths] { (text) }
+                label class="field" { "Screen copies of large pages"
+                    select name="screen" {
+                        @for (screen, text) in SCREEN_CHOICES {
+                            option value=(screen.edge()) selected[screen == l.screen] { (text) }
                         }
                     }
-                    small { "The widths of the smaller copies kept of every large page. Fewer take less disk; the reader then loads the next larger one." }
+                    small { "Pages are read as they are. A page larger than this is read from a copy of this size, and zooming in loads the page itself. Changing it makes those copies again." }
                 }
                 label class="field" { "Convert new uploads"
                     select name="convert" {
