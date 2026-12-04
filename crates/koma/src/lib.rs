@@ -3,7 +3,7 @@
 //! So far: `serve` serves the library and the readers to signed-in accounts; `worker` and
 //! `scan` index the library into the catalogue, and the worker keeps it up to date and applies
 //! library settings changed in the UI; `account link` makes a sign-in link from the shell;
-//! `scrub` has nothing to check yet.
+//! `scrub` checks the stored books against their hashes.
 
 pub mod accounts;
 pub mod admin;
@@ -40,6 +40,7 @@ pub mod pdf;
 pub mod rename;
 pub mod sandbox;
 pub mod scan;
+pub mod scrub;
 pub mod search;
 pub mod serve;
 mod signal;
@@ -96,10 +97,7 @@ where
                 Err(()) => ExitCode::FAILURE,
             }
         }
-        Ok(Command::Scrub) => {
-            log::info("scrub: nothing to check yet", &[]);
-            ExitCode::SUCCESS
-        }
+        Ok(Command::Scrub { paths }) => scrub(&paths),
         Ok(Command::Healthcheck { listen }) => {
             let target = health::probe_target(listen);
             match health::probe(target, Duration::from_secs(2)) {
@@ -648,6 +646,32 @@ fn open_for_writing(paths: &cli::Paths) -> Result<(catalog::Catalog, std::fs::Fi
                 &[("path", &db.to_string_lossy()), ("error", &e.to_string())],
             );
             Err(())
+        }
+    }
+}
+
+/// `koma scrub`: holds the worker's lock, so it fails (1) while a worker
+/// or a scan runs; 3 if a blob changed, cannot be read or is missing. A
+/// data folder with no catalogue has nothing stored: clean, and left as it
+/// is (nothing is made in it).
+fn scrub(paths: &cli::Paths) -> ExitCode {
+    let db = paths.data.join("koma.db");
+    if !db.is_file() {
+        log::info(
+            "scrub: nothing stored yet",
+            &[("path", &db.to_string_lossy())],
+        );
+        return ExitCode::SUCCESS;
+    }
+    let Ok((catalog, _lock)) = open_for_writing(paths) else {
+        return ExitCode::FAILURE;
+    };
+    match scrub::scrub(&paths.data, &catalog) {
+        Ok(report) if report.clean() => ExitCode::SUCCESS,
+        Ok(_) => ExitCode::from(3),
+        Err(e) => {
+            log::error("scrub: failed", &[("error", &e)]);
+            ExitCode::FAILURE
         }
     }
 }

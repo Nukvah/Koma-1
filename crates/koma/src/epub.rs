@@ -238,8 +238,10 @@ pub fn package(path: &str, bytes: &[u8]) -> Package {
     let by_id = |id: &str| p.items.iter().find(|i| i.id == id);
     let mut spine = Vec::new();
     for id in &ids {
+        // The package itself is never a chapter, whatever it claims to be.
         if let Some(item) = by_id(id)
             && is_chapter_type(&item.media_type)
+            && item.path != path
             && !spine.contains(&item.path)
         {
             spine.push(item.path.clone());
@@ -1206,6 +1208,12 @@ mod tests {
         assert_eq!(p.meta.direction, Some(Direction::RightToLeft));
         assert_eq!(p.spine, ["OEBPS/text/one.xhtml", "OEBPS/text/two.xhtml"]);
         assert_eq!(p.nav.as_deref(), Some("OEBPS/nav.xhtml"));
+        // A spine that names the package itself: not a chapter.
+        let own = package(
+            "OEBPS/content.opf",
+            br#"<package><manifest><item id="me" href="content.opf" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="me"/></spine></package>"#,
+        );
+        assert!(own.spine.is_empty(), "{:?}", own.spine);
         assert_eq!(p.ncx.as_deref(), Some("OEBPS/toc.ncx"));
         assert_eq!(p.cover.as_deref(), Some("OEBPS/images/cover.jpg"));
         assert_eq!(

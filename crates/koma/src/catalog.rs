@@ -2950,6 +2950,49 @@ impl Catalog {
         ))
     }
 
+    /// The hashes whose blob the catalogue says is in the store now (for
+    /// `koma scrub`): as [`Catalog::used_hashes`]' `own`, less the pages
+    /// and videos of a photo folder still read from their file.
+    pub fn stored_hashes(&self) -> Result<Hashes, Error> {
+        let mut stmt = self.conn.prepare(
+            "SELECT original FROM books WHERE original IS NOT NULL
+             UNION SELECT hash FROM pages WHERE offset IS NULL
+             UNION SELECT hash FROM videos WHERE offset IS NULL
+             UNION SELECT hash FROM chapters
+             UNION SELECT original FROM kept_originals
+             UNION SELECT hash FROM kept_pages WHERE offset IS NULL
+             UNION SELECT hash FROM convert_pages WHERE hash IS NOT NULL
+             UNION SELECT after FROM convert_samples WHERE after IS NOT NULL",
+        )?;
+        let rows = stmt.query_map([], |r| r.get::<_, Vec<u8>>(0))?;
+        let mut out = Hashes::new();
+        for h in rows {
+            if let Ok(h) = <[u8; 32]>::try_from(h?.as_slice()) {
+                out.insert(h);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The books whose bytes include the blob `hash`, in the library or the
+    /// trash: as their original (now or kept from before a conversion), a
+    /// page, a video or a chapter. `(id, path)` each, by id.
+    pub fn books_using(&self, hash: &[u8; 32]) -> Result<Vec<(i64, String)>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, path FROM books WHERE id IN (
+                 SELECT id FROM books WHERE original = ?1
+                 UNION SELECT book_id FROM pages WHERE hash = ?1
+                 UNION SELECT book_id FROM videos WHERE hash = ?1
+                 UNION SELECT book_id FROM chapters WHERE hash = ?1
+                 UNION SELECT book_id FROM kept_originals WHERE original = ?1
+                 UNION SELECT book_id FROM kept_pages WHERE hash = ?1
+                 UNION SELECT book_id FROM convert_pages WHERE hash = ?1)
+             ORDER BY id",
+        )?;
+        stmt.query_map([&hash[..]], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect()
+    }
+
     /// Forgets the variants of pages no book has any more (their files go
     /// with [`crate::blobs::free_unused`]).
     pub fn forget_unused_variants(&self) -> Result<(), Error> {

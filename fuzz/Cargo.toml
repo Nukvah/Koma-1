@@ -78,3 +78,38 @@ path = "fuzz_targets/video_header.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "rar"
+path = "fuzz_targets/rar.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pdf"
+path = "fuzz_targets/pdf.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "jxl"
+path = "fuzz_targets/jxl.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "epub_picture"
+path = "fuzz_targets/epub_picture.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sandbox_frames"
+path = "fuzz_targets/sandbox_frames.rs"
+test = false
+doc = false
+bench = false

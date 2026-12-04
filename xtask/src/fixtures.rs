@@ -1,5 +1,6 @@
-//! `cargo xtask fixtures <dir> [--speed]`: writes the made-up test library,
-//! or with `--speed` the one the browser speed run reads.
+//! `cargo xtask fixtures <dir> [--speed | --fuzz]`: writes the made-up test
+//! library, with `--speed` the one the browser speed run reads, or with
+//! `--fuzz` seeds for the fuzz targets of the newer formats, a folder each.
 
 use std::path::Path;
 
@@ -7,7 +8,13 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let (dir, speed) = match args {
         [dir] => (dir, false),
         [dir, flag] if flag == "--speed" => (dir, true),
-        _ => return Err("usage: cargo xtask fixtures <dir> [--speed]".into()),
+        [dir, flag] if flag == "--fuzz" => {
+            let root = Path::new(dir);
+            let n = koma_fixtures::seeds::write(root).map_err(|e| format!("{dir}: {e}"))?;
+            println!("wrote {n} fuzz seeds to {}", root.display());
+            return Ok(());
+        }
+        _ => return Err("usage: cargo xtask fixtures <dir> [--speed | --fuzz]".into()),
     };
     let root = Path::new(dir);
     if speed {

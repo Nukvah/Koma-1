@@ -1588,8 +1588,11 @@ dependencies = [
 name = "koma-fixtures"
 version = "0.0.0"
 dependencies = [
+ "jpeg-encoder",
  "rars",
  "sevenz-rust2",
+ "zune-core",
+ "zune-jpegxl",
 ]
 
 [[package]]

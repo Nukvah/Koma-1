@@ -58,7 +58,7 @@ no more space. It needs two things, or each book is copied instead:
 
 A book hard-linked is still the folder's file too: leave it alone, or delete
 the folder's copy once the import is done. A book changed in place there
-changes in the library, which `koma scrub` will find (M11).
+changes in the library, which `koma scrub` finds (see [Scrubbing](#scrubbing)).
 
 ## Laying out the library
 
@@ -349,6 +349,27 @@ book picks that book up again when it restarts. A book that stops the worker
 three times in a row is skipped and logged.
 
 Until the first scan has finished, `/` answers 503.
+
+## Scrubbing
+
+`koma scrub` checks the stored books against themselves, with the worker
+stopped (it takes the worker's lock, and exits 1 while a worker or a scan
+runs):
+
+```sh
+docker compose stop worker
+docker compose run --rm worker scrub
+docker compose start worker
+```
+
+It frees what nothing needs any more (as the worker does), then reads every
+stored book, page and chapter again and checks its BLAKE3 hash against its
+name. A file whose bytes changed (a book edited in place where it was
+imported from, or a bad disk) is logged with the books it belongs to, and so
+is one the catalogue has but the disk does not; neither is changed. Changes
+left unfinished are counted: the worker carries on with them when it starts.
+It exits 0 when everything matches (or nothing is stored yet) and 3 when
+something changed or is missing. The library folder itself is not read: the blobs are the books.
 
 ## Health and logs
 

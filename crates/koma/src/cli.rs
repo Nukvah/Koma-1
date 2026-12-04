@@ -22,7 +22,9 @@ Commands:
                prints what goes in, and whether hard links work or a copy is
                made. --apply hands it to the running worker (on /jobs,
                undoable); the folder is only read
-  scrub        Check stored data for corruption (nothing to check yet)
+  scrub        Check the stored books against their hashes, with the worker
+               stopped: frees what nothing needs, then reports blobs changed
+               or missing (exit 3) and changes left unfinished
   account link <name>
                Print a sign-in link for an account, made if there is none
                (the first account is the admin)
@@ -32,7 +34,8 @@ Options:
   --listen <addr>   Address to listen on (serve) or probe (healthcheck).
                     Default: $KOMA_LISTEN, else 0.0.0.0:8080
   --data <dir>      The catalogue, blobs and the library, <dir>/library (serve
-                    reads; worker and scan write). Default: $KOMA_DATA, else /data
+                    reads; worker, scan and scrub write).
+                    Default: $KOMA_DATA, else /data
   --concurrency <n> Pages made at once (worker, scan): a number, or auto for
                     one per CPU koma may use. Default: $KOMA_CONCURRENCY,
                     else auto
@@ -78,7 +81,10 @@ pub enum Command {
         /// Queue it for the worker; otherwise only the plan is printed.
         apply: bool,
     },
-    Scrub,
+    /// `koma scrub`.
+    Scrub {
+        paths: Paths,
+    },
     Healthcheck {
         listen: SocketAddr,
     },
@@ -224,7 +230,12 @@ where
                 apply,
             })
         }
-        "scrub" => options(rest, &[]).map(|_| Command::Scrub),
+        "scrub" => {
+            let opts = options(rest, &["--data"])?;
+            Ok(Command::Scrub {
+                paths: paths_from(&opts, env)?,
+            })
+        }
         other => Err(format!("unknown command: {other}")),
     }
 }
@@ -357,7 +368,12 @@ mod tests {
                 concurrency: 0,
             })
         );
-        assert_eq!(p(&["scrub"], None), Ok(Command::Scrub));
+        assert_eq!(
+            p(&["scrub", "--data", "/srv/koma"], None),
+            Ok(Command::Scrub {
+                paths: Paths::in_data("/srv/koma".into()),
+            })
+        );
         assert_eq!(p(&["--version"], None), Ok(Command::Version));
         assert_eq!(p(&["help"], None), Ok(Command::Help));
         assert_eq!(p(&["serve", "--help"], None), Ok(Command::Help));
