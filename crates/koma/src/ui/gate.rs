@@ -152,21 +152,32 @@ pub fn setup(error: Option<&str>, name: &str) -> String {
     )
 }
 
-/// `/libraries/new` before any library: the first start's second step. The
-/// kind follows the name as it is typed (the passkey script's page code),
-/// until it is chosen.
-pub fn first_library(role: Role, error: Option<&str>) -> String {
+/// `/libraries/new` before any library: the first start's second step
+/// (`setup`), or, for one with no library to organise (each deleted), the
+/// same form on its own. The kind follows the name as it is typed (the
+/// passkey script's page code), until it is chosen.
+pub fn first_library(role: Role, error: Option<&str>, setup: bool) -> String {
     gate(
-        "First library",
+        if setup {
+            "First library"
+        } else {
+            "New library"
+        },
         true,
         html! {
-            ol class="steps" {
-                li { span { (icon(Icon::Check)) } "The admin account" }
-                li aria-current="step" { span { "2" } "Your first library" }
+            @if setup {
+                ol class="steps" {
+                    li { span { (icon(Icon::Check)) } "The admin account" }
+                    li aria-current="step" { span { "2" } "Your first library" }
+                }
+                (heading("Your first library", html! {
+                    "A library is a shelf of its own: manga, comics, books or cosplay. You can make more later."
+                }))
+            } @else {
+                (heading("Make a library first", html! {
+                    "Files go into a library, and there is none you can add to. A library is a shelf of its own: manga, comics, books or cosplay."
+                }))
             }
-            (heading("Your first library", html! {
-                "A library is a shelf of its own: manga, comics, books or cosplay. You can make more later."
-            }))
             form class="gate-form" method="post" action="/libraries/new" {
                 label class="field" {
                     "Name"
@@ -274,6 +285,23 @@ pub fn dead_link() -> String {
     )
 }
 
+/// A page that went wrong (not found, not ready, failed): what happened,
+/// and the way back home.
+pub fn problem(title: &str, text: &str, sign: Icon, tone: Tone) -> String {
+    gate(
+        title,
+        false,
+        state(State {
+            tone,
+            place: title,
+            icon: sign,
+            title,
+            text: html! { (text) },
+            next: html! { a class="btn" href="/" { (icon(Icon::ArrowLeft)) "Back to the library" } },
+        }),
+    )
+}
+
 /// A refusal (403): what was asked, and why not.
 pub fn refusal(why: &str) -> String {
     gate(
@@ -285,7 +313,7 @@ pub fn refusal(why: &str) -> String {
             icon: Icon::Lock,
             title: "Not allowed",
             text: html! { (why) },
-            next: html! { a class="btn" href="/" { "Back to the library" } },
+            next: html! { a class="btn" href="/" { (icon(Icon::ArrowLeft)) "Back to the library" } },
         }),
     )
 }
@@ -350,7 +378,7 @@ mod tests {
 
     #[test]
     fn the_first_library_is_step_two() {
-        let p = first_library(Role::Admin, Some("A library needs a name."));
+        let p = first_library(Role::Admin, Some("A library needs a name."), true);
         assert!(
             p.contains("<li aria-current=\"step\"><span>2</span>Your first library</li>"),
             "{p}"
@@ -360,7 +388,7 @@ mod tests {
         assert!(p.contains("name=\"kind\" data-kind"), "{p}");
         assert!(p.contains("name=\"shared\""), "{p}");
         assert!(p.contains("A library needs a name."), "{p}");
-        assert!(!first_library(Role::User, None).contains("name=\"shared\""));
+        assert!(!first_library(Role::User, None, true).contains("name=\"shared\""));
     }
 
     #[test]

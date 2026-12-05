@@ -1141,6 +1141,7 @@ impl Run<'_> {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
+        let cosplay = p.get("cosplay").and_then(Value::as_bool) == Some(true);
         let jobs = p
             .get("jobs")
             .and_then(Value::as_array)
@@ -1237,7 +1238,7 @@ impl Run<'_> {
                 }
             };
             let staged = staging.bytes_of(&u);
-            let checked = crate::filing::check(&staged, &u.name);
+            let checked = crate::filing::check(&staged, &u.name, cosplay);
             let video = matches!(checked, Ok(crate::filing::Checked::Video));
             let ready = match checked {
                 Ok(crate::filing::Checked::Ready(path)) => path,

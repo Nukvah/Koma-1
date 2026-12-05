@@ -899,7 +899,7 @@ fn gate_page(path: &str) -> Option<String> {
             "/",
         ),
         "/setup" => gate::setup(None, ""),
-        "/first" => gate::first_library(Role::Admin, None),
+        "/first" => gate::first_library(Role::Admin, None, true),
         "/join" => gate::join(&bram, None),
         "/dead" => gate::dead_link(),
         "/refusal" => gate::refusal("Only the admin adds accounts."),

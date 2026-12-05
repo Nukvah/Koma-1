@@ -383,6 +383,7 @@ pub fn chapter(c: &Chapter<'_>) -> String {
             follow: false,
             head,
             kept: Some(c.kept),
+            edge: false,
             prefetch: false,
         },
         body,

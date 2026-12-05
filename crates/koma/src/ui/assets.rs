@@ -437,6 +437,83 @@ pub fn preloads() -> impl Iterator<Item = &'static str> {
     PRELOADS.iter().map(String::as_str)
 }
 
+/// The app's icon at `size` pixels, a PNG: the library sign, in the
+/// accent, on the dark of the reader. Drawn here (four strokes, smoothed at
+/// their edges), so no image file is kept for it.
+fn icon_png(size: u32) -> Vec<u8> {
+    // The strokes of the library icon, on a 24 × 24 grid, with a margin
+    // (an icon is cut to a rounded shape by the phone).
+    const STROKES: [((f32, f32), (f32, f32)); 4] = [
+        ((16.0, 6.0), (20.0, 20.0)),
+        ((12.0, 6.0), (12.0, 20.0)),
+        ((8.0, 8.0), (8.0, 20.0)),
+        ((4.0, 4.0), (4.0, 20.0)),
+    ];
+    let (bg, fg) = ([11.0f32, 12.0, 16.0], [180.0f32, 192.0, 255.0]);
+    let scale = size as f32 / 24.0 * 0.62;
+    let offset = (size as f32 - 24.0 * scale) / 2.0;
+    let half = 1.0 * scale; // a stroke 2 wide on the grid
+    let mut img = image::RgbImage::new(size, size);
+    for (x, y, px) in img.enumerate_pixels_mut() {
+        let (px_x, px_y) = (x as f32 + 0.5, y as f32 + 0.5);
+        let mut cover: f32 = 0.0;
+        for ((ax, ay), (bx, by)) in STROKES {
+            let (ax, ay) = (offset + ax * scale, offset + ay * scale);
+            let (bx, by) = (offset + bx * scale, offset + by * scale);
+            let (dx, dy) = (bx - ax, by - ay);
+            let t = (((px_x - ax) * dx + (px_y - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+            let d = ((px_x - ax - t * dx).powi(2) + (px_y - ay - t * dy).powi(2)).sqrt();
+            cover = cover.max((half - d + 0.5).clamp(0.0, 1.0));
+        }
+        let mix = |i: usize| (bg[i] + (fg[i] - bg[i]) * cover).round() as u8;
+        *px = image::Rgb([mix(0), mix(1), mix(2)]);
+    }
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png)
+        .expect("a PNG is written to memory");
+    out.into_inner()
+}
+
+static ICON_180: LazyLock<Vec<u8>> = LazyLock::new(|| icon_png(180));
+static ICON_192: LazyLock<Vec<u8>> = LazyLock::new(|| icon_png(192));
+static ICON_512: LazyLock<Vec<u8>> = LazyLock::new(|| icon_png(512));
+static ICON_180_URL: LazyLock<String> = LazyLock::new(|| named("icon-180", "png", &ICON_180));
+static ICON_192_URL: LazyLock<String> = LazyLock::new(|| named("icon-192", "png", &ICON_192));
+static ICON_512_URL: LazyLock<String> = LazyLock::new(|| named("icon-512", "png", &ICON_512));
+
+/// The icon a phone's Home Screen shows (Apple's size).
+pub fn touch_icon_url() -> &'static str {
+    &ICON_180_URL
+}
+
+/// The web app manifest: added to a Home Screen, Koma-1 opens without the
+/// browser's bars (fullscreen where the phone allows it, else standalone).
+static MANIFEST: LazyLock<String> = LazyLock::new(|| {
+    serde_json::json!({
+        "name": "Koma-1",
+        "short_name": "Koma-1",
+        "start_url": "/",
+        "scope": "/",
+        "display": "standalone",
+        "display_override": ["fullscreen", "standalone"],
+        "background_color": "#0B0C10",
+        "theme_color": "#0B0C10",
+        "icons": [
+            { "src": &*ICON_192_URL, "sizes": "192x192", "type": "image/png" },
+            { "src": &*ICON_512_URL, "sizes": "512x512", "type": "image/png" },
+            { "src": &*ICON_512_URL, "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+        ],
+    })
+    .to_string()
+});
+static MANIFEST_URL: LazyLock<String> =
+    LazyLock::new(|| named("app", "webmanifest", MANIFEST.as_bytes()));
+
+/// The web app manifest's URL.
+pub fn manifest_url() -> &'static str {
+    &MANIFEST_URL
+}
+
 static ASSETS: LazyLock<HashMap<String, Asset>> = LazyLock::new(|| {
     let css = Asset {
         url: css_url().to_owned(),
@@ -481,6 +558,26 @@ static ASSETS: LazyLock<HashMap<String, Asset>> = LazyLock::new(|| {
         script(organise_js_url(), ORGANISE_JS),
         script(add_js_url(), ADD_JS),
         script(account_js_url(), ACCOUNT_JS),
+        Asset {
+            url: manifest_url().to_owned(),
+            content_type: "application/manifest+json",
+            body: MANIFEST.as_bytes(),
+        },
+        Asset {
+            url: ICON_180_URL.clone(),
+            content_type: "image/png",
+            body: ICON_180.as_slice(),
+        },
+        Asset {
+            url: ICON_192_URL.clone(),
+            content_type: "image/png",
+            body: ICON_192.as_slice(),
+        },
+        Asset {
+            url: ICON_512_URL.clone(),
+            content_type: "image/png",
+            body: ICON_512.as_slice(),
+        },
     ]
     .into_iter()
     .chain(fonts)
@@ -518,7 +615,16 @@ mod tests {
         assert_eq!(get(organise_js_url()).unwrap().body, ORGANISE_JS.as_bytes());
         assert_eq!(get(add_js_url()).unwrap().body, ADD_JS.as_bytes());
         assert_eq!(get(account_js_url()).unwrap().body, ACCOUNT_JS.as_bytes());
-        assert_eq!(ASSETS.len(), FONTS.len() + 12);
+        assert_eq!(ASSETS.len(), FONTS.len() + 16);
+        let m: serde_json::Value =
+            serde_json::from_slice(get(manifest_url()).unwrap().body).unwrap();
+        for icon in m["icons"].as_array().unwrap() {
+            let png = get(icon["src"].as_str().unwrap()).unwrap();
+            assert_eq!(png.content_type, "image/png");
+            let size = image::load_from_memory(png.body).unwrap();
+            assert_eq!(format!("{0}x{0}", size.width()), icon["sizes"]);
+        }
+        assert!(get(touch_icon_url()).unwrap().body.starts_with(b"\x89PNG"));
         assert!(get("/a/ui.0000000000000000.css").is_none());
     }
 

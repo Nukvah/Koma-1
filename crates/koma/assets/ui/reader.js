@@ -461,7 +461,8 @@ on(at, 'blur', () => { at.value = shownNow()[0]; });
 
 // Thumbnails (t): every page, loaded as they scroll into the row; the dock
 // grows over them, the page makes room.
-const thumbsButton = $('[data-thumbs]');
+// Thumbnails: in the top bar, or on a phone in the dock.
+const thumbsButtons = $$('[data-thumbs]');
 on(thumbs, 'click', e => {
   const a = e.target.closest('a');
   if (a) { e.preventDefault(); go(+a.dataset.n); }
@@ -537,7 +538,7 @@ const thumbsOn = want => {
   thumbs.hidden = !want;
   if (thumbTrack) thumbTrack.hidden = !want;
   body.classList.toggle('thumbs', want);
-  thumbsButton.setAttribute('aria-pressed', want);
+  thumbsButtons.forEach(b => b.setAttribute('aria-pressed', want));
   if (!want) return;
   bars(true);
   if (!thumbs.childElementCount) {
@@ -550,7 +551,7 @@ const thumbsOn = want => {
   mark();
   placeHandle();
 };
-on(thumbsButton, 'click', () => thumbsOn());
+thumbsButtons.forEach(b => on(b, 'click', () => thumbsOn()));
 
 // The settings sheet.
 const settingsButton = $('[data-settings]');
@@ -728,13 +729,48 @@ turns.forEach(a => on(a, 'click', e => {
 // zooms out.
 on(stage, 'click', e => { if (unhint()) return; if (view === 'strip') bars(); else if (zoomed) taps(e); });
 
-// Fullscreen (f, or the button), where the browser can (not on iPhones).
+// Fullscreen (f, or the button), where the browser can: a desktop, a
+// tablet, an Android phone (docs/UI/reader/Fullscreen.html). Going in puts
+// the bars away, says once how to bring them back, and keeps the screen
+// awake. Where it cannot (Safari on an iPhone), the settings sheet says how
+// to read without the browser's bars: from the Home Screen.
 const fullButton = $('[data-full]');
 const full = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {}));
 fullButton.hidden = !document.fullscreenEnabled;
 on(fullButton, 'click', full);
+const fullHow = $('.rd-full-how');
+const asApp = matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches || navigator.standalone === true;
+if (fullHow) fullHow.hidden = document.fullscreenEnabled || asApp;
+let awake = null;
+const stayAwake = async want => {
+  if (!want) { awake?.release().catch(() => {}); awake = null; return; }
+  if (awake || !navigator.wakeLock) return;
+  try {
+    awake = await navigator.wakeLock.request('screen');
+    on(awake, 'release', () => { awake = null; });
+  } catch (_) { /* not allowed now (a low battery): the screen dims as usual */ }
+};
+// The lock goes when the page is hidden; back on screen, it is asked again.
+on(document, 'visibilitychange', () => { if (document.visibilityState === 'visible' && document.fullscreenElement) stayAwake(true); });
+const fullHint = () => {
+  try {
+    if (localStorage.getItem('koma.fullhint')) return;
+    localStorage.setItem('koma.fullhint', '1');
+  } catch (_) { return; }
+  const p = document.createElement('p');
+  p.className = 'rd-fullhint';
+  p.setAttribute('role', 'status');
+  p.textContent = 'Tap the middle for the bars';
+  body.append(p);
+  setTimeout(() => p.classList.add('gone'), 3000);
+  setTimeout(() => p.remove(), 3500);
+};
 on(document, 'fullscreenchange', () => {
-  fullButton.setAttribute('aria-pressed', !!document.fullscreenElement);
+  const inside = !!document.fullscreenElement;
+  fullButton.setAttribute('aria-pressed', inside);
+  fullButton.setAttribute('aria-label', inside ? 'Exit fullscreen' : 'Fullscreen');
+  stayAwake(inside);
+  if (inside && !film0()) { bars(false); fullHint(); }
   vfullButton.setAttribute('aria-pressed', !!document.fullscreenElement);
   vfullButton.setAttribute('aria-label', document.fullscreenElement ? 'Exit fullscreen' : 'Fullscreen');
 });

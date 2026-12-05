@@ -60,6 +60,8 @@ use crate::blobs::BlobStore;
 use crate::catalog::{self, Catalog};
 use crate::cli::Paths;
 use crate::libraries::{self, Library};
+use crate::ui::icons::Icon;
+use crate::ui::parts::Tone;
 use crate::{admin, auth, curate, download, kept, log, signal, ui};
 
 /// What every request handler shares. Cheap to clone.
@@ -215,10 +217,24 @@ impl From<catalog::Error> for Failure {
 impl IntoResponse for Failure {
     fn into_response(self) -> Response {
         match self {
-            Failure::NotFound => (StatusCode::NOT_FOUND, "not found\n").into_response(),
+            Failure::NotFound => (
+                StatusCode::NOT_FOUND,
+                Html(crate::ui::gate::problem(
+                    "Not found",
+                    "There is nothing here: it may have been moved, renamed or deleted, or the link is wrong.",
+                    Icon::Search,
+                    Tone::Nothing,
+                )),
+            )
+                .into_response(),
             Failure::NotScanned => (
                 StatusCode::SERVICE_UNAVAILABLE,
-                "The library has not been scanned yet. Start koma worker.\n",
+                Html(crate::ui::gate::problem(
+                    "Not ready yet",
+                    "The library has not been scanned yet. Start koma worker, then try again.",
+                    Icon::Clock,
+                    Tone::Retry,
+                )),
             )
                 .into_response(),
             Failure::Forbidden(why) => {
@@ -226,7 +242,16 @@ impl IntoResponse for Failure {
             }
             Failure::Internal(e) => {
                 log::error("serve: request failed", &[("error", &e)]);
-                (StatusCode::INTERNAL_SERVER_ERROR, "internal error\n").into_response()
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Html(crate::ui::gate::problem(
+                        "Something went wrong",
+                        "The server could not answer this. Try again; if it keeps happening, the server's log says why.",
+                        Icon::TriangleAlert,
+                        Tone::Wrong,
+                    )),
+                )
+                    .into_response()
             }
         }
     }
@@ -343,6 +368,7 @@ pub fn router(state: AppState) -> Router {
         .route("/p/{file}", get(page_bytes))
         .route("/v/{file}", get(video_bytes))
         .route("/healthz", get(healthz))
+        .fallback(not_found)
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             auth::gate,
@@ -374,6 +400,11 @@ fn book_for(
     let book = c.book(id)?.ok_or(Failure::NotFound)?;
     let series = series_for(c, me, book.series_id)?;
     Ok((book, series))
+}
+
+/// Any address that is no page: the not-found page, with the way home.
+async fn not_found() -> Failure {
+    Failure::NotFound
 }
 
 async fn healthz() -> impl IntoResponse {

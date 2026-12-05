@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reader · fullscreen on phones and tablets · Koma-1 UI</title>
+<!-- Drawn at 1440×1500, a phone at 390×844 and a tablet at 800×1280, scaled. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0B0C10;color:#EDEEF2;font-family:'Inter Tight',system-ui,sans-serif;font-size:14px}
+a{color:#EDEEF2;text-decoration:none}
+.wrap{max-width:1440px;margin:0 auto;padding:40px 48px 56px}
+h1{margin:0 0 6px;font-size:28px;letter-spacing:-.02em}
+.lead{margin:0 0 28px;color:#9097A3;max-width:880px;line-height:1.5}
+.row{display:flex;gap:36px;align-items:flex-start;flex-wrap:wrap}
+.col{display:flex;flex-direction:column;gap:12px}
+.cap{color:#9097A3;font-size:13px;max-width:330px;line-height:1.45}
+.cap b{color:#EDEEF2}
+.dev{position:relative;overflow:hidden;background:#050608;border-radius:34px;box-shadow:0 0 0 8px #1A1C22,0 30px 80px rgba(0,0,0,.6)}
+.phone{width:300px;height:650px}
+.tablet{width:680px;height:470px;border-radius:26px}
+.page{position:absolute;inset:0;margin:auto;background:#EFEBE2;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1.4fr 1fr;gap:2.5%;padding:5%;box-sizing:border-box}
+.page span{border:2px solid #1B1B1B;background:#fff radial-gradient(#9A9A9A 1px,transparent 1.3px) 0 0/5px 5px}
+.page .tall{grid-row:span 2}.page .wide{grid-column:span 2}
+.phone .page{width:100%;height:max-content;aspect-ratio:2/3}
+.tablet .page{height:100%;width:auto;aspect-ratio:2/3}
+.status{position:absolute;top:0;left:0;right:0;height:30px;display:flex;justify-content:space-between;align-items:center;padding:0 22px;font-size:11px;font-weight:600;color:#EDEEF2;background:#000}
+.url{position:absolute;left:10px;right:10px;bottom:10px;height:38px;border-radius:12px;background:#22252D;color:#9097A3;font-size:12px;display:flex;align-items:center;justify-content:center}
+.shade{position:absolute;inset:0;background:rgba(5,6,8,.35)}
+.top{position:absolute;top:40px;left:8px;right:8px;display:flex;align-items:center;gap:6px;padding:6px;border-radius:18px;background:rgba(21,23,29,.9);box-shadow:0 10px 40px rgba(0,0,0,.4)}
+.btn{width:36px;height:36px;flex:none;border-radius:12px;background:transparent;display:grid;place-items:center;color:#EDEEF2}
+.btn.bg{background:#232631}
+.btn.on{background:#B4C0FF;color:#0B0C10}
+.ttl{flex:1;min-width:0}
+.ttl b{display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ttl span{color:#9097A3;font-size:11px}
+.n{font-size:12px;color:#C9CDD6;padding:0 4px;font-variant-numeric:tabular-nums}
+.dock{position:absolute;left:8px;right:8px;bottom:58px;padding:10px;border-radius:18px;background:rgba(21,23,29,.9);display:flex;align-items:center;gap:8px}
+.bar{flex:1;height:5px;border-radius:5px;background:#3A3D48;position:relative}
+.bar i{position:absolute;left:0;top:0;bottom:0;width:57%;border-radius:5px;background:#B4C0FF}
+.pill{position:absolute;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:8px;padding:8px 14px;border-radius:999px;background:rgba(21,23,29,.88);font-size:12px;color:#C9CDD6;white-space:nowrap}
+.sheet{position:absolute;left:8px;right:8px;bottom:58px;padding:14px;border-radius:20px;background:#15171D;box-shadow:0 -10px 40px rgba(0,0,0,.5);display:flex;flex-direction:column;gap:10px}
+.sheet h3{margin:0;font-size:14px}
+.opt{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:14px;background:#1D2027}
+.opt .grow{flex:1;min-width:0}
+.opt b{display:block;font-size:13px;font-weight:600}
+.opt span{color:#9097A3;font-size:11px;line-height:1.35}
+.sw{width:34px;height:20px;border-radius:20px;background:#B4C0FF;position:relative;flex:none}
+.sw::after{content:"";position:absolute;right:3px;top:3px;width:14px;height:14px;border-radius:50%;background:#0B0C10}
+.seg{display:flex;gap:4px;padding:3px;border-radius:12px;background:#1D2027}
+.seg span{flex:1;text-align:center;padding:7px 0;border-radius:9px;font-size:12px;color:#9097A3}
+.seg .on{background:#2B2F3A;color:#EDEEF2}
+.notes{margin-top:40px;display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}
+.note{padding:18px 20px;border-radius:20px;background:#15171D;line-height:1.5;color:#C9CDD6}
+.note h2{margin:0 0 6px;font-size:15px;color:#EDEEF2}
+.note ul{margin:0;padding-left:18px}
+.safe{position:absolute;top:0;left:0;right:0;height:30px;background:repeating-linear-gradient(45deg,rgba(255,120,120,.12) 0 6px,transparent 6px 12px)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Reader · fullscreen on phones and tablets</h1>
+<p class="lead">Before, the fullscreen button showed on a desktop and a tablet and was left out on a phone (under 720 px). Now: the same fullscreen everywhere the browser allows it, one button in one place, the page edge to edge with nothing on it while reading, and a way to get there on an iPhone too, where Safari has no fullscreen for a page.</p>
+
+<div class="row">
+
+<!-- 1. Phone, bars shown: the button in the top bar -->
+<div class="col">
+<div class="dev phone">
+  <div class="status"><span>9:41</span><span>●●● 5G ▮</span></div>
+  <div class="page" style="top:30px;bottom:58px"><span></span><span class="tall"></span><span></span><span class="wide"></span></div>
+  <div class="shade"></div>
+  <div class="top">
+    <a class="btn bg" aria-label="Back"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 5-7 7 7 7"/></svg></a>
+    <span class="ttl"><b>Harbor of Lanterns</b><span>Vol. 7 · Ch. 41</span></span>
+    <span class="n">112 / 196</span>
+    <span class="btn" aria-label="Reading settings"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></span>
+    <span class="btn bg" aria-label="Fullscreen"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></svg></span>
+  </div>
+  <div class="dock">
+    <span class="btn" aria-label="Thumbnails"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="6" height="7" rx="1.5"/><rect x="14" y="4" width="6" height="7" rx="1.5"/><rect x="4" y="14" width="6" height="7" rx="1.5"/><rect x="14" y="14" width="6" height="7" rx="1.5"/></svg></span>
+    <span class="bar"><i></i></span>
+    <span class="n">84 left</span>
+  </div>
+  <div class="url">koma.example · Safari / Chrome bar</div>
+</div>
+<p class="cap"><b>1 · Phone, bars shown.</b> The fullscreen button comes back on a phone, at the end of the top bar, where a thumb reaches it. To make room, Thumbnails moves to the dock, beside the scrubber it belongs with. Shown only where the browser can go fullscreen (Android, iPad); on an iPhone see 3.</p>
+</div>
+
+<!-- 2. Phone in fullscreen, reading -->
+<div class="col">
+<div class="dev phone">
+  <div class="safe"></div>
+  <div class="page" style="top:0;bottom:0"><span></span><span class="tall"></span><span></span><span class="wide"></span></div>
+  <div class="pill" style="bottom:22px">Tap the middle for the bars</div>
+</div>
+<p class="cap"><b>2 · Phone, fullscreen.</b> No browser bars, no status bar: the page alone, edge to edge, its edges kept clear of the notch and the rounded corners (striped: the safe area). The bars stay put away until a tap in the middle; the hint shows once, for 3 s, the first time; Back or the button in the bars leaves. The screen is kept awake while fullscreen (Wake Lock), so a long page does not dim.</p>
+</div>
+
+<!-- 3. iPhone: settings sheet -->
+<div class="col">
+<div class="dev phone">
+  <div class="status"><span>9:41</span><span>●●● 5G ▮</span></div>
+  <div class="page" style="top:30px;bottom:58px"><span></span><span class="tall"></span><span></span><span class="wide"></span></div>
+  <div class="shade" style="background:rgba(5,6,8,.6)"></div>
+  <div class="sheet">
+    <h3>Reading settings</h3>
+    <div class="seg"><span class="on">One page</span><span>Two</span><span>Strip</span></div>
+    <div class="opt"><span class="grow"><b>Fullscreen</b><span>On an iPhone a page cannot hide Safari's bars. Add Koma-1 to the Home Screen (Share, then “Add to Home Screen”): opened from there it always reads fullscreen.</span></span></div>
+  </div>
+  <div class="url">koma.example · Safari</div>
+</div>
+<p class="cap"><b>3 · iPhone.</b> Safari has fullscreen only for a video, so the button is not shown; the settings sheet says how instead. Koma-1 gets a web app manifest (<code>display: fullscreen</code>, falling back to standalone) and the Apple tags, so from the Home Screen it opens without Safari's bars, on every phone. Where it already runs that way, this row is not shown.</p>
+</div>
+
+<!-- 4. Tablet, landscape-ish two-page, fullscreen with bars shown -->
+<div class="col">
+<div class="dev tablet">
+  <div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center">
+    <div class="page" style="position:static;height:100%;width:auto;margin:0"><span></span><span class="tall"></span><span></span><span class="wide"></span></div>
+    <div class="page" style="position:static;height:100%;width:auto;margin:0"><span class="wide"></span><span></span><span class="tall"></span><span></span></div>
+  </div>
+  <div class="shade"></div>
+  <div class="top" style="top:14px;left:14px;right:14px">
+    <a class="btn bg" aria-label="Back"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 5-7 7 7 7"/></svg></a>
+    <span class="ttl"><b>Harbor of Lanterns</b><span>Volume 7 · Chapter 41 · Manga</span></span>
+    <span class="n">112–113 / 196</span>
+    <span class="btn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="6" height="7" rx="1.5"/><rect x="14" y="4" width="6" height="7" rx="1.5"/><rect x="4" y="14" width="6" height="7" rx="1.5"/><rect x="14" y="14" width="6" height="7" rx="1.5"/></svg></span>
+    <span class="btn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></span>
+    <span class="btn on" aria-label="Exit fullscreen" aria-pressed="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3v3a2 2 0 0 1-2 2H3M21 8h-3a2 2 0 0 1-2-2V3M3 16h3a2 2 0 0 1 2 2v3M16 21v-3a2 2 0 0 1 2-2h3"/></svg></span>
+  </div>
+  <div class="dock" style="left:14px;right:14px;bottom:14px">
+    <span class="bar"><i></i></span><span class="n">84 left · about 25 min</span>
+  </div>
+</div>
+<p class="cap"><b>4 · Tablet in landscape, fullscreen, bars shown.</b> As on a desktop: the button in the top bar, lit while fullscreen, the icon changed to “exit”. Turning the tablet keeps fullscreen (two pages in landscape, one in portrait, as the reading settings say). On iPad, Safari can go fullscreen since iPadOS 16.4.</p>
+</div>
+
+</div>
+
+<div class="notes">
+<div class="note"><h2>What changes</h2><ul>
+<li>The fullscreen button shows on phones too, where the browser can (it was left out under 720 px).</li>
+<li>Phone top bar: Back · title · page · Settings · Fullscreen. Thumbnails moves to the dock.</li>
+<li>Fullscreen puts the bars away; a tap in the middle brings them back, as now.</li>
+<li>Safe-area padding (<code>env(safe-area-inset-*)</code>) for notches and rounded corners.</li>
+<li>The screen stays awake while fullscreen.</li>
+</ul></div>
+<div class="note"><h2>iPhone and the Home Screen</h2><ul>
+<li>A web app manifest and the Apple tags: opened from the Home Screen, Koma-1 has no browser bars anywhere, the reader included.</li>
+<li>The settings sheet's Fullscreen row says how, only on an iPhone outside the Home Screen app.</li>
+<li>Videos keep their own fullscreen (already built).</li>
+</ul></div>
+<div class="note"><h2>Not changed</h2><ul>
+<li>Desktop: the button and <kbd>f</kbd> as today.</li>
+<li>Tap zones, the strip and zoom work the same in and out of fullscreen.</li>
+<li>Nothing is remembered: each book opens out of fullscreen (browsers allow it only after a tap).</li>
+</ul></div>
+</div>
+</div>
+</body>
+</html>

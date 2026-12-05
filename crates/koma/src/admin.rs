@@ -965,8 +965,16 @@ pub async fn new_library_page(
     if me.role < Role::User {
         return Err(crate::curate::refuse(&me));
     }
-    if me.is_admin() && all_libraries(&state).await?.is_empty() {
-        return Ok(Html(crate::ui::gate::first_library(me.role, None)).into_response());
+    let all = all_libraries(&state).await?;
+    if me.is_admin() && all.is_empty() {
+        return Ok(Html(crate::ui::gate::first_library(me.role, None, true)).into_response());
+    }
+    // None to organise (every one deleted, say): the same form, on its own.
+    if !all
+        .iter()
+        .any(|l| l.visible_to(me.id) && crate::curate::may_organise(&me, &l.folder))
+    {
+        return Ok(Html(crate::ui::gate::first_library(me.role, None, false)).into_response());
     }
     Ok(see_other("/libraries"))
 }
@@ -1013,9 +1021,10 @@ pub async fn new_library(
     let Some(folder) = folder else {
         let error = "A library's name can't be empty, start with “.” or “~”, hold “/”, or be longer than 64.";
         return if first {
+            let setup = me.is_admin() && all_libraries(&state).await?.is_empty();
             Ok((
                 StatusCode::BAD_REQUEST,
-                Html(crate::ui::gate::first_library(me.role, Some(error))),
+                Html(crate::ui::gate::first_library(me.role, Some(error), setup)),
             )
                 .into_response())
         } else {
