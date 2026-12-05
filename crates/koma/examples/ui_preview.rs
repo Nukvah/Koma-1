@@ -1189,6 +1189,7 @@ fn details_preview(theme: Theme) -> String {
         fields: &fields,
         cosplay: false,
         names: &[],
+        cosplayers: &[],
         pages: &[],
         cover: 1,
     })

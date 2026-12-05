@@ -114,8 +114,13 @@ Each tidy is a journaled change; undone, it is not done again.
 ## Cosplay
 
 `[Photographer / Publisher] Cosplayer - Set - Variant`, with or without the bracket. The bracket is metadata
-only (the circle); `[Circle(Cosplayer)]Set` names the cosplayer too. A second ` - ` marks a variant (`Bonus`,
-`Normal`…). The cosplay tidy (above) places and names sets by it.
+only (the circle); `[Circle(Cosplayer)]Set` names the cosplayer too, and `[(Cosplayer)] Set` alone. A second
+` - ` marks a variant (`Bonus`, `Normal`…). The cosplay tidy (above) places and names sets by it. A cosplayer
+whose name holds a ` - ` (`Orrin - 鏡`) is written in the bracket, where it reads whole: `[Seabird (Orrin -
+鏡)] Moon Pier`, `[(Orrin - 鏡)] Moon Pier`.
+
+A set moved to another cosplayer or renamed (Move, or its details) has its variants named after where it goes,
+so the tidy leaves it there; a cosplayer left with no set is gone from the library.
 
 A variant is also found from the names of a cosplayer's sets: when one set's name is another's and more
 words, those words are its variant. `Mirelle - Starfall Bunny` and `Mirelle - Starfall Bunny +ver` are one
@@ -133,5 +138,6 @@ A cosplay library speaks of its cosplayers (its collections), sets (series) and 
 | `[Lumen Studio] Mirelle - Starfall Bunny` | Lumen Studio | Mirelle | Starfall Bunny | — |
 | `Mirelle - Starfall Bunny` | — | Mirelle | Starfall Bunny | — |
 | `[Dreva(Solene)]Lucky Bunny Bonus` | Dreva | Solene | Lucky Bunny Bonus | — |
+| `[(Orrin - 鏡)] Moon Pier - Blue` | — | Orrin - 鏡 | Moon Pier | Blue |
 | `[Digital] Mirelle - Bunny` | — | Mirelle | Bunny | — |
 | `Summer Beach` | — | — | Summer Beach | — |

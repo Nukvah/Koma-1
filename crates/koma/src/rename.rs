@@ -606,15 +606,7 @@ pub async fn fixup_apply(
         if who.is_empty() || set.is_empty() {
             return Err(Failure::Forbidden("A cosplayer and a set, please.".into()));
         }
-        let mut s = String::new();
-        if !circle.is_empty() {
-            s.push_str(&format!("[{circle}] "));
-        }
-        s.push_str(&format!("{who} - {set}"));
-        if !variant.is_empty() {
-            s.push_str(&format!(" - {variant}"));
-        }
-        s
+        crate::names::cosplay_stem(&circle, &who, &set, &variant)
     } else {
         let kind = match field(&f, "kind") {
             "chapter" => Some(crate::names::Kind::Chapter),

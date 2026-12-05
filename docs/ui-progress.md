@@ -307,9 +307,13 @@ adds them to the browser speed run (`xtask/speed/speed.cjs`).
   another series is Move. "Upload an image" as a cover and "Also write
   metadata.json" are left out: the server has neither (takeout writes the
   metadata.json).
-- **Details of a cosplay variant**: Cosplayer, Photographer / Publisher, Set
-  (shown, not edited: Move), Variant, Characters, Original work, Tags,
-  Summary, Released. What was not edited is read from the variant's name
+- **Details of a cosplay variant**: Cosplayer (the library's cosplayers
+  offered as it is typed, or a new one), Photographer / Publisher, Set,
+  Variant, Characters, Original work, Tags, Summary, Released. A changed
+  cosplayer, photographer, set or variant renames the variants to the
+  standard; the tidy then files the set under the cosplayer and set it
+  names (a cosplayer left with no set is gone), and Save goes back to the
+  set where it is now. What was not edited is read from the variant's name
   (`[Photographer] Cosplayer - Set - Variant`), since the scan reads names
   the manga way. Saved, the cosplayers are the book's authors, the
   photographer its publisher and the variant its title, which the set's

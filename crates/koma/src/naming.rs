@@ -442,14 +442,7 @@ pub fn tidy_rows_named(
     // The standard names; one another file of the set would also get is
     // left as it is.
     let standard = |f: &Found| -> String {
-        let mut n = String::new();
-        if !f.circle.is_empty() {
-            n.push_str(&format!("[{}] ", f.circle));
-        }
-        n.push_str(&format!("{} - {}", f.who, f.set));
-        if !f.variant.is_empty() {
-            n.push_str(&format!(" - {}", f.variant));
-        }
+        let n = names::cosplay_stem(&f.circle, &f.who, &f.set, &f.variant);
         match &f.ext {
             Some(e) => format!("{n}.{e}"),
             None => n,

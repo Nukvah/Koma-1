@@ -1605,6 +1605,8 @@ struct DetailsData {
     cosplay: bool,
     /// The books' names, as the cosplay fields were read from them.
     names: Vec<String>,
+    /// The cosplay library's cosplayers (its collections).
+    cosplayers: Vec<String>,
 }
 
 async fn details_data(
@@ -1620,6 +1622,7 @@ async fn details_data(
             let mut series = None;
             let mut cosplay = false;
             let mut names = Vec::new();
+            let mut found_path = String::new();
             let libs = libraries(c, &viewer)?;
             for (i, id) in books.iter().enumerate() {
                 let book = c.book(*id)?.ok_or(Failure::NotFound)?;
@@ -1639,6 +1642,8 @@ async fn details_data(
                 }
                 if cosplay {
                     cosplay_values(&mut shown, &book.name, &s.path, &c.edits(book.id)?);
+                    // The set is its series, named after its folder.
+                    shown.insert("set", s.name.clone());
                 }
                 names.push(book.name.clone());
                 for (k, v) in shown {
@@ -1661,6 +1666,9 @@ async fn details_data(
                         .map_or(String::new(), |(_, e)| format!(".{}", e.to_lowercase()))
                 };
                 series.get_or_insert((s.id, s.name.clone()));
+                if found_path.is_empty() {
+                    found_path = s.path.clone();
+                }
                 found.push(crate::ui::organise::DetailBook {
                     id: book.id,
                     label,
@@ -1683,6 +1691,14 @@ async fn details_data(
                     pages.push((p.number + 1, url));
                 }
             }
+            let cosplayers = if cosplay {
+                c.collections(library_of(&found_path))?
+                    .into_iter()
+                    .map(|x| x.0)
+                    .collect()
+            } else {
+                Vec::new()
+            };
             Ok(DetailsData {
                 books: found,
                 series,
@@ -1690,6 +1706,7 @@ async fn details_data(
                 pages,
                 cosplay,
                 names,
+                cosplayers,
             })
         })
         .await
@@ -1734,6 +1751,7 @@ fn details_html(me: &Viewer, d: &DetailsData) -> String {
     let cosplay_fields = [
         field("authors", "Cosplayer"),
         field("publishers", "Photographer / Publisher"),
+        field("set", "Set"),
         field("title", "Variant"),
         field("characters", "Characters"),
         field("works", "Original work"),
@@ -1782,6 +1800,7 @@ fn details_html(me: &Viewer, d: &DetailsData) -> String {
         fields: if d.cosplay { &cosplay_fields } else { &fields },
         cosplay: d.cosplay,
         names: &d.names,
+        cosplayers: &d.cosplayers,
         pages: &d.pages,
         cover,
     })
@@ -1858,7 +1877,14 @@ pub async fn details_save(
         }
     }
     let back = format!("/s/{}", d.series.0);
-    if set.is_empty() {
+    // A cosplay set's names: its variants renamed to the standard, which
+    // the tidy then files under the cosplayer and set they name.
+    let renames = if d.cosplay {
+        cosplay_renames(&d, &changed)?
+    } else {
+        Vec::new()
+    };
+    if set.is_empty() && renames.is_empty() {
         return Ok(see_other(&back));
     }
     let what = if d.books.len() == 1 {
@@ -1866,10 +1892,120 @@ pub async fn details_save(
     } else {
         format!("{} books", d.books.len())
     };
-    let title = format!("Details of {what}");
-    let payload = json!({ "books": books, "set": set });
-    let (op, _) = queue(&state, &me, "details", payload, title).await?;
-    Ok(back_to(&back, op))
+    let mut op = None;
+    if !set.is_empty() {
+        let title = format!("Details of {what}");
+        let payload = json!({ "books": books, "set": set });
+        op = Some(queue(&state, &me, "details", payload, title).await?.0);
+    }
+    if renames.is_empty() {
+        return Ok(back_to(&back, op.unwrap_or_default()));
+    }
+    let files: Vec<&str> = renames.iter().map(|r| r.1.as_str()).collect();
+    let title = format!("Rename {}", list_names(&files));
+    let payload = json!({
+        "books": renames.iter().map(|(id, to)| json!({ "id": id, "to": to })).collect::<Vec<_>>()
+    });
+    let (op, done) = queue(&state, &me, "rename", payload, title).await?;
+    if done.as_ref().is_none_or(|s| s.state != "done") {
+        return Ok(back_to("/jobs", op));
+    }
+    // Back to the set where the tidy put it, once it has (it runs right
+    // after the rename); else to the cosplayer.
+    let first = books.first().copied().unwrap_or_default();
+    let (who, name) = (renames_who(&changed), changed("set"));
+    for _ in 0..60 {
+        let at = state
+            .query(move |c| {
+                let Some(b) = c.book(first)? else {
+                    return Ok(None);
+                };
+                Ok(c.series_by_id(b.series_id)?.map(|s| (s.id, s.path)))
+            })
+            .await?;
+        if let Some((id, path)) = at {
+            let (_, coll, set_name) = split_series_path(&path);
+            let placed = who
+                .as_deref()
+                .is_none_or(|w| coll.rsplit('/').next() == Some(w))
+                && name.as_deref().is_none_or(|n| set_name == n);
+            if placed {
+                return Ok(back_to(&format!("/s/{id}"), op));
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    Ok(back_to("/jobs", op))
+}
+
+/// The cosplayer a cosplay set's details name, if changed: the first of
+/// them.
+fn renames_who(changed: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    changed("authors").and_then(|v| {
+        v.split(',')
+            .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+            .find(|s| !s.is_empty())
+    })
+}
+
+/// A cosplay set's variants renamed after its details: `(book, new file
+/// name)` for each whose standard name, `[Photographer] Cosplayer - Set -
+/// Variant`, changes with the cosplayer, photographer, set or variant
+/// changed. A field left mixed keeps each variant's own.
+fn cosplay_renames(
+    d: &DetailsData,
+    changed: &dyn Fn(&str) -> Option<String>,
+) -> Result<Vec<(i64, String)>, Failure> {
+    let clean = |v: &str| v.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (who, circle, set, variant) = (
+        changed("authors").map(|v| {
+            v.split(',')
+                .map(clean)
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(", ")
+        }),
+        changed("publishers").map(|v| clean(&v)),
+        changed("set").map(|v| clean(&v)),
+        changed("title").map(|v| clean(&v)),
+    );
+    if who.is_none() && circle.is_none() && set.is_none() && variant.is_none() {
+        return Ok(Vec::new());
+    }
+    if who.as_deref() == Some("") || set.as_deref() == Some("") {
+        return Err(Failure::Forbidden("A cosplayer and a set, please.".into()));
+    }
+    let each = |k: &str, i: usize| -> String {
+        d.values
+            .get(k)
+            .and_then(|v| v.1.get(i))
+            .map(|v| clean(v))
+            .unwrap_or_default()
+    };
+    let mut out = Vec::new();
+    for (i, (b, name)) in d.books.iter().zip(&d.names).enumerate() {
+        let who = who.clone().unwrap_or_else(|| each("authors", i));
+        let set = set.clone().unwrap_or_else(|| each("set", i));
+        let circle = circle.clone().unwrap_or_else(|| each("publishers", i));
+        let variant = variant.clone().unwrap_or_else(|| each("title", i));
+        if who.is_empty() || set.is_empty() {
+            continue;
+        }
+        let stem = crate::names::cosplay_stem(&circle, &who, &set, &variant);
+        // The name is the file's without its extension.
+        if stem == *name {
+            continue;
+        }
+        let to = match b.format.strip_prefix('.') {
+            Some(ext) => format!("{stem}.{ext}"),
+            None => stem,
+        };
+        if !organise::safe_name(&to) {
+            return Err(Failure::Forbidden(format!("“{to}” can't be a file name.")));
+        }
+        out.push((b.id, to));
+    }
+    Ok(out)
 }
 
 // The trash.

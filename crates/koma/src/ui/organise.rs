@@ -1035,6 +1035,8 @@ pub struct DetailsPage<'a> {
     pub cosplay: bool,
     /// The books' names, which a cosplay variant's fields are read from.
     pub names: &'a [String],
+    /// A cosplay library's cosplayers, offered as the Cosplayer is typed.
+    pub cosplayers: &'a [String],
     /// One book: its first pages, for its cover: (number from 1, URL).
     pub pages: &'a [(i64, crate::copies::Src)],
     pub cover: i64,
@@ -1225,15 +1227,17 @@ pub fn details_page(p: &DetailsPage<'_>) -> Markup {
     })
 }
 
-/// The fields of a cosplay set's variants. The set is its series: changed
-/// by Move, like a book's series.
+/// The fields of a cosplay set's variants. The cosplayer, the set, the
+/// photographer and the variant are its files' names: changed, the
+/// variants are renamed, and the tidy files them under the cosplayer and
+/// set they name (a cosplayer left with no set is gone from the library).
 fn cosplay_grid(p: &DetailsPage<'_>) -> Markup {
     let field = |name: &str| p.fields.iter().find(|f| f.name == name);
     html! {
         div class="fl-grid" {
-            @if let Some(f) = field("authors") { (list_field_with(f, "", "From the file name. Several for a group set; separate names with commas.")) }
+            @if let Some(f) = field("authors") { (list_field_listed(f, "", "Pick one of the library's cosplayers, or type a new name. Several for a group set. The set moves to the first.", "cosplayers")) }
             @if let Some(f) = field("publishers") { (text_field_with(f, "", "From the [brackets] in the file name.")) }
-            label class="field" { "Set" input value=(p.series) disabled; small { "Renaming a set or moving it to another cosplayer is Move." } }
+            @if let Some(f) = field("set") { (text_field_with(f, "", "Renamed, the set's variants are renamed with it.")) }
             @if let Some(f) = field("title") { (text_field_with(f, "None", "Optional: what sets this variant apart from the rest of the set.")) }
             @if let Some(f) = field("characters") { (list_field_with(f, "", "Who is cosplayed. Search finds sets by them.")) }
             @if let Some(f) = field("works") { (list_field_with(f, "", "The game, anime or show the costume comes from.")) }
@@ -1246,6 +1250,9 @@ fn cosplay_grid(p: &DetailsPage<'_>) -> Markup {
                 }
             }
             @if let Some(f) = field("year") { div class="wide" { (text_field(f, "Year")) } }
+        }
+        datalist id="cosplayers" {
+            @for c in p.cosplayers { option value=(c) {} }
         }
     }
 }
@@ -1285,6 +1292,12 @@ fn list_field(f: &DetailField<'_>) -> Markup {
 
 /// A list field with its own placeholder and hint.
 fn list_field_with(f: &DetailField<'_>, placeholder: &str, hint: &str) -> Markup {
+    list_field_listed(f, placeholder, hint, "")
+}
+
+/// A list field whose names are offered from the `<datalist>` `list`
+/// (none: empty).
+fn list_field_listed(f: &DetailField<'_>, placeholder: &str, hint: &str, list: &str) -> Markup {
     let ph = if f.value.is_none() {
         "Mixed — each keeps its own"
     } else if placeholder.is_empty() {
@@ -1296,6 +1309,7 @@ fn list_field_with(f: &DetailField<'_>, placeholder: &str, hint: &str) -> Markup
         label class="field" data-field=(f.name) {
             span class="fl-label" { (f.label) span class="tag changed" { "changed" } }
             input name=(f.name) value=(f.value.clone().unwrap_or_default()) autocomplete="off" data-chips
+                data-list=[(!list.is_empty()).then_some(list)]
                 placeholder=(ph)
                 data-was=(f.value.clone().unwrap_or_default());
             small { @if f.value.is_none() && !f.mixed.is_empty() { "Mixed: " (f.mixed) ". " } (hint) }

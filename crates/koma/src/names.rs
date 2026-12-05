@@ -72,15 +72,49 @@ pub struct CosplayName {
     pub variant: String,
 }
 
+/// The standard name of a cosplay variant (without its extension):
+/// `[Photographer] Cosplayer - Set - Variant`, the photographer and the
+/// variant if any. A cosplayer whose name holds a ` - ` (which would read
+/// as the set's start) goes in the brackets, `[Photographer (Cosplayer)]
+/// Set - Variant`, or `[(Cosplayer)] Set` without a photographer:
+/// [`cosplay_name`] reads each back as written.
+pub fn cosplay_stem(circle: &str, cosplayer: &str, set: &str, variant: &str) -> String {
+    let mut s = String::new();
+    if cosplayer.contains(" - ") {
+        s.push_str(&format!("[{circle} ({cosplayer})] {set}"));
+        if circle.is_empty() {
+            s = format!("[({cosplayer})] {set}");
+        }
+    } else {
+        if !circle.is_empty() {
+            s.push_str(&format!("[{circle}] "));
+        }
+        s.push_str(&format!("{cosplayer} - {set}"));
+    }
+    if !variant.is_empty() {
+        s.push_str(&format!(" - {variant}"));
+    }
+    s
+}
+
 pub fn cosplay_name(stem: &str) -> CosplayName {
     let stem = cut(stem);
     let mut circle = String::new();
     let mut cosplayer = String::new();
     let mut rest = stem;
     if let Some((inner, end)) = leading_credit(stem) {
-        match circle_and_artist(&inner) {
-            Some((c, a)) => (circle, cosplayer) = (c, a),
-            None => circle = inner,
+        // `[(Cosplayer)]`: a cosplayer whose name holds a ` - `, with no
+        // photographer.
+        let alone = inner
+            .trim()
+            .strip_prefix('(')
+            .and_then(|i| i.strip_suffix(')'))
+            .map(str::trim)
+            .filter(|a| !a.is_empty() && !a.contains(['(', ')']));
+        match (alone, circle_and_artist(&inner)) {
+            (Some(a), _) => cosplayer = a.to_owned(),
+            (None, Some((c, a))) => (circle, cosplayer) = (c, a),
+            (None, None) => circle = inner,
         }
         rest = &stem[end..];
     }
@@ -551,6 +585,33 @@ mod tests {
         assert_eq!(
             (c.circle.as_str(), c.cosplayer.as_str(), c.set.as_str()),
             ("", "Mirelle", "Bunny")
+        );
+    }
+
+    #[test]
+    fn cosplay_stems_read_back_as_written() {
+        for (circle, who, set, variant) in [
+            ("Seabird", "Mirelle", "Glass Garden", "Red"),
+            ("", "Mirelle", "Glass Garden", ""),
+            ("Seabird", "Orrin - 鏡", "Moon Pier", "Blue"),
+            ("", "Orrin - 鏡", "Moon Pier", ""),
+        ] {
+            let stem = cosplay_stem(circle, who, set, variant);
+            let c = cosplay_name(&stem);
+            assert_eq!(
+                (
+                    c.circle.as_str(),
+                    c.cosplayer.as_str(),
+                    c.set.as_str(),
+                    c.variant.as_str()
+                ),
+                (circle, who, set, variant),
+                "{stem}"
+            );
+        }
+        assert_eq!(
+            cosplay_stem("", "Orrin - 鏡", "Moon Pier", "Blue"),
+            "[(Orrin - 鏡)] Moon Pier - Blue"
         );
     }
 
