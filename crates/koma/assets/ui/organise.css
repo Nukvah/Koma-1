@@ -259,11 +259,78 @@ label.pill .dot { width: 7px; height: 7px; border-radius: 50%; background: var(-
   background: color-mix(in srgb, var(--c, var(--raised)) 60%, var(--surface));
 }
 .fl-coverimg img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.fl-pages summary { list-style: none; width: fit-content; }
-.fl-pages summary::-webkit-details-marker { display: none; }
+/* One book's cover: large, with the button that opens its window. */
+.fl-covers:has(.fl-cvhero) { flex: 1 1 440px; }
+.fl-cvhero { display: grid; grid-template-columns: minmax(120px, 180px) minmax(0, 1fr); gap: 16px 20px; align-items: start; }
+.fl-cvtitle { grid-column: 1 / -1; margin: 0; }
+.fl-cvbig {
+  position: relative;
+  display: block;
+  padding: 0;
+  border: 0;
+  aspect-ratio: 2 / 3;
+  border-radius: 14px;
+  overflow: hidden;
+  cursor: pointer;
+  background: color-mix(in srgb, var(--c, var(--raised)) 60%, var(--surface));
+  box-shadow: 0 18px 50px rgba(0, 0, 0, .4);
+}
+.fl-cvbig img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.fl-cvbig:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.fl-cvhero.is-changed .fl-cvbig { box-shadow: 0 0 0 3px var(--accent), 0 18px 50px rgba(0, 0, 0, .4); }
+.fl-cvfacts { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
+.fl-cvfacts h2 { margin: 2px 0 0; }
+.fl-cvfacts .fl-facts { margin: 6px 0; }
+.fl-cvtag { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent); }
+.fl-cvbtns { display: flex; flex-wrap: wrap; gap: 8px; }
+.fl-cvhero .btn.quiet, .fl-cvwin .btn.quiet { background: transparent; color: var(--dim); }
+.fl-cvhero .btn.quiet:hover, .fl-cvwin .btn.quiet:hover { background: var(--raised); color: var(--text); }
+@media (max-width: 520px) {
+  .fl-cvhero { grid-template-columns: 112px minmax(0, 1fr); gap: 14px; }
+  .fl-cvfacts .fl-facts { display: none; }
+}
+/* The cover window: the pages to choose from; a sheet from the bottom on
+ * a phone. */
+.fl-cvwin {
+  width: min(980px, calc(100vw - 48px));
+  max-height: min(86vh, 900px);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 30px 90px rgba(0, 0, 0, .5);
+  overflow: hidden;
+}
+.fl-cvwin[open] { display: flex; flex-direction: column; }
+.fl-cvwin::backdrop { background: rgba(0, 0, 0, .55); }
+.fl-cvwin-head, .fl-cvwin-foot { display: flex; align-items: center; gap: 10px; padding: 16px 20px; }
+.fl-cvwin-head { border-bottom: 1px solid var(--line); }
+.fl-cvwin-head .grow { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.fl-cvwin-head h2 { margin: 0; font-size: 18px; }
+.fl-cvwin-foot { border-top: 1px solid var(--line); }
+.fl-cvwin-foot .grow { flex: 1; }
+.fl-cvwin .fl-pagegrid { flex: 1; min-height: 0; overflow-y: auto; margin: 0; padding: 16px 20px; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 14px 12px; }
+.fl-cvwin .fl-pagegrid label.was img { outline: 2px dashed var(--dim); outline-offset: 3px; }
+.fl-cvwin .fl-pagegrid label.was span::after { content: " · now"; }
+.fl-cvwin .fl-pagegrid label:has(input:checked) span { color: var(--accent); font-weight: 600; }
+@media (max-width: 640px) {
+  .fl-cvwin {
+    width: 100vw;
+    max-width: none;
+    max-height: 88vh;
+    margin: auto 0 0;
+    border-radius: var(--r-panel) var(--r-panel) 0 0;
+    border-width: 1px 0 0;
+  }
+  .fl-cvwin .fl-pagegrid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 8px; padding: 12px 16px; }
+  .fl-cvwin-head, .fl-cvwin-foot { padding: 12px 16px; }
+  .fl-cvwin-foot [data-cover-cancel] { display: none; }
+}
 .fl-pagegrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 8px; margin-top: 12px; }
 .fl-pagegrid label { display: flex; flex-direction: column; align-items: center; gap: 4px; cursor: pointer; position: relative; }
 .fl-pagegrid input { position: absolute; opacity: 0; }
+.fl-pagegrid picture { display: block; width: 100%; }
 .fl-pagegrid img { width: 100%; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 8px; background: var(--raised); }
 .fl-pagegrid label:has(input:checked) img { box-shadow: 0 0 0 3px var(--accent); }
 .fl-pagegrid label:has(input:focus-visible) img { outline: 2px solid var(--accent); outline-offset: 3px; }
@@ -286,7 +353,7 @@ label.pill .dot { width: 7px; height: 7px; border-radius: 50%; background: var(-
 .field.is-changed textarea,
 .field.is-changed .fl-chips { border-color: var(--accent); }
 .fl-numkind { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.fl-numkind input { width: 110px; flex: 1 1 90px; }
+.fl-numkind > input { width: 110px; flex: 1 1 90px; }
 .fl-numkind .seg { flex: none; }
 /* A list as chips (the script makes them from the comma-separated field). */
 .fl-chips {

@@ -152,11 +152,6 @@ h3{margin:0;font-size:14px;font-weight:600}
           <dt>Shown on</dt><dd>the library, the series, search and the reader's end page</dd>
           <dt>The files</dt><dd>not changed: the choice is kept in Koma-1 (and in metadata.json when you write it)</dd>
         </dl>
-        <div class="previews" aria-label="How it will look">
-          <figure><div class="tile"><div class="pg" style="--c:#B86A4B"></div><b>Harbor of Lanterns</b></div>Library</figure>
-          <figure><div class="head-prev" style="--c:#B86A4B"><div class="pg" style="--c:#B86A4B"></div><b>Volume 9</b><span class="dim">198 pages</span></div>Series</figure>
-          <figure><div class="row-prev"><div class="pg" style="--c:#B86A4B"></div><span><b>Harbor of Lanterns · Vol 9</b><span class="dim">Search</span></span></div>Search</figure>
-        </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button class="btn"><svg class="i"><use href="#undo"/></svg>Back to the first page</button>
         </div>
@@ -214,9 +209,10 @@ h3{margin:0;font-size:14px;font-weight:600}
 </div>
 
 <p class="note" style="max-width:1440px;margin:16px auto 0">
-<b>What changes.</b> The cover gets its own column instead of an 80 px thumbnail and a hidden “Use a page…” fold:
-the chosen cover large, what it was, where it shows (small previews of the library tile, the series header and a
-search row), and the pages right under it, not behind a click. Every page can be reached (first 30, then all), not
+<b>What changes.</b> The cover is shown large instead of an 80 px thumbnail and a hidden “Use a page…” fold:
+the chosen cover, what it was and where it shows. <b>As built</b>, the pages are not under it but in their own
+window, opened by <b>Replace cover</b> (or a click on the cover), with <b>Use page N</b>, <b>Cancel</b> and
+<b>First page</b>; on a phone the window is a sheet from the bottom. Without the size previews (approved without them). Every page can be reached (first 30, then all), not
 only the first 24; colour pages are marked so the likely covers stand out. The choice is a draft until
 <b>Save details</b>, counted in the bar like any other field; <b>Back to the first page</b> undoes it.
 </p>

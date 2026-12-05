@@ -1676,7 +1676,9 @@ async fn details_data(
             };
             let mut pages = Vec::new();
             if found.len() == 1 {
-                for p in c.pages(found[0].id)?.into_iter().take(24) {
+                // Every page, for the cover window (its pictures load as
+                // they scroll into view), up to a bound.
+                for p in c.pages(found[0].id)?.into_iter().take(COVER_PAGES) {
                     let url = crate::copies::thumb_src(c, &p)?;
                     pages.push((p.number + 1, url));
                 }
@@ -1692,6 +1694,9 @@ async fn details_data(
         })
         .await
 }
+
+/// The most pages the cover window offers.
+const COVER_PAGES: usize = 2000;
 
 /// `GET /details?b=…`: one book's details, or several at once.
 pub async fn details_page(

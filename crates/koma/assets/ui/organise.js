@@ -197,6 +197,93 @@ if (changes) {
     paint();
   }
 
+  // One book's cover: the pages in their own window; the page picked
+  // there is a draft, saved with the details.
+  const hero = changes.querySelector('.fl-cvhero');
+  if (hero) {
+    const win = hero.querySelector('.fl-cvwin');
+    const radios = [...win.querySelectorAll('input[name=cover]')];
+    const was = changes.elements.was_cover.value;
+    const what = hero.dataset.what;
+    const What = what[0].toUpperCase() + what.slice(1);
+    const picked = () => radios.find((r) => r.checked) || radios[0];
+    const pick = (n) => {
+      const r = radios.find((x) => x.value === String(n));
+      if (r) r.checked = true;
+    };
+    let opened = was;
+    const show = () => {
+      const r = picked();
+      const n = r.value;
+      const changed = n !== was;
+      win.querySelector('[data-cover-n]').textContent = n;
+      hero.querySelector('[data-cover-text]').textContent = `${What} ${n} of ${hero.dataset.of}`;
+      hero.querySelector('[data-cover-tag]').hidden = !changed;
+      hero.querySelector('[data-cover-first]').hidden = n === '1';
+      const big = hero.querySelector('[data-cover-img]');
+      const old = hero.querySelector('[data-cover-was]');
+      if (changed) {
+        const img = r.closest('label').querySelector('img');
+        big.src = img.currentSrc || img.src;
+        big.hidden = false;
+        if (old) old.hidden = true;
+        hero.querySelector('[data-cover-was-text]').textContent = was === '1' ? `Was the first ${what}.` : `Was ${what} ${was}.`;
+      } else {
+        big.hidden = true;
+        big.removeAttribute('src');
+        if (old) old.hidden = false;
+      }
+    };
+    const open = () => {
+      opened = picked().value;
+      win.showModal();
+      const r = picked();
+      r.focus({ preventScroll: true });
+      r.closest('label').scrollIntoView({ block: 'center' });
+    };
+    const close = (keep) => {
+      if (!keep) pick(opened);
+      win.close();
+      show();
+      changes.dispatchEvent(new Event('change'));
+    };
+    for (const b of hero.querySelectorAll('[data-cover-open]')) b.addEventListener('click', open);
+    for (const b of win.querySelectorAll('[data-cover-cancel]')) b.addEventListener('click', () => close(false));
+    win.querySelector('[data-cover-use]').addEventListener('click', () => close(true));
+    win.querySelector('[data-cover-first-pick]').addEventListener('click', () => {
+      pick(1);
+      radios[0].focus();
+      show();
+    });
+    hero.querySelector('[data-cover-first]').addEventListener('click', () => {
+      pick(1);
+      show();
+      changes.dispatchEvent(new Event('change'));
+    });
+    // Esc closes as Cancel does.
+    win.addEventListener('cancel', (e) => {
+      e.preventDefault();
+      close(false);
+    });
+    // A click outside the window, on its backdrop.
+    win.addEventListener('click', (e) => {
+      if (e.target === win) close(false);
+    });
+    win.addEventListener('change', show);
+    // Enter on a page uses it, rather than sending the form; a double
+    // click too.
+    win.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && e.target.name === 'cover') {
+        e.preventDefault();
+        close(true);
+      }
+    });
+    win.addEventListener('dblclick', (e) => {
+      if (e.target.closest('.fl-pagegrid label')) close(true);
+    });
+    show();
+  }
+
   const fields = [...changes.querySelectorAll('[data-field]')];
   const valueOf = (name) => {
     const el = changes.elements[name];

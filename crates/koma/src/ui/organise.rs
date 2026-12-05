@@ -1040,6 +1040,81 @@ pub struct DetailsPage<'a> {
     pub cover: i64,
 }
 
+/// One book's cover: large, what it was, and the button that opens the
+/// pages in their own window to choose another. The choice is a field of
+/// the details form, saved with them.
+fn cover_picker(p: &DetailsPage<'_>, b: &DetailBook) -> Markup {
+    let what = if p.cosplay {
+        ("photo", "photos")
+    } else {
+        ("page", "pages")
+    };
+    let total = b.pages.max(p.pages.len() as i64);
+    let first = if p.cosplay {
+        "Back to the first photo"
+    } else {
+        "Back to the first page"
+    };
+    html! {
+        div class="fl-cvhero" data-field="cover" data-of=(total) data-what=(what.0) {
+            h2 class="fl-label fl-cvtitle" { "Cover" }
+            button class="fl-cvbig" type="button" data-cover-open aria-label="Replace cover"
+                style=[b.colour.as_ref().map(|c| format!("--c:{c}"))] {
+                @if let Some(u) = &b.cover {
+                    picture class="av" data-cover-was { (super::library::avif_source(u)) img src=(u.url) alt=""; }
+                }
+                img class="fl-cvnew" alt="" data-cover-img hidden;
+            }
+            div class="fl-cvfacts" {
+                span class="tag fl-cvtag" data-cover-tag hidden { "New cover · not saved" }
+                h2 data-cover-text { (capital(what.0)) " " (p.cover) " of " (total) }
+                span class="dim small" data-cover-was-text {
+                    @if p.cover == 1 { "The first " (what.0) "." } @else { "Chosen in Koma-1, not the first " (what.0) "." }
+                }
+                dl class="fl-facts" {
+                    dt { "Shown on" } dd { "the library, the series, search and the reader's end page" }
+                    dt { "The files" } dd { "not changed: the choice is kept in Koma-1" }
+                }
+                div class="fl-cvbtns" {
+                    button class="btn" type="button" data-cover-open { (icon(Icon::Images)) "Replace cover" }
+                    button class="btn quiet" type="button" data-cover-first hidden[p.cover == 1] { (icon(Icon::Undo)) (first) }
+                }
+            }
+            input type="hidden" name="was_cover" value=(p.cover);
+            dialog class="fl-cvwin" aria-labelledby="cvwin-title" {
+                div class="fl-cvwin-head" {
+                    span class="grow" {
+                        h2 id="cvwin-title" { "Choose a cover" }
+                        span class="dim small" {
+                            (plural(total, what)) " · click one, or use the arrow keys and Enter"
+                            @if (p.pages.len() as i64) < total { " · the first " (p.pages.len()) " shown" }
+                        }
+                    }
+                    button class="btn quiet" type="button" data-cover-cancel aria-label="Close" { (icon(Icon::X)) }
+                }
+                div class="fl-pagegrid" {
+                    @for (n, url) in p.pages {
+                        label class=[(*n == p.cover).then_some("was")] {
+                            input type="radio" name="cover" value=(n) checked[*n == p.cover];
+                            picture class="av" {
+                                (super::library::avif_source(url))
+                                img src=(url.url) alt={ (capital(what.0)) " " (n) } loading="lazy" decoding="async";
+                            }
+                            span class="small" { (n) }
+                        }
+                    }
+                }
+                div class="fl-cvwin-foot" {
+                    button class="btn quiet" type="button" data-cover-first-pick { (icon(Icon::Undo)) "First " (what.0) }
+                    span class="grow" {}
+                    button class="btn" type="button" data-cover-cancel { "Cancel" }
+                    button class="btn primary" type="button" data-cover-use { "Use " (what.0) " " span data-cover-n { (p.cover) } }
+                }
+            }
+        }
+    }
+}
+
 pub fn details_page(p: &DetailsPage<'_>) -> Markup {
     let many = p.books.len() > 1;
     let field = |name: &str| p.fields.iter().find(|f| f.name == name);
@@ -1073,42 +1148,24 @@ pub fn details_page(p: &DetailsPage<'_>) -> Markup {
             form id="details" class="fl-two" method="post" action="/details" data-changes {
                 @for b in p.books { input type="hidden" name="b" value=(b.id); }
                 section class="fl-card fl-covers" aria-label="Covers" {
-                    h2 { @if many { "Covers" } @else { "Cover" } }
-                    div class="fl-coverrow" {
-                        @for b in p.books.iter().take(6) {
-                            div class="fl-cover" {
-                                span class="fl-coverimg" style=[b.colour.as_ref().map(|c| format!("--c:{c}"))] {
-                                    @if let Some(u) = &b.cover {
-                                        picture class="av" { (super::library::avif_source(u)) img src=(u.url) alt="" loading="lazy"; }
-                                    }
-                                }
-                                span class="dim small" { (b.label) }
-                            }
-                        }
-                        @if p.books.len() > 6 { span class="dim small" { "and " (p.books.len() - 6) " more" } }
-                    }
-                    @if !p.pages.is_empty() {
-                        details class="fl-pages" {
-                            summary class="btn" { @if p.cosplay { "Use a photo…" } @else { "Use a page…" } }
-                            div class="fl-pagegrid" {
-                                @for (n, url) in p.pages {
-                                    label {
-                                        input type="radio" name="cover" value=(n) checked[*n == p.cover];
-                                        picture class="av" {
-                                            (super::library::avif_source(url))
-                                            img src=(url.url) alt={ "Page " (n) } loading="lazy";
+                    @if let (false, Some(b)) = (many || p.pages.is_empty(), p.books.first()) {
+                        (cover_picker(p, b))
+                    } @else {
+                        h2 { @if many { "Covers" } @else { "Cover" } }
+                        div class="fl-coverrow" {
+                            @for b in p.books.iter().take(6) {
+                                div class="fl-cover" {
+                                    span class="fl-coverimg" style=[b.colour.as_ref().map(|c| format!("--c:{c}"))] {
+                                        @if let Some(u) = &b.cover {
+                                            picture class="av" { (super::library::avif_source(u)) img src=(u.url) alt="" loading="lazy"; }
                                         }
-                                        span class="small" { (n) }
                                     }
+                                    span class="dim small" { (b.label) }
                                 }
                             }
+                            @if p.books.len() > 6 { span class="dim small" { "and " (p.books.len() - 6) " more" } }
                         }
-                        input type="hidden" name="was_cover" value=(p.cover);
-                        @if p.cover != 1 {
-                            button class="btn" type="submit" name="cover" value="1" { "Back to the first page" }
-                        }
-                    } @else if many {
-                        p class="small dim" { "A cover is chosen one book at a time." }
+                        @if many { p class="small dim" { "A cover is chosen one book at a time." } }
                     }
                     h2 { "Read from the files" }
                     dl class="fl-facts" {
