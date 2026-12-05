@@ -179,6 +179,17 @@ fn a_book_is_converted_in_place_and_undo_puts_its_original_back() {
     assert_ne!(new_hash, orig_hash);
     let new_file = fs::read(blobs.path(&new_hash, &new_ext)).unwrap();
     assert!(new_file.len() < orig_bytes.len());
+    // What the set's Download says: the new file's size.
+    let size = w
+        .catalog
+        .series()
+        .unwrap()
+        .iter()
+        .flat_map(|s| w.catalog.books(s.id).unwrap())
+        .find(|b| b.id == w.book)
+        .unwrap()
+        .size;
+    assert_eq!(size, new_file.len() as u64);
     // Its other files are still in it.
     let index =
         koma::archive::zip::read_file_index(&blobs.path(&new_hash, &new_ext), &Default::default())
@@ -296,6 +307,40 @@ fn a_stop_between_pages_goes_on_where_it_was() {
     assert_eq!(w.step(), Step::Did);
     assert_eq!(w.state(op).0, "done");
     assert_eq!(w.pages()[0].0, "avif");
+    let _ = fs::remove_dir_all(&w.root);
+}
+
+/// Its originals deleted early (from the trash or the storage page), an
+/// optimization can't be undone: Jobs says so instead of offering Undo.
+#[test]
+fn an_optimization_whose_originals_are_deleted_cannot_be_undone() {
+    let mut w = world("freed");
+    let op = w.queue(
+        "convert",
+        serde_json::json!({ "books": [w.book], "preset": "default" }),
+    );
+    assert_eq!(w.step(), Step::Did);
+    assert_eq!(w.state(op).0, "done");
+    assert!(!w.catalog.originals_freed(op).unwrap());
+    let free = w.queue("free-kept", serde_json::json!({ "op": op }));
+    assert_eq!(w.state(free).0, "done");
+    assert!(w.catalog.kept_original(w.book).unwrap().is_none());
+    assert!(w.catalog.originals_freed(op).unwrap());
+    let _ = fs::remove_dir_all(&w.root);
+}
+
+/// An optimization undone has nothing kept either, and is not "freed".
+#[test]
+fn an_undone_optimization_is_not_one_whose_originals_were_deleted() {
+    let mut w = world("undone");
+    let op = w.queue(
+        "convert",
+        serde_json::json!({ "books": [w.book], "preset": "default" }),
+    );
+    assert_eq!(w.step(), Step::Did);
+    let undo = w.queue("undo", serde_json::json!({ "op": op }));
+    assert_eq!(w.state(undo).0, "done");
+    assert!(!w.catalog.originals_freed(op).unwrap());
     let _ = fs::remove_dir_all(&w.root);
 }
 

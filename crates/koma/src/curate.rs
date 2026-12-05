@@ -2085,7 +2085,16 @@ pub async fn trash_page(
             colour: colour.clone(),
         })
         .collect();
+    // The originals optimizations kept: deleted early here too (the
+    // admin's, as on the storage page), which ends their Undo.
+    let (kept, kept_days) = if me.is_admin() {
+        crate::storage::kept_lines(&state).await?
+    } else {
+        (Vec::new(), 0)
+    };
     let main = crate::ui::admin::trash(&TrashPage {
+        kept: &kept,
+        kept_days,
         admin: me.is_admin(),
         days,
         rows: &rows,
@@ -2263,17 +2272,40 @@ pub async fn jobs_page(
     };
     // The admin undoes anything; a user its own changes; a guest nothing.
     let may_undo = |o: &Op| me.is_admin() || (me.role >= Role::User && op_in_own_folder(o, &me));
-    fn row<'a>(x: &'a (Op, Option<OpState>), may: bool) -> JobRow<'a> {
+    // Optimizations whose originals are gone (freed early, or past their
+    // keep time): nothing left to undo.
+    let converts: Vec<i64> = ops
+        .iter()
+        .filter(|(o, _)| o.kind == "convert")
+        .map(|(o, _)| o.id)
+        .collect();
+    let freed: std::collections::HashSet<i64> = match state
+        .query(move |c| {
+            let mut out = std::collections::HashSet::new();
+            for op in converts {
+                if c.originals_freed(op)? {
+                    out.insert(op);
+                }
+            }
+            Ok(out)
+        })
+        .await
+    {
+        Err(Failure::NotScanned) => Default::default(),
+        other => other?,
+    };
+    fn row<'a>(x: &'a (Op, Option<OpState>), may: bool, freed: bool) -> JobRow<'a> {
         JobRow {
             op: &x.0,
             state: x.1.as_ref(),
             may_undo: may,
+            freed,
         }
     }
     let now_running: Vec<JobRow> = ops
         .iter()
         .filter(|(_, s)| going_state(s.as_ref()))
-        .map(|x| row(x, may_undo(&x.0)))
+        .map(|x| row(x, may_undo(&x.0), freed.contains(&x.0.id)))
         .collect();
     let journal: Vec<JobRow> = ops
         .iter()
@@ -2283,7 +2315,7 @@ pub async fn jobs_page(
             Who::Mine => o.account == Some(me.id),
             Who::Worker => o.id < 0,
         })
-        .map(|x| row(x, may_undo(&x.0)))
+        .map(|x| row(x, may_undo(&x.0), freed.contains(&x.0.id)))
         .collect();
     let converter = if me.is_admin() {
         Some(crate::optimise::converter(&state).await?)
