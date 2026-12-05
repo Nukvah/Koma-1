@@ -1507,6 +1507,25 @@ impl Catalog {
             .optional()
     }
 
+    /// The next job in the queue, claimed as [`Catalog::claim_job`] does,
+    /// if it is a copies job not tried before: the copies of the book being
+    /// made take it on once that book's pages are all started
+    /// ([`crate::copies::run_job`]). `None` when the next job is of another
+    /// kind (it comes first), or one the worker died on (made alone, page
+    /// by page), or there is none. Returns its id and path.
+    pub fn claim_next_copies_job(&self) -> Result<Option<(i64, String)>, Error> {
+        self.conn
+            .prepare_cached(
+                "UPDATE jobs SET running = 1, attempts = attempts + 1
+                 WHERE id = (SELECT id FROM jobs WHERE running = 0
+                             ORDER BY kind = 'variants', id LIMIT 1)
+                   AND kind = 'variants' AND attempts = 0
+                 RETURNING id, path",
+            )?
+            .query_row([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()
+    }
+
     /// Removes a job that is done (or given up).
     pub fn finish_job(&self, id: i64) -> Result<(), Error> {
         self.conn.execute("DELETE FROM jobs WHERE id = ?1", [id])?;

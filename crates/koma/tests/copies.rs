@@ -632,6 +632,37 @@ fn copies_wait_for_indexing() {
 }
 
 #[test]
+fn the_next_book_is_taken_on_only_when_it_is_next_and_fresh() {
+    let root = temp_root("next");
+    let data = root.join("data");
+    fs::create_dir_all(&data).unwrap();
+    let catalog = Catalog::open(&db(&data)).unwrap();
+    // Nothing queued: nothing to take on.
+    assert_eq!(catalog.claim_next_copies_job().unwrap(), None);
+
+    // An index job waiting comes first, even behind the book being made.
+    catalog
+        .enqueue(JobKind::Variants, "Starfall/a.cbz")
+        .unwrap();
+    catalog.enqueue(JobKind::Index, "Moonforge/b.cbz").unwrap();
+    assert_eq!(catalog.claim_next_copies_job().unwrap(), None);
+    assert_eq!(catalog.claim_job().unwrap().unwrap().kind, JobKind::Index);
+
+    // A fresh copies job next: taken on, and claimed (not handed out again).
+    let (id, path) = catalog.claim_next_copies_job().unwrap().unwrap();
+    assert_eq!(path, "Starfall/a.cbz");
+    assert_eq!(catalog.claim_next_copies_job().unwrap(), None);
+
+    // One the worker died on (tried before) is made alone, page by page.
+    catalog.release_job(id).unwrap();
+    let job = catalog.claim_job().unwrap().unwrap();
+    catalog.requeue_running().unwrap();
+    assert_eq!(job.attempts, 1);
+    assert_eq!(catalog.claim_next_copies_job().unwrap(), None);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn a_stop_between_pages_keeps_what_is_done() {
     let root = temp_root("stop");
     let lib = library(&root);
