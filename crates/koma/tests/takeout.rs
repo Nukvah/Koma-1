@@ -453,3 +453,257 @@ async fn a_takeout_imported_into_an_empty_koma_is_the_same_library() {
     assert!(String::from_utf8_lossy(&r.stdout).contains("not the size it was"));
     let _ = fs::remove_dir_all(&root);
 }
+
+/// A request with a body of bytes (a takeout's part, sent to restore).
+fn send_bytes(addr: SocketAddr, who: &str, method: &str, path: &str, body: &[u8]) -> Response {
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .unwrap();
+    write!(
+        stream,
+        "{method} {path} HTTP/1.1\r\nHost: koma.local:8080\r\nRemote-User: {who}\r\n\
+         Origin: http://koma.local:8080\r\nContent-Type: application/octet-stream\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    )
+    .unwrap();
+    stream.write_all(body).unwrap();
+    let mut raw = Vec::new();
+    let _ = stream.read_to_end(&mut raw);
+    let split = raw.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let headers = String::from_utf8(raw[..split].to_vec()).unwrap();
+    Response {
+        status: headers[9..12].parse().unwrap(),
+        headers,
+        body: raw[split + 4..].to_vec(),
+    }
+}
+
+/// The id in a JSON answer's `key`.
+fn json_of(r: &Response) -> serde_json::Value {
+    serde_json::from_slice(&r.body).unwrap_or_else(|_| panic!("{}", r.text()))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_takeout_restored_from_the_browser_comes_back_with_its_progress() {
+    let root = temp_root("restore");
+    let paths = Paths {
+        library: root.join("data/library"),
+        data: root.join("data"),
+    };
+    cbz(&paths.library.join("comics/Starfall/Starfall v01.cbz"), 11);
+    cbz(&paths.library.join("comics/Starfall/Starfall v02.cbz"), 12);
+    cbz(
+        &paths
+            .library
+            .join("comics/Saga/Moonforge/Moonforge v01.cbz"),
+        13,
+    );
+    let accounts = Accounts::open(&paths.data.join("accounts.db")).unwrap();
+    let admin = accounts
+        .create("mirelle", koma::accounts::Role::Admin, None)
+        .unwrap();
+    let books = |c: &Catalog| -> Vec<(String, String)> {
+        let mut out: Vec<_> = c
+            .series()
+            .unwrap()
+            .iter()
+            .flat_map(|s| c.books(s.id).unwrap())
+            .map(|b| {
+                let d = c.details(&b.path).unwrap().unwrap();
+                (b.path.split_once('/').unwrap().1.to_owned(), d.title)
+            })
+            .collect();
+        out.sort();
+        out
+    };
+    let before = {
+        let mut c = Catalog::open(&paths.data.join("koma.db")).unwrap();
+        koma::scan::scan(&paths.library, &paths.data, &mut c).unwrap();
+        koma::libraries::ensure(&paths.data, &c);
+        let v02 = c
+            .series()
+            .unwrap()
+            .iter()
+            .flat_map(|s| c.books(s.id).unwrap())
+            .find(|b| b.path.ends_with("Starfall v02.cbz"))
+            .unwrap()
+            .id;
+        c.set_edits(v02, &[("title".into(), "\"The Quiet Satellite\"".into())])
+            .unwrap();
+        accounts
+            .keep(admin.id, &[(format!("pos:{v02}"), "7".into())], false)
+            .unwrap();
+        books(&c)
+    };
+    let config = || koma::auth::Config::parse(Some("Remote-User"), Some("127.0.0.0/8")).unwrap();
+
+    // Taken out.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (stop, stopped) = oneshot::channel::<()>();
+    let server = tokio::spawn(serve(
+        listener,
+        AppState::with_auth(&paths, config()),
+        async {
+            let _ = stopped.await;
+        },
+    ));
+    let part = tokio::task::spawn_blocking(move || {
+        assert_eq!(
+            request(addr, "mirelle", "POST", "/takeout", "", "l=comics").status,
+            303
+        );
+        request(addr, "mirelle", "GET", "/takeout/1/1", "", "").body
+    })
+    .await
+    .unwrap();
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+
+    // An empty Koma-1: its admin sends the part from the takeout page.
+    let other = Paths {
+        library: root.join("other/library"),
+        data: root.join("other"),
+    };
+    fs::create_dir_all(&other.data).unwrap();
+    let accounts = Accounts::open(&other.data.join("accounts.db")).unwrap();
+    let admin = accounts
+        .create("mirelle", koma::accounts::Role::Admin, None)
+        .unwrap();
+    accounts
+        .create("tamsin", koma::accounts::Role::User, None)
+        .unwrap();
+    drop(Catalog::open(&other.data.join("koma.db")).unwrap());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (stop, stopped) = oneshot::channel::<()>();
+    let server = tokio::spawn(serve(
+        listener,
+        AppState::with_auth(&other, config()),
+        async {
+            let _ = stopped.await;
+        },
+    ));
+    let worker = other.clone();
+    let op = tokio::task::spawn_blocking(move || {
+        let page = request(addr, "mirelle", "GET", "/takeout", "", "").text();
+        assert!(page.contains("Restore a takeout"), "{page}");
+        // Only the admin restores.
+        let start = format!(
+            r#"{{"restore":true,"kind":"file","name":"Comics.zip","size":{}}}"#,
+            part.len()
+        );
+        assert!(
+            !request(addr, "tamsin", "GET", "/takeout", "", "")
+                .text()
+                .contains("Restore a takeout")
+        );
+        assert_eq!(
+            send_bytes(addr, "tamsin", "POST", "/up", start.as_bytes()).status,
+            403
+        );
+        let r = send_bytes(addr, "mirelle", "POST", "/up", start.as_bytes());
+        assert_eq!(r.status, 201, "{}", r.text());
+        let id = json_of(&r)["id"].as_str().unwrap().to_owned();
+        // Sent in two pieces, as a dropped connection would.
+        let half = part.len() / 2;
+        let r = send_bytes(
+            addr,
+            "mirelle",
+            "PATCH",
+            &format!("/up/{id}?offset=0"),
+            &part[..half],
+        );
+        assert_eq!(json_of(&r)["received"], half as u64);
+        let r = send_bytes(
+            addr,
+            "mirelle",
+            "PATCH",
+            &format!("/up/{id}?offset={half}"),
+            &part[half..],
+        );
+        assert_eq!(json_of(&r)["received"], part.len() as u64);
+        // Not every part there: refused.
+        let early = format!(r#"{{"uploads":["{id}"]}}"#);
+        assert_eq!(
+            send_bytes(
+                addr,
+                "mirelle",
+                "POST",
+                "/takeout/restore",
+                early.as_bytes()
+            )
+            .status,
+            400
+        );
+        assert_eq!(
+            send_bytes(addr, "mirelle", "POST", &format!("/up/{id}/done"), b"").status,
+            200
+        );
+        assert_eq!(
+            send_bytes(addr, "tamsin", "POST", "/takeout/restore", early.as_bytes()).status,
+            403
+        );
+        // The worker would be at it; here it runs once the change is queued.
+        let asked = std::thread::spawn(move || {
+            send_bytes(
+                addr,
+                "mirelle",
+                "POST",
+                "/takeout/restore",
+                early.as_bytes(),
+            )
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        let mut c = Catalog::open(&worker.data.join("koma.db")).unwrap();
+        assert!(koma::organise::run(&worker.library, &worker.data, &mut c));
+        let r = asked.join().unwrap();
+        assert_eq!(r.status, 200, "{}", r.text());
+        json_of(&r)["op"].as_i64().unwrap()
+    })
+    .await
+    .unwrap();
+
+    let c = Catalog::open(&other.data.join("koma.db")).unwrap();
+    let state = c.op_state(op).unwrap().unwrap();
+    assert_eq!(state.state, "done", "{}", state.message);
+    assert!(
+        state.message.contains("Comics: 3 added"),
+        "{}",
+        state.message
+    );
+    assert!(
+        state.message.contains("reading progress of 1 book kept"),
+        "{}",
+        state.message
+    );
+    // The same books and details, in a shared library of comics.
+    assert_eq!(books(&c), before);
+    assert_eq!(c.library_owner("Comics").unwrap(), None);
+    // The part and what it was unpacked into are gone.
+    assert_eq!(fs::read_dir(other.data.join("uploads")).unwrap().count(), 0);
+    // The progress, kept for the admin by the server.
+    let v02 = c
+        .series()
+        .unwrap()
+        .iter()
+        .flat_map(|s| c.books(s.id).unwrap())
+        .find(|b| b.path.ends_with("Starfall v02.cbz"))
+        .unwrap()
+        .id;
+    let mut kept = None;
+    for _ in 0..80 {
+        kept = accounts.positions(admin.id).unwrap().get(&v02).cloned();
+        if kept.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(kept, Some(("pos".into(), "7".into())));
+    assert!(koma::restore::pending(&other.data).is_empty());
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+    let _ = fs::remove_dir_all(&root);
+}

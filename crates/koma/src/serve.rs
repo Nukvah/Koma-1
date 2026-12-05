@@ -287,6 +287,7 @@ pub fn router(state: AppState) -> Router {
             get(admin::takeout_page).post(admin::takeout_make),
         )
         .route("/takeout/remove", post(admin::takeout_remove))
+        .route("/takeout/restore", post(crate::upload::restore))
         .route("/takeout/{id}/{n}", get(admin::takeout_chunk))
         .route("/join/{token}", get(auth::join_page).post(auth::join))
         .route("/account", get(admin::account_page))
@@ -2334,6 +2335,20 @@ pub async fn serve<F>(listener: TcpListener, state: AppState, shutdown: F) -> io
 where
     F: Future<Output = ()> + Send + 'static,
 {
+    // The reading progress restored takeouts hand over, kept for their
+    // accounts: at the start, then every few seconds.
+    let restored = state.clone();
+    tokio::spawn(async move {
+        loop {
+            let data = restored.data_dir().to_path_buf();
+            if !crate::restore::pending(&data).is_empty() {
+                let _ = restored
+                    .accounts(move |a| Ok(crate::restore::apply_progress(&data, a)))
+                    .await;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        }
+    });
     axum::serve(
         listener,
         router(state).into_make_service_with_connect_info::<SocketAddr>(),

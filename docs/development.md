@@ -601,6 +601,24 @@ empty Koma-1, gives the same books by hash, names and details, its library
 made as it was, the books hard-linked. Reading progress (in the manifest)
 is not restored: the worker would have to write accounts.db.
 
+**A takeout restored from the browser**: the admin's restore card on
+`/takeout` (assets/ui/settings.js) sends the takeout's ZIP parts as file
+uploads with `"restore": true` (filed under `restore::LIBRARY`, no library),
+then `POST /takeout/restore` `{uploads}` queues a `takeout` change. The
+worker (`Run::restore_takeout`) unpacks each part into
+`<data>/uploads/restore-<op>/` (`restore::unpack`: stored members only,
+plain paths, CRC checked), deleting the part once unpacked; checks
+`import::unlike`; then per library (`import::takeout_steps`, shared with
+`koma import`) makes the library if needed and runs the import, each book's
+journal entry keyed by `<library>/<path>`; all under the one change, so its
+undo trashes what it added. The reading progress of the manifest is matched
+to the new books by bytes (`Catalog::present_book_by_hash`) and handed to
+`koma serve` in `<data>/restored/<op>.json`, since the worker does not write
+accounts.db; `serve` checks that folder every 5 seconds and from its start,
+keeps the positions for the account (`restore::apply_progress`) and deletes
+the file. `tests/takeout.rs` restores a takeout this way into an empty
+Koma-1.
+
 ## Reader
 
 `GET /r/{book}/{n}` (`ui::reader`), designed in docs/UI/ (wave 3 of
@@ -1102,6 +1120,7 @@ once.
 | `GET /takeout`, `POST /takeout` | the viewer's takeouts, and making one (`l`: library folders, or `trash` for a guest's kept ones) |
 | `GET /takeout/<id>/<n>` | the `n`th chunk of one of the viewer's takeouts, a stored ZIP made while it is sent, with byte ranges |
 | `POST /takeout/remove` | forget a takeout's plan |
+| `POST /takeout/restore` | the admin's takeout, its parts sent as uploads (`{uploads}`), restored as one change |
 | `GET /d/s/<series>` (`?b=<book>`…) | the series' books (or those picked) in one stored ZIP made while it is sent (`zipstream`), with byte ranges |
 | `GET /libraries/new`, `POST /libraries/new` | make a library (name, type; shared for the admin, else private); before any library, setup's second step |
 | `POST /libraries/remove` | remove an empty library |

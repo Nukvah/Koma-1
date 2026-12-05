@@ -31,7 +31,7 @@ use crate::log;
 pub const TRASH: &str = ".koma-trash";
 
 /// Kinds of change.
-pub const KINDS: [&str; 18] = [
+pub const KINDS: [&str; 19] = [
     "move",
     "cosplayer",
     "series",
@@ -46,6 +46,7 @@ pub const KINDS: [&str; 18] = [
     "tidy",
     "upload",
     "import",
+    "takeout",
     "library",
     "drop",
     "convert",
@@ -67,6 +68,7 @@ pub fn undoable(kind: &str) -> bool {
             | "tidy"
             | "upload"
             | "import"
+            | "takeout"
             | "drop"
             | "convert"
     )
@@ -1129,6 +1131,9 @@ impl Run<'_> {
         let plan =
             crate::import::plan(&source, self.library, self.catalog, into).map_err(Stop::Failed)?;
         let source = source.canonicalize()?;
+        // A restore imports several libraries as one change: each book
+        // known by its library too.
+        let prefix = p.get("prefix").and_then(Value::as_str).unwrap_or_default();
         let placed: Vec<String> = self
             .catalog
             .journal_of(self.op.id)?
@@ -1139,13 +1144,15 @@ impl Run<'_> {
                 d.get("import")?.as_str().map(str::to_owned)
             })
             .collect();
+        self.done = 0;
         self.total = plan.books.len() as i64;
         let (mut added, mut already) = (0, 0);
         let mut failed: Vec<(String, String)> = Vec::new();
         for b in &plan.books {
             self.step(&format!("adding {}", b.rel))?;
             self.done += 1;
-            if placed.contains(&b.rel) {
+            let key = format!("{prefix}{}", b.rel);
+            if placed.contains(&key) {
                 added += 1;
                 continue;
             }
@@ -1162,7 +1169,7 @@ impl Run<'_> {
             match crate::scan::index_now(&source, &b.rel, self.data, self.catalog, &to) {
                 Ok(book) => {
                     let series = self.catalog.book(book)?.map(|x| x.series_id);
-                    let data = Some(json!({ "import": b.rel }).to_string());
+                    let data = Some(json!({ "import": key }).to_string());
                     self.journal("add", Some(book), series, "", &to, data)?;
                     added += 1;
                 }
@@ -1189,6 +1196,141 @@ impl Run<'_> {
             &[("source", &source.to_string_lossy()), ("note", &note)],
         );
         self.note = note;
+        Ok(())
+    }
+
+    /// Restores a takeout sent from the browser ([`crate::restore`]): its
+    /// parts unpacked one at a time, each deleted once unpacked; every
+    /// book checked against the manifest, nothing imported if one is not
+    /// as the takeout made them; then each library imported as `koma
+    /// import` does, made first if there is none, all journaled under this
+    /// change; and the reading progress handed to `koma serve`. Taken up
+    /// again after a stop, the parts unpacked already are not looked for.
+    fn restore_takeout(&mut self, p: &Value) -> Result<(), Stop> {
+        let staging = crate::staging::Staging::new(self.data);
+        let dir = crate::restore::unpack_dir(self.data, self.op.id);
+        fs::create_dir_all(&dir)?;
+        let parts: Vec<String> = p
+            .get("uploads")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|u| u.as_str().map(str::to_owned))
+            .collect();
+        let Some(account) = self.op.account else {
+            return Err(Stop::Failed("no account restores it".into()));
+        };
+        self.total = parts.len() as i64;
+        for (i, id) in parts.iter().enumerate() {
+            self.step(&format!("unpacking part {} of {}", i + 1, parts.len()))?;
+            self.done = i as i64;
+            // Gone: unpacked before a stop.
+            let Ok(u) = staging.get(id, account) else {
+                continue;
+            };
+            if u.library != crate::restore::LIBRARY || !u.done {
+                return Err(Stop::Failed(format!("{}: not a finished part", u.name)));
+            }
+            crate::restore::unpack(&staging.bytes_of(&u), &dir)
+                .map_err(|why| Stop::Failed(format!("{}: {why}", u.name)))?;
+            staging.remove(&u);
+        }
+        self.done = self.total;
+        let failed = |dir: &Path, why: String| {
+            let _ = fs::remove_dir_all(dir);
+            Stop::Failed(why)
+        };
+        let m = match crate::import::manifest(&dir) {
+            Some(Ok(m)) => m,
+            Some(Err(why)) => return Err(failed(&dir, why)),
+            None => {
+                return Err(failed(
+                    &dir,
+                    "no koma-takeout.json in them: these are not a takeout's parts".into(),
+                ));
+            }
+        };
+        self.step("checking every book against the takeout")?;
+        let unlike = crate::import::unlike(&dir, &m);
+        if !unlike.is_empty() {
+            let mut why = format!(
+                "{} {} not as the takeout made them (every part of it is needed), nothing restored:",
+                unlike.len(),
+                if unlike.len() == 1 {
+                    "book is"
+                } else {
+                    "books are"
+                }
+            );
+            for (path, what) in unlike.iter().take(5) {
+                why.push_str(&format!(" {path}: {what};"));
+            }
+            why.pop();
+            if unlike.len() > 5 {
+                why.push('…');
+            }
+            return Err(failed(&dir, why));
+        }
+        let steps = crate::import::takeout_steps(
+            self.catalog,
+            self.library,
+            &dir,
+            &m,
+            (account, &self.op.by),
+        )
+        .map_err(|why| failed(&dir, why))?;
+        let mut notes = Vec::new();
+        for s in &steps {
+            if s.new {
+                self.library(&json!({
+                    "action": "make", "folder": s.into, "name": s.shelf.name,
+                    "kind": s.shelf.kind.as_str(),
+                    "owner": (!s.shelf.shared).then_some(account),
+                }))?;
+            }
+            if s.plan.books.is_empty() {
+                continue;
+            }
+            self.import(&json!({
+                "source": s.source.to_string_lossy(),
+                "into": s.into,
+                "prefix": format!("{}/", s.shelf.name),
+            }))?;
+            notes.push(format!("{}: {}", s.shelf.name, self.note));
+        }
+        // Reading progress: each book found by its bytes in its library.
+        let hashes: std::collections::HashMap<&str, blake3::Hash> = m
+            .books
+            .iter()
+            .map(|(path, _, h)| (path.as_str(), *h))
+            .collect();
+        let mut positions = Vec::new();
+        for (path, kind, value) in &m.progress {
+            let shelf = path.split('/').next().unwrap_or_default();
+            let (Some(s), Some(hash)) = (
+                steps.iter().find(|s| s.shelf.name == shelf),
+                hashes.get(path.as_str()),
+            ) else {
+                continue;
+            };
+            if let Some(book) = self.catalog.present_book_by_hash(hash, &s.into)? {
+                positions.push((book, kind.clone(), value.clone()));
+            }
+        }
+        if !positions.is_empty() {
+            crate::restore::write_progress(self.data, self.op.id, account, &positions)?;
+            notes.push(format!(
+                "reading progress of {} {} kept",
+                positions.len(),
+                if positions.len() == 1 {
+                    "book"
+                } else {
+                    "books"
+                }
+            ));
+        }
+        let _ = fs::remove_dir_all(&dir);
+        self.note = notes.join("; ");
         Ok(())
     }
 
@@ -1496,6 +1638,7 @@ fn run_op(library: &Path, data: &Path, catalog: &mut Catalog, accounts: &Account
             "undo" => run.undo(p.get("op").and_then(Value::as_i64).unwrap_or(0)),
             "upload" => run.upload(&p),
             "import" => run.import(&p),
+            "takeout" => run.restore_takeout(&p),
             "library" => run.library(&p),
             "drop" => run.drop_library(&p),
             // Kept originals freed early (the storage page): one
@@ -1577,7 +1720,7 @@ pub fn run(library: &Path, data: &Path, catalog: &mut Catalog) -> bool {
             erased = true;
         }
         erased |= matches!(op.kind.as_str(), "erase" | "empty" | "free-kept");
-        imported |= op.kind == "import";
+        imported |= matches!(op.kind.as_str(), "import" | "takeout");
         if op.control == "cancel"
             && catalog
                 .op_state(id)

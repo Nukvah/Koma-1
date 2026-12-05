@@ -256,15 +256,27 @@ Nothing is copied on the server: each ZIP is made while it is downloaded,
 and resumes if cut off. A takeout can be downloaded for 7 days; meanwhile
 its books' bytes are kept even if the books are deleted for good.
 
-**Importing a takeout back**: unpack its parts into one folder with any
+**Restoring a takeout from the browser** (the admin): on **Settings →
+takeout**, under "Restore a takeout", choose every ZIP part of one takeout
+as it was downloaded, no unpacking, and press Restore. The parts are sent
+in pieces that pick up again after a dropped connection; keep the page open
+until they are all sent. Then the worker restores it as one change on
+**Jobs**: each part unpacked on the server and deleted once unpacked, every
+book checked against the manifest (nothing is restored if one is missing or
+changed: every part of the takeout is needed), each library put back under
+its name as the import below does, details included, and your reading
+progress kept for you. **Undo** on Jobs sends what it restored to the trash.
+The server needs free space for the books and one part more.
+
+**Importing a takeout back** from a shell: unpack its parts into one folder with any
 tool (they make one tree, with `koma-takeout.json` at the top), put it
 inside `/data`, and run `koma import <folder>` on it, as for any import
 (no `--into`: the manifest says the libraries). Each library goes into the
 library of that name, shared or the admin's own as it was, made first if
 there is none; every book is checked against the manifest first, and the
 import is refused if one is not as the takeout made them. Books, names and
-details (edits included) come back as they were; reading progress is not
-restored yet.
+details (edits included) come back as they were; reading progress comes
+back only through the restore page above.
 
 The admin takes out any library; a user their own; a guest only one made a
 guest from a user, their private libraries, while the trash keeps them (the

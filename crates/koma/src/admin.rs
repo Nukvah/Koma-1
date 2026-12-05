@@ -1219,6 +1219,7 @@ async fn takeouts_with(
         takeouts: &rows,
         done: note,
         error,
+        admin: me.is_admin(),
     });
     let html = settings_page_with(state, me, &all, Here::Takeout, html! {}, main).await?;
     Ok((status, Html(html)).into_response())
