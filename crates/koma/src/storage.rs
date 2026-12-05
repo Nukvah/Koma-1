@@ -64,6 +64,10 @@ pub struct Storage {
     pub disk: Option<(u64, u64)>,
     pub books: u64,
     pub copies: u64,
+    /// Page copies of the chain before schema 27 not removed yet, and
+    /// their bytes (as far as known): the worker removes them as pages get
+    /// their new ones.
+    pub old_copies: (i64, u64),
     pub kept: (i64, u64),
     /// Things in the trash, and their bytes.
     pub trash: (i64, u64),
@@ -268,7 +272,7 @@ async fn storage(state: &AppState, me: &Viewer, all: bool) -> Result<Storage, Fa
                     (Some(e), None) => format!("{library} · {e}"),
                     (None, None) => library,
                 };
-                let cover = c.book_cover(id, crate::html::COVER_WIDTH, crate::variants::VERSION)?;
+                let cover = c.book_cover(id)?;
                 biggest.push(BigBook {
                     id,
                     series,
@@ -315,7 +319,8 @@ async fn storage(state: &AppState, me: &Viewer, all: bool) -> Result<Storage, Fa
             Ok(Storage {
                 disk: None,
                 books: c.stored_bytes()?,
-                copies: c.one("SELECT SUM(length) FROM variants")?,
+                copies: c.one("SELECT SUM(length) FROM copies")?,
+                old_copies: c.old_copies_left()?,
                 kept: c.kept_totals()?,
                 trash: c.conn.query_row(
                     "SELECT count(*), COALESCE(SUM(size), 0) FROM trash",
@@ -402,7 +407,7 @@ pub async fn free(
     let (payload, title) = match field(&f, "op").parse::<i64>() {
         Ok(op) => (
             json!({ "op": op }),
-            "Free the originals one conversion kept",
+            "Free the originals one optimization kept",
         ),
         Err(_) if field(&f, "all") == "1" => (json!({}), "Free every kept original"),
         Err(_) => return Err(Failure::NotFound),

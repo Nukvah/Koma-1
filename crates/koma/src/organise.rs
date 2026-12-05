@@ -915,10 +915,12 @@ impl Run<'_> {
                         .unwrap_or(kind.direction()),
                     colour: crate::libraries::colour(s("colour"))
                         .unwrap_or(crate::libraries::COLOURS[0]),
-                    widths: data
-                        .get("widths")
+                    // Journals from before have `widths` instead: the default.
+                    screen: data
+                        .get("screen")
                         .and_then(Value::as_u64)
-                        .map_or(crate::variants::ALL_WIDTHS, |w| w as u8),
+                        .and_then(|e| crate::copies::Screen::from_edge(e as u32))
+                        .unwrap_or_default(),
                     owner: data.get("owner").and_then(Value::as_i64),
                 };
                 self.catalog.restore_library_row(&settings)?;
@@ -1031,7 +1033,7 @@ impl Run<'_> {
             "kind": settings.kind.as_str(),
             "dir": settings.direction.code(),
             "colour": settings.colour.0,
-            "widths": settings.widths,
+            "screen": settings.screen.edge(),
             "owner": settings.owner,
         });
         self.journal("library", None, None, folder, "", Some(data.to_string()))?;
@@ -1377,7 +1379,7 @@ fn can_undo(c: &Catalog, e: &Entry) -> Result<(), String> {
             match kept {
                 None => return Err(format!("the original of {} is no longer kept", e.to)),
                 Some(k) if Some(k.converted) != now => {
-                    return Err(format!("{} changed since it was converted", e.to));
+                    return Err(format!("{} changed since it was optimized", e.to));
                 }
                 Some(_) => {}
             }

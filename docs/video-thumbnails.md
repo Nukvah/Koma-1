@@ -137,14 +137,15 @@ placeholder) is the plan to follow.
   `Format` whose child sends the frame's RGB as one framed member), like
   PDF pages (`crate::pdf`), so a decoder bug fails one video, not the
   worker.
-- **Making the tile.** Page copies are made in `variants.rs`
-  (`make(bytes, limits)` gives the thumbnail at `THUMB` = 240 px and the
-  widths in `WIDTHS`, in JPEG, WebP and AVIF; `make_page`/`run_job` store
-  them as `<hash>.<width>.v<VERSION>.<format>` next to the page's blob and
-  record them in `variants`/`variant_pages`, keyed by hash). A video's
-  frame can go the same way keyed by the video's BLAKE3 (`videos.hash`),
-  once decoded to pixels (`variants::Pixels`); add the videos lacking a
-  thumbnail to the queue the way `queue_missing_variants` does for pages.
+- **Making the tile.** Page copies are made in `copies.rs`
+  (`make(bytes, format, limits, screen, cover)` gives the cover, the
+  thumbnail filling `THUMB_BOX` = 240 x 360 and the screen copy, in JPEG;
+  `make_page`/`run_job` store them as
+  `<hash>.<kind>.<width>.c<VERSION>.jpg` next to the page's blob and record
+  them in `copies`/`copy_pages`, keyed by hash). A video's frame can go the
+  same way keyed by the video's BLAKE3 (`videos.hash`), once decoded to
+  pixels (`variants::Pixels`); add the videos lacking a thumbnail to the
+  queue the way `queue_copies` does for pages.
   `blobs::free_unused`/`Catalog::used_hashes` must then keep a video's
   copies (add `SELECT hash FROM videos` to the `made` set).
 - **Showing it.** The placeholder tile is `ui::series::video_tile`

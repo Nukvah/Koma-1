@@ -229,6 +229,56 @@ async fn asked(state: &AppState, me: &Viewer, scope: Scope) -> Result<Asked, Fai
     found.ok_or_else(|| refuse(me))
 }
 
+/// Pages of the books that the Default preset needs more memory for than
+/// the process may use (M9, wave 6): libaom takes about 28 bytes a pixel,
+/// so a 50 MP photo wants 1.7 GB. They are optimized all the same, one at
+/// a time; Optimize Pages says so and asks for it to be accepted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Heavy {
+    pub pages: i64,
+    /// The largest of them, as displayed.
+    pub largest: (u32, u32),
+    /// What the largest needs, and what the process may use.
+    pub need: u64,
+    pub memory: u64,
+}
+
+/// [`Heavy`] for these books, if any of their pages is.
+async fn heavy(state: &AppState, books: &[&ConvertBook]) -> Result<Option<Heavy>, Failure> {
+    let ids: Vec<i64> = books.iter().map(|b| b.id).collect();
+    let memory = convert::memory();
+    let found = state
+        .query(move |c| {
+            let mut stmt = c.conn.prepare_cached(
+                "SELECT width, height FROM pages
+                 WHERE book_id = ?1 AND format <> 'avif' AND width IS NOT NULL AND height IS NOT NULL",
+            )?;
+            let (mut pages, mut largest) = (0i64, (0u32, 0u32));
+            for id in ids {
+                let sizes = stmt.query_map([id], |r| Ok((r.get::<_, u32>(0)?, r.get::<_, u32>(1)?)))?;
+                for size in sizes {
+                    let (w, h) = size?;
+                    let pixels = u64::from(w) * u64::from(h);
+                    if convert::memory_for(pixels) > memory {
+                        pages += 1;
+                        if pixels > u64::from(largest.0) * u64::from(largest.1) {
+                            largest = (w, h);
+                        }
+                    }
+                }
+            }
+            Ok((pages, largest))
+        })
+        .await?;
+    let (pages, largest) = found;
+    Ok((pages > 0).then(|| Heavy {
+        pages,
+        largest,
+        need: convert::memory_for(u64::from(largest.0) * u64::from(largest.1)),
+        memory,
+    }))
+}
+
 /// The estimates of every preset for the books that would be converted,
 /// with their samples; the samples not done yet are asked of the worker.
 async fn estimates(
@@ -287,6 +337,8 @@ pub async fn convert_page(
         .accounts(|a| Ok((convert::kept_days(a), convert::window(a))))
         .await?;
     let estimates = estimates(&state, &a.books).await?;
+    let going: Vec<&ConvertBook> = a.books.iter().filter(|b| b.left.is_none()).collect();
+    let heavy = heavy(&state, &going).await?;
     let cmp = crate::serve::query_value(q.as_deref(), "cmp")
         .and_then(|p| Preset::parse(&p))
         .unwrap_or(Preset::Default);
@@ -304,20 +356,13 @@ pub async fn convert_page(
             let mut out = Vec::new();
             for s in samples {
                 let done = c.sample_done(&s.hash, cmp)?;
+                let version = c.copies_version(&s.hash)?.unwrap_or(crate::copies::VERSION);
                 let thumb = c
-                    .has_variant(
-                        &s.hash,
-                        crate::variants::THUMB,
-                        crate::variants::VERSION,
-                        "webp",
-                    )?
-                    .then(|| {
-                        format!(
-                            "/p/{}.{}.v{}.webp",
-                            s.hash.to_hex(),
-                            crate::variants::THUMB,
-                            crate::variants::VERSION
-                        )
+                    .copies_of(&s.hash)?
+                    .into_iter()
+                    .find(|k| k.0 == crate::copies::Kind::Thumb)
+                    .map(|(kind, width, _)| {
+                        crate::copies::url(&s.hash, kind, width, version, "jpg")
                     });
                 let label = c
                     .book_label(s.book)?
@@ -378,6 +423,8 @@ pub async fn convert_page(
         cmp,
         samples: &shown,
         picked_sample: picked.min(shown.len().saturating_sub(1)),
+        heavy: heavy.as_ref(),
+        unaccepted: crate::serve::query_value(q.as_deref(), "heavy").is_some(),
     });
     Ok(Html(html.into_string()).into_response())
 }
@@ -454,17 +501,25 @@ pub async fn convert_apply(
     if books.is_empty() {
         return Ok(see_other(&a.back.0));
     }
+    // Pages that need more memory than there is go only once that is
+    // accepted; without it the page is shown again, the warning marked.
+    if preset == Preset::Default
+        && field(&f, "heavy") != "1"
+        && heavy(&state, &books).await?.is_some()
+    {
+        return Ok(see_other(&format!("/convert?{}&heavy=1", a.scope.query())));
+    }
     let title = match &a.scope {
         Scope::Picked(_) => {
             let names: Vec<&str> = books.iter().map(|b| b.label.as_str()).collect();
             format!(
-                "Convert {} of {} to {}",
+                "Optimize {} of {} to {}",
                 list_names(&names),
                 a.name,
                 preset.pages()
             )
         }
-        _ => format!("Convert {} to {}", a.name, preset.pages()),
+        _ => format!("Optimize {} to {}", a.name, preset.pages()),
     };
     let ids: Vec<i64> = books.iter().map(|b| b.id).collect();
     let (id, name) = (me.id, me.name.clone());
@@ -487,7 +542,7 @@ pub async fn converter_settings(
     Extension(me): Extension<Viewer>,
     body: axum::body::Bytes,
 ) -> Result<Response, Failure> {
-    crate::auth::admin_only(&me, "set up the converter")?;
+    crate::auth::admin_only(&me, "set up page optimizing")?;
     let f = form(&body);
     if !field(&f, "days").is_empty() {
         let days: i64 = field(&f, "days").parse().map_err(|_| Failure::NotFound)?;
@@ -565,12 +620,7 @@ pub async fn converter(state: &AppState) -> Result<Converter, Failure> {
         .accounts(|a| Ok((convert::kept_days(a), convert::window(a))))
         .await?;
     let (kept, copies) = match state
-        .query(|c| {
-            Ok((
-                c.kept_totals()?,
-                c.copy_status(crate::variants::VERSION, crate::variants::WIDTHS[0])?,
-            ))
-        })
+        .query(|c| Ok((c.kept_totals()?, c.copy_status(crate::copies::VERSION)?)))
         .await
     {
         Err(Failure::NotScanned) => Default::default(),

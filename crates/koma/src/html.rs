@@ -26,9 +26,6 @@ pub fn page_url(page: &Page) -> String {
     format!("/p/{}.{}", page.hash.to_hex(), page.format)
 }
 
-/// Width of the page variant shown on cover cards.
-pub const COVER_WIDTH: u32 = 720;
-
 /// `1.4 GB`, `812 MB`, `96 KB`: decimal units, as file managers show them.
 pub fn human_size(bytes: u64) -> String {
     const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];

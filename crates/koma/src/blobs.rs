@@ -2,11 +2,13 @@
 //! hash: every book's bytes (M9, wave 2d), an archive's file as its original
 //! `<hash>.<ext>` and a photo folder's images as their pages, hard-linked
 //! from the library (no more space); pages that were compressed, inflated
-//! once; chapters of EPUBs; and page variants.
+//! once; chapters of EPUBs; and page copies.
 //!
 //! `blobs/ab/abcdef….png`: two-character fan-out keeps directories small.
-//! A page's variants sit next to it, named by width and the
-//! `variants::VERSION` they were made with: `blobs/ab/abcdef….720.v1.webp`.
+//! A page's copies sit next to it, named by kind, width and the
+//! `copies::VERSION` they were made with: `blobs/ab/abcdef….cover.600.c1.jpg`.
+//! Copies of the chain before (`variants`) are named by width and version:
+//! `blobs/ab/abcdef….720.v2.webp`, until the worker removes them.
 
 use std::collections::HashSet;
 use std::fs::{self, File};
@@ -41,6 +43,29 @@ impl BlobStore {
         self.path(hash, &variant_suffix(width, version, format))
     }
 
+    /// Where a page's copy's file in `format` is kept.
+    pub fn copy_path(
+        &self,
+        hash: &blake3::Hash,
+        kind: crate::copies::Kind,
+        width: u32,
+        format: &str,
+    ) -> PathBuf {
+        self.copy_path_of(hash, kind, width, crate::copies::VERSION, format)
+    }
+
+    /// Where a page's copy made with `version`, in `format`, is kept.
+    pub fn copy_path_of(
+        &self,
+        hash: &blake3::Hash,
+        kind: crate::copies::Kind,
+        width: u32,
+        version: i64,
+        format: &str,
+    ) -> PathBuf {
+        self.path(hash, &copy_suffix(kind, width, version, format))
+    }
+
     /// A temporary file in the store, renamed into place by [`BlobStore::commit`].
     pub fn temp(&self) -> io::Result<(PathBuf, File)> {
         let dir = self.root.join("tmp");
@@ -68,11 +93,9 @@ impl BlobStore {
     /// As [`BlobStore::store_file`], also giving the file's CRC-32 (for a
     /// book's original: what a ZIP of books needs).
     pub fn store_original(&self, from: &Path, format: &str) -> io::Result<(blake3::Hash, u32)> {
-        let mut sums = Sums::default();
-        io::copy(&mut fs::File::open(from)?, &mut sums)?;
-        let hash = sums.hash.finalize();
+        let (hash, crc) = sums_of(from)?;
         self.store_file_as(from, &hash, format)?;
-        Ok((hash, sums.crc.finish()))
+        Ok((hash, crc))
     }
 
     /// As [`BlobStore::store_file`], for a file whose hash is known (a photo
@@ -132,19 +155,6 @@ impl BlobStore {
         Ok(hash)
     }
 
-    /// Moves a finished temp file to a variant's place (same name, same
-    /// settings, same bytes: one already there is kept).
-    pub fn commit_variant(
-        &self,
-        temp: &Path,
-        hash: &blake3::Hash,
-        width: u32,
-        version: i64,
-        format: &str,
-    ) -> io::Result<PathBuf> {
-        self.commit(temp, hash, &variant_suffix(width, version, format))
-    }
-
     /// Removes leftovers of an interrupted scan.
     pub fn clean_temp(&self) -> io::Result<()> {
         match fs::remove_dir_all(self.root.join("tmp")) {
@@ -156,15 +166,22 @@ impl BlobStore {
 
 impl BlobStore {
     /// Removes every blob not needed: a blob itself (`<hash>.<ext>`) unless
-    /// its hash is in `own`, a variant (`<hash>.<width>.v<n>.<format>`)
-    /// unless its page's hash is in `made`. The temporary folder, and names
-    /// that are not a hash, are left. Returns how many files went, and their
-    /// bytes.
+    /// its hash is in `own`; a page copy
+    /// (`<hash>.<kind>.<width>.c<n>.<format>`) unless its page's hash is in
+    /// `made` and it is of this [`crate::copies::VERSION`], or of an older
+    /// one for a page in `older` (still served until it is made again); a copy of the chain before schema 27
+    /// (`<hash>.<width>.v<n>.<format>`) unless its page's hash is in `old`,
+    /// the pages whose old copies are still listed. The temporary folder,
+    /// and names that are not a hash, are left. Returns how many files went,
+    /// and their bytes.
     pub fn sweep(
         &self,
         own: &HashSet<[u8; 32]>,
         made: &HashSet<[u8; 32]>,
+        older: &HashSet<[u8; 32]>,
+        old: &HashSet<[u8; 32]>,
     ) -> io::Result<(usize, u64)> {
+        let current = format!("c{}", crate::copies::VERSION);
         let (mut files, mut bytes) = (0, 0);
         let dirs = match fs::read_dir(&self.root) {
             Ok(d) => d,
@@ -186,8 +203,17 @@ impl BlobStore {
                 else {
                     continue;
                 };
-                let keep = if rest.contains('.') { made } else { own };
-                if keep.contains(hash.as_bytes()) {
+                let parts: Vec<&str> = rest.split('.').collect();
+                let keep = match parts.as_slice() {
+                    [_] => own.contains(hash.as_bytes()),
+                    [_, _, v, _] if v.starts_with('c') => {
+                        made.contains(hash.as_bytes())
+                            && (*v == current || older.contains(hash.as_bytes()))
+                    }
+                    [_, v, _] if v.starts_with('v') => old.contains(hash.as_bytes()),
+                    _ => made.contains(hash.as_bytes()),
+                };
+                if keep {
                     continue;
                 }
                 let len = f.metadata().map_or(0, |m| m.len());
@@ -222,6 +248,24 @@ impl io::Write for Sums {
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
+}
+
+/// The BLAKE3 hash and CRC-32 of a file: what [`BlobStore::store_original`]
+/// stores it under, worked out apart (the scan does it while it reads the
+/// book's pages). Read in large pieces, which BLAKE3 hashes many at once.
+pub fn sums_of(path: &Path) -> io::Result<(blake3::Hash, u32)> {
+    let mut sums = Sums::default();
+    let mut file = fs::File::open(path)?;
+    let mut buf = vec![0; 256 * 1024];
+    loop {
+        match io::Read::read(&mut file, &mut buf) {
+            Ok(0) => break,
+            Ok(n) => io::Write::write_all(&mut sums, &buf[..n])?,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok((sums.hash.finalize(), sums.crc.finish()))
 }
 
 /// The CRC-32 of a file.
@@ -262,10 +306,17 @@ pub fn fill_crcs(data: &Path, catalog: &crate::catalog::Catalog) {
 /// calls this. Errors are logged.
 pub fn free_unused(data: &Path, catalog: &crate::catalog::Catalog) {
     let swept = catalog
-        .forget_unused_variants()
+        .forget_unused_copies()
         .map_err(|e| e.to_string())
         .and_then(|()| catalog.used_hashes().map_err(|e| e.to_string()))
-        .map(|(mut own, made)| {
+        .and_then(|(own, made)| {
+            let old = catalog.pages_with_old_copies().map_err(|e| e.to_string())?;
+            let older = catalog
+                .pages_with_copies_before(crate::copies::VERSION)
+                .map_err(|e| e.to_string())?;
+            Ok((own, made, older, old))
+        })
+        .map(|(mut own, made, older, old)| {
             // A takeout that can still be downloaded keeps its books' bytes,
             // even if they were erased since.
             if let Ok(Some(a)) =
@@ -278,11 +329,11 @@ pub fn free_unused(data: &Path, catalog: &crate::catalog::Catalog) {
                     }
                 }
             }
-            (own, made)
+            (own, made, older, old)
         })
-        .and_then(|(own, made)| {
+        .and_then(|(own, made, older, old)| {
             BlobStore::new(data)
-                .sweep(&own, &made)
+                .sweep(&own, &made, &older, &old)
                 .map_err(|e| e.to_string())
         });
     match swept {
@@ -299,4 +350,10 @@ pub fn free_unused(data: &Path, catalog: &crate::catalog::Catalog) {
 /// its URL.
 pub fn variant_suffix(width: u32, version: i64, format: &str) -> String {
     format!("{width}.v{version}.{format}")
+}
+
+/// `cover.600.c2.avif`: the part of a copy's name after the page hash, as
+/// in its URL.
+pub fn copy_suffix(kind: crate::copies::Kind, width: u32, version: i64, format: &str) -> String {
+    format!("{}.{width}.c{version}.{format}", kind.name())
 }

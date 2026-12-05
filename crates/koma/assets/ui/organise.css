@@ -460,6 +460,12 @@ label.pill .dot { width: 7px; height: 7px; border-radius: 50%; background: var(-
 .cv-saved.small { background: var(--raised); color: var(--dim); }
 .cv-preset .bar { height: 6px; margin: 6px 0 2px; }
 .cv-down { color: var(--ok); }
+.cv-heavy { margin-top: 12px; align-items: flex-start; }
+.cv-heavy .grow { display: flex; flex-direction: column; gap: 6px; }
+.cv-heavy.cv-ask { outline: 2px solid var(--warn); outline-offset: 2px; }
+.cv-accept { display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--text); cursor: pointer; }
+/* Only Default needs the memory: with Lossless the warning goes. */
+.cv-two:has(input[name="preset"][value="lossless"]:checked) .cv-heavy { display: none; }
 .cv-modes { align-self: flex-start; }
 .cv-pair { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .cv-pair figure { margin: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }

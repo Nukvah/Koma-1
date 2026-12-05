@@ -180,6 +180,14 @@ fn schema_8_is_upgraded_and_filled() {
          DROP INDEX series_names;
          ALTER TABLE series DROP COLUMN collection;
          DROP TABLE search;
+         DROP TABLE copies;
+         DROP TABLE copy_pages;
+         DROP TABLE old_copies;
+         CREATE TABLE variants (hash BLOB NOT NULL, width INTEGER NOT NULL,
+             format TEXT NOT NULL, height INTEGER NOT NULL, length INTEGER NOT NULL,
+             PRIMARY KEY (hash, width, format)) WITHOUT ROWID;
+         CREATE TABLE variant_pages (hash BLOB PRIMARY KEY, version INTEGER NOT NULL,
+             error TEXT) WITHOUT ROWID;
          PRAGMA user_version = 8;",
     )
     .unwrap();

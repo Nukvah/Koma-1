@@ -1005,7 +1005,7 @@ pub struct DetailBook {
     pub id: i64,
     pub label: String,
     /// Its cover's URL and colour.
-    pub cover: Option<String>,
+    pub cover: Option<crate::copies::Src>,
     pub colour: Option<String>,
     pub pages: i64,
     pub size: u64,
@@ -1036,7 +1036,7 @@ pub struct DetailsPage<'a> {
     /// The books' names, which a cosplay variant's fields are read from.
     pub names: &'a [String],
     /// One book: its first pages, for its cover: (number from 1, URL).
-    pub pages: &'a [(i64, String)],
+    pub pages: &'a [(i64, crate::copies::Src)],
     pub cover: i64,
 }
 
@@ -1078,7 +1078,9 @@ pub fn details_page(p: &DetailsPage<'_>) -> Markup {
                         @for b in p.books.iter().take(6) {
                             div class="fl-cover" {
                                 span class="fl-coverimg" style=[b.colour.as_ref().map(|c| format!("--c:{c}"))] {
-                                    @if let Some(u) = &b.cover { img src=(u) alt="" loading="lazy"; }
+                                    @if let Some(u) = &b.cover {
+                                        picture class="av" { (super::library::avif_source(u)) img src=(u.url) alt="" loading="lazy"; }
+                                    }
                                 }
                                 span class="dim small" { (b.label) }
                             }
@@ -1092,7 +1094,10 @@ pub fn details_page(p: &DetailsPage<'_>) -> Markup {
                                 @for (n, url) in p.pages {
                                     label {
                                         input type="radio" name="cover" value=(n) checked[*n == p.cover];
-                                        img src=(url) alt={ "Page " (n) } loading="lazy";
+                                        picture class="av" {
+                                            (super::library::avif_source(url))
+                                            img src=(url.url) alt={ "Page " (n) } loading="lazy";
+                                        }
                                         span class="small" { (n) }
                                     }
                                 }
@@ -1396,6 +1401,10 @@ pub struct ConvertPage<'a> {
     pub cmp: crate::convert::Preset,
     pub samples: &'a [ConvertSample],
     pub picked_sample: usize,
+    /// Pages Default needs more memory for than the process may use.
+    pub heavy: Option<&'a crate::optimise::Heavy>,
+    /// Optimize was sent without accepting that: the warning is marked.
+    pub unaccepted: bool,
 }
 
 /// `about 25 min`.
@@ -1426,7 +1435,7 @@ fn estimate_text(
             (None, _) => {
                 span class="cv-est" data-estimating { b { "Estimating…" } span class="dim small" { (e.done) " of " (e.samples) " sample pages" } }
                 span class="bar" style="--p:0" aria-hidden="true" {}
-                span class="dim small" { (books(e.books)) " with pages to convert" }
+                span class="dim small" { (books(e.books)) " with pages to optimize" }
             },
             (Some(after), _) => {
                 @let saved = e.before.saturating_sub(after);
@@ -1437,8 +1446,8 @@ fn estimate_text(
                 }
                 span class="bar" style={ "--p:" (100 - pct) } aria-hidden="true" {}
                 span class="dim small" {
-                    @if e.books as usize == of { "All " (books(e.books)) " have pages to convert" }
-                    @else { (e.books) " of " (books(of as i64)) " have pages to convert; the others stay as they are" }
+                    @if e.books as usize == of { "All " (books(e.books)) " have pages to optimize" }
+                    @else { (e.books) " of " (books(of as i64)) " have pages to optimize; the others stay as they are" }
                     @if let Some(s) = e.seconds { " · " (duration(s)) @if window { " of the night" } }
                 }
             },
@@ -1473,7 +1482,7 @@ pub fn convert_page(p: &ConvertPage<'_>) -> Markup {
         }
         a class="btn" href=(p.back.0) { "Cancel" }
         button class="btn primary" type="submit" form="convert" disabled[n == 0] {
-            "Convert " (plural(n, ("book", "books")))
+            "Optimize " (plural(n, ("book", "books")))
         }
     };
     let shown = p.samples.get(p.picked_sample);
@@ -1481,11 +1490,11 @@ pub fn convert_page(p: &ConvertPage<'_>) -> Markup {
     let picture =
         |url: &str, alt: &str| html! { img src=(url) alt=(alt) loading="lazy" decoding="async"; };
     flow(Flow {
-        title: "Convert pages",
+        title: "Optimize Pages",
         theme: p.theme,
         follow: p.follow,
         back: p.back,
-        heading: "Convert pages",
+        heading: "✨Optimize Pages",
         sub: html! {
             (p.name) " · "
             @if p.picked { (plural(p.books.len() as i64, ("book", "books"))) " picked" }
@@ -1498,12 +1507,12 @@ pub fn convert_page(p: &ConvertPage<'_>) -> Markup {
         main: html! {
             div class="cv-top" {
                 p class="fl-lead dim" {
-                    "The estimates come from up to " (crate::estimate::SAMPLES) " pages picked across the books and converted for real, so they are close, not exact. "
+                    "The estimates come from up to " (crate::estimate::SAMPLES) " pages picked across the books and optimized for real, so they are close, not exact. "
                     "Each page is checked before it counts; a page that wouldn't get smaller stays as it is. "
                     "Books keep their place, details and everyone's reading progress."
                 }
                 @if p.scopes.len() > 1 {
-                    nav class="seg cv-scopes" aria-label="What to convert" {
+                    nav class="seg cv-scopes" aria-label="What to optimize" {
                         @for (label, q, on) in p.scopes {
                             a href={ "/convert?" (q) } aria-current=[on.then_some("true")] { (label) }
                         }
@@ -1525,6 +1534,22 @@ pub fn convert_page(p: &ConvertPage<'_>) -> Markup {
                                     span class="dim" { (preset.about()) }
                                     (estimate_text(*preset, e, going.len(), p.window.is_some()))
                                 }
+                            }
+                        }
+                    }
+                    @if let Some(h) = p.heavy {
+                        div class={ "note warn cv-heavy" @if p.unaccepted { " cv-ask" } } {
+                            (icon(Icon::TriangleAlert))
+                            span class="grow" {
+                                b { (plural(h.pages, ("page needs", "pages need"))) " more memory than Koma-1 may use" }
+                                " With Default, the largest (" (h.largest.0) "×" (h.largest.1) ") needs about " (human_size(h.need))
+                                "; Koma-1 may use " (human_size(h.memory)) ". They are optimized all the same, one at a time, "
+                                "but the system may stop the worker if memory runs out. More memory is the fix."
+                                label class="cv-accept" {
+                                    input type="checkbox" name="heavy" value="1" required data-heavy;
+                                    " Optimize them anyway"
+                                }
+                                @if p.unaccepted { span class="small" { "Accept this to optimize with Default, or cancel." } }
                             }
                         }
                     }
@@ -1581,8 +1606,8 @@ pub fn convert_page(p: &ConvertPage<'_>) -> Markup {
                                 figure class="cv-after" {
                                     @match &s.after {
                                         None => {
-                                            div class="cv-frame cv-wait" { span class="dim" { "Converting…" } }
-                                            figcaption { b { (p.cmp.label()) } span class="dim small" { "not converted yet" } }
+                                            div class="cv-frame cv-wait" { span class="dim" { "Optimizing…" } }
+                                            figcaption { b { (p.cmp.label()) } span class="dim small" { "not optimized yet" } }
                                         },
                                         Some((url, fmt, len)) => {
                                             div class="cv-frame" { (picture(url.as_deref().unwrap_or(&s.before.0), &format!("{} with {}", s.label, p.cmp.label()))) }

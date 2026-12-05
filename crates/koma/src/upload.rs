@@ -649,7 +649,7 @@ pub async fn commit(
                 .accounts(move |a| {
                     let op = a.queue_op(id, &by, "upload", &payload, &title)?;
                     let after = json!({ "after": op, "preset": p.as_str() }).to_string();
-                    let title = format!("Convert new books in {convert} to {}", p.pages());
+                    let title = format!("Optimize new books in {convert} to {}", p.pages());
                     a.queue_op(id, &by, "convert", &after, &title)?;
                     Ok(op)
                 })

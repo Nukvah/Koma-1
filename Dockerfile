@@ -10,16 +10,18 @@ WORKDIR /src
 COPY . .
 # The rust:alpine image ships musl-dev and gcc. On Alpine the native target is
 # musl, and Rust links musl statically, so the binary needs nothing at runtime.
-# nasm: rav1e's x86_64 assembly (AVIF encoding several times faster).
-# cmake, make, g++: jpegli (JPEG variants) is C++, built with CMake; Rust
-# links its libstdc++ statically like the rest.
-RUN apk add --no-cache nasm cmake make g++
+# nasm: the x86_64 assembly of libaom (AVIF encoding, ✨Optimize Pages) and
+# rav1d (AVIF decoding). cmake, make, g++: jpegli (page copies, C++) and
+# libavif with libaom (C) are built with CMake; Rust links them, and
+# libstdc++, statically like the rest. perl: libaom's CMake build runs
+# Perl scripts (its CPU feature tables) and stops without it.
+RUN apk add --no-cache nasm cmake make g++ perl
 # `release` (fat LTO, the smallest and fastest binary) or `local` (thin LTO,
 # a much quicker build): see Cargo.toml.
 ARG PROFILE=release
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
-    cargo build --locked --profile "$PROFILE" --package koma --features asm \
+    cargo build --locked --profile "$PROFILE" --package koma \
  && cp "target/$PROFILE/koma" /koma \
  && mkdir /data
 
