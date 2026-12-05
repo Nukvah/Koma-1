@@ -29,8 +29,8 @@ what the fluid pages already do.
 
 - The cosplay tidy for private libraries: it finds cosplay libraries by the
   first folder of their paths, which for a private one is `~name`.
-- Reading progress from an imported takeout (it is in the manifest, not
-  restored yet: the worker does not write accounts.db).
+- Reading progress from a takeout imported by `koma import` (the restore
+  page brings it back; the command does not yet).
 
 ## Later milestones (from the prototype's roadmap)
 

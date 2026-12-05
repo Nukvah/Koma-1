@@ -260,6 +260,8 @@ pub struct Manifest {
     pub libraries: Vec<crate::takeout::Shelf>,
     /// Every book: its path, size and BLAKE3.
     pub books: Vec<(String, u64, blake3::Hash)>,
+    /// The taker's reading progress: `(path, pos|epos, value)`.
+    pub progress: Vec<(String, String, String)>,
 }
 
 /// The manifest at the top of `folder`, if it is an unpacked takeout.
@@ -295,7 +297,24 @@ pub fn manifest(folder: &Path) -> Option<Result<Manifest, String>> {
                 ))
             })
             .collect();
-        Some(Manifest { libraries, books })
+        let progress = v
+            .get("progress")
+            .and_then(serde_json::Value::as_object)
+            .into_iter()
+            .flatten()
+            .filter_map(|(path, kv)| {
+                let (k, v) = kv.as_object()?.iter().next()?;
+                if !matches!(k.as_str(), "pos" | "epos") {
+                    return None;
+                }
+                Some((path.clone(), k.clone(), v.as_str()?.to_owned()))
+            })
+            .collect();
+        Some(Manifest {
+            libraries,
+            books,
+            progress,
+        })
     })();
     Some(read.ok_or_else(|| format!("{} is not a takeout's manifest", path.display())))
 }
@@ -322,4 +341,62 @@ pub fn unlike(folder: &Path, m: &Manifest) -> Vec<(String, String)> {
         }
     }
     out
+}
+
+/// One library of a takeout imported back: where it goes (the library of
+/// its name, shared or the owner's own as it was), whether that library is
+/// made first, the folder its books are in, and the import's plan.
+pub struct TakeoutStep {
+    pub shelf: crate::takeout::Shelf,
+    pub into: String,
+    pub new: bool,
+    pub source: std::path::PathBuf,
+    pub plan: Plan,
+}
+
+/// Where each library of the takeout unpacked in `folder` goes, for
+/// `owner` (id, name: the admin), its private ones into its own.
+pub fn takeout_steps(
+    c: &Catalog,
+    library: &Path,
+    folder: &Path,
+    m: &Manifest,
+    (owner, name): (i64, &str),
+) -> Result<Vec<TakeoutStep>, String> {
+    use crate::libraries::{Library, folder_for};
+    let all = Library::all(
+        c.library_keys().map_err(|e| e.to_string())?,
+        &c.library_settings().map_err(|e| e.to_string())?,
+    );
+    let mut steps = Vec::new();
+    let mut made: Vec<String> = Vec::new();
+    for shelf in &m.libraries {
+        let own = (!shelf.shared).then_some(owner);
+        let found = all.iter().find(|l| {
+            !l.folder.is_empty()
+                && l.owner() == own
+                && l.name.to_lowercase() == shelf.name.to_lowercase()
+        });
+        let (into, new) = match found {
+            Some(l) => (l.folder.clone(), false),
+            None => {
+                let taken =
+                    |f: &str| made.iter().any(|m| m == f) || c.library_taken(f).unwrap_or(true);
+                let f = folder_for(&shelf.name, (!shelf.shared).then_some(name), &taken)
+                    .ok_or_else(|| format!("{} cannot be a library's name", shelf.name))?;
+                made.push(f.clone());
+                (f, true)
+            }
+        };
+        let source = folder.join(&shelf.name);
+        let plan = plan(&source, library, c, &into)?;
+        steps.push(TakeoutStep {
+            shelf: shelf.clone(),
+            into,
+            new,
+            source,
+            plan,
+        });
+    }
+    Ok(steps)
 }

@@ -1131,6 +1131,8 @@ pub struct TakeoutPage<'a> {
     pub takeouts: &'a [TakeoutRow],
     pub done: Option<&'a str>,
     pub error: Option<&'a str>,
+    /// The admin: it may restore a takeout here.
+    pub admin: bool,
 }
 
 /// The parts of a plan: each one's bytes, series, first and last series.
@@ -1230,6 +1232,32 @@ pub fn takeout(p: &TakeoutPage<'_>) -> Markup {
                         }
                     }
                 }
+            }
+        }
+        @if p.admin { (restore_card()) }
+    }
+}
+
+/// Restoring a takeout from its ZIP parts (the admin's): the script sends
+/// them (assets/ui/settings.js), the worker restores them.
+fn restore_card() -> Markup {
+    html! {
+        section class="st-card" data-restore {
+            div class="st-card-head" {
+                h2 { "Restore a takeout" }
+                span class="dim small" { "Its ZIP parts as you downloaded them: no need to unpack them" }
+            }
+            p class="dim small" {
+                "Pick every part of one takeout. They are sent in pieces that pick up again after a dropped connection; then every book is checked against the takeout, each library comes back under its name (made if there is none, shared or yours as it was) with its details and your reading progress. "
+                "It is one change on Jobs, which Undo takes back. The server needs free space for the books and one part more."
+            }
+            input type="file" multiple accept=".zip,application/zip" hidden;
+            div class="st-rows" data-restore-list {}
+            p class="dim small" data-restore-note hidden {}
+            div class="st-foot" {
+                noscript { p class="dim small grow" { "Sending the parts needs JavaScript." } }
+                button class="btn" type="button" data-restore-pick hidden { "Choose the ZIP parts…" }
+                button class="btn primary" type="button" data-restore-go hidden { "Restore" }
             }
         }
     }

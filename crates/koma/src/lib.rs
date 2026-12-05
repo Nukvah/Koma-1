@@ -40,6 +40,7 @@ pub mod password;
 pub mod pdf;
 pub mod preview;
 pub mod rename;
+pub mod restore;
 pub mod sandbox;
 pub mod scan;
 pub mod scrub;
@@ -297,38 +298,11 @@ fn import_takeout(
             .find(|x| x.role == accounts::Role::Admin)
             .ok_or("there is no admin yet: make the first account first")?;
         let c = catalog::Catalog::open(&paths.data.join("koma.db")).map_err(|e| e.to_string())?;
-        let all = libraries::Library::all(
-            c.library_keys().map_err(|e| e.to_string())?,
-            &c.library_settings().map_err(|e| e.to_string())?,
-        );
-        let mut steps = Vec::new();
-        let mut made: Vec<String> = Vec::new();
-        for shelf in &m.libraries {
-            let owner = (!shelf.shared).then_some(admin.id);
-            let found = all.iter().find(|l| {
-                !l.folder.is_empty()
-                    && l.owner() == owner
-                    && l.name.to_lowercase() == shelf.name.to_lowercase()
-            });
-            let (into, new) = match found {
-                Some(l) => (l.folder.clone(), false),
-                None => {
-                    let taken =
-                        |f: &str| made.iter().any(|m| m == f) || c.library_taken(f).unwrap_or(true);
-                    let f = libraries::folder_for(
-                        &shelf.name,
-                        (!shelf.shared).then_some(admin.name.as_str()),
-                        &taken,
-                    )
-                    .ok_or_else(|| format!("{} cannot be a library's name", shelf.name))?;
-                    made.push(f.clone());
-                    (f, true)
-                }
-            };
-            let source = folder.join(&shelf.name);
-            let plan = crate::import::plan(&source, &paths.library, &c, &into)?;
-            steps.push((shelf.clone(), into, new, source, plan));
-        }
+        let steps =
+            crate::import::takeout_steps(&c, &paths.library, folder, m, (admin.id, &admin.name))?
+                .into_iter()
+                .map(|s| (s.shelf, s.into, s.new, s.source, s.plan))
+                .collect::<Vec<_>>();
         Ok((admin, steps))
     })();
     let (admin, steps) = match planned {

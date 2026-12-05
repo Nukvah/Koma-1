@@ -4,7 +4,7 @@
 //!
 //! | Request | Does |
 //! |---|---|
-//! | `POST /up` `{library, kind, name, size, batch}` | starts an upload: `{id}` |
+//! | `POST /up` `{library, kind, name, size, batch}` | starts an upload: `{id}` (with `restore: true` and no library, a takeout's part: the admin's) |
 //! | `GET /up/{id}` | where it got to: `{received, size, done, members}` |
 //! | `PATCH /up/{id}?offset=<n>` | a file's next bytes, from `offset` (409 and `{received}` if not where the server is) |
 //! | `PUT /up/{id}/m?name=<name>` | one image (or metadata file) of a pack |
@@ -154,6 +154,23 @@ pub async fn start(
         return Ok(refused("kind is file or pack"));
     };
     let size = v.get("size").and_then(Value::as_u64).unwrap_or(0);
+    // A takeout's part, to restore (the admin's): filed under no library.
+    if v.get("restore").and_then(Value::as_bool) == Some(true) {
+        crate::auth::admin_only(&me, "restore a takeout")?;
+        if kind != Kind::File {
+            return Ok(refused("a takeout's part is sent as a file"));
+        }
+        let staging = state.staging().clone();
+        let owner = me.id;
+        let made = blocking(move || {
+            staging.create(owner, crate::restore::LIBRARY, kind, &name, size, &batch)
+        })
+        .await?;
+        return Ok(match made {
+            Ok(u) => reply(StatusCode::CREATED, status_json(state.staging(), &u)),
+            Err(e) => error_reply(state.staging(), None, e),
+        });
+    }
     let viewer = me.clone();
     let lib = library.clone();
     let exists = state
@@ -697,6 +714,60 @@ pub async fn commit(
             "message": done.map(|s| s.message),
         }),
     ))
+}
+
+/// `POST /takeout/restore` `{uploads: [<id>…]}`: the admin's takeout,
+/// every part of it sent, restored by the worker as one change
+/// ([`crate::restore`]): `{op}`.
+pub async fn restore(
+    State(state): State<AppState>,
+    Extension(me): Extension<Viewer>,
+    body: Bytes,
+) -> Result<Response, Failure> {
+    crate::auth::admin_only(&me, "restore a takeout")?;
+    let Ok(v) = serde_json::from_slice::<Value>(&body) else {
+        return Ok(refused("not JSON"));
+    };
+    let ids: Vec<String> = v
+        .get("uploads")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|u| u.as_str().map(str::to_owned))
+        .collect();
+    if ids.is_empty() {
+        return Ok(refused("no parts"));
+    }
+    let staging = state.staging().clone();
+    let owner = me.id;
+    let asked = ids.clone();
+    let found = blocking(move || {
+        asked
+            .iter()
+            .map(|id| staging.get(id, owner))
+            .collect::<Result<Vec<_>, _>>()
+    })
+    .await?;
+    let Ok(parts) = found else {
+        return Ok(refused(
+            "a part is not on the server any more: send them again",
+        ));
+    };
+    if let Some(u) = parts
+        .iter()
+        .find(|u| u.library != crate::restore::LIBRARY || !u.done)
+    {
+        return Ok(refused(&format!("{}: not all of it arrived", u.name)));
+    }
+    let bytes: u64 = parts.iter().map(|u| u.size).sum();
+    let title = format!(
+        "Restore a takeout ({}, {})",
+        crate::ui::library::plural(parts.len() as i64, ("part", "parts")),
+        crate::html::human_size(bytes)
+    );
+    let (op, _) =
+        crate::curate::queue(&state, &me, "takeout", json!({ "uploads": ids }), title).await?;
+    Ok(reply(StatusCode::OK, json!({ "op": op })))
 }
 
 // ---- the pages

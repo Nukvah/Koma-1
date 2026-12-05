@@ -2508,6 +2508,23 @@ impl Catalog {
             .optional()
     }
 
+    /// A present book of the library `folder` with these bytes (a
+    /// restored takeout's, for its reading progress).
+    pub fn present_book_by_hash(
+        &self,
+        hash: &blake3::Hash,
+        folder: &str,
+    ) -> Result<Option<i64>, Error> {
+        self.conn
+            .prepare_cached(
+                "SELECT id FROM books WHERE original = ?1 AND gone IS NULL AND trash IS NULL
+                   AND substr(path, 1, length(?2) + 1) = ?2 || '/'
+                 ORDER BY id LIMIT 1",
+            )?
+            .query_row(rusqlite::params![hash.as_bytes(), folder], |r| r.get(0))
+            .optional()
+    }
+
     pub fn book(&self, id: i64) -> Result<Option<Book>, Error> {
         self.conn
             .prepare_cached(
