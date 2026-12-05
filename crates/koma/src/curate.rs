@@ -2018,6 +2018,24 @@ fn trash_for(c: &Catalog, me: &Viewer) -> Result<Vec<crate::journal::TrashItem>,
         .collect())
 }
 
+/// Whether a trash item that was at `from` is of a private library whose
+/// account was removed: no one is left to empty it, so the admin may
+/// delete it for good, unseen (`living`: the ids of the accounts there
+/// are). A guest's are not: made a user again, it has them back.
+pub(crate) fn of_the_removed(me: &Viewer, living: &[i64], from: &str) -> bool {
+    me.is_admin()
+        && me
+            .owner_of(library_of(from))
+            .is_some_and(|o| o != me.id && !living.contains(&o))
+}
+
+/// The ids of the accounts there are.
+async fn living(state: &AppState) -> Result<Vec<i64>, Failure> {
+    state
+        .accounts(|a| Ok(a.all()?.into_iter().map(|a| a.id).collect()))
+        .await
+}
+
 /// How many things in the trash `me` may act on (the settings menu's count).
 pub(crate) async fn trash_count(state: &AppState, me: &Viewer) -> Result<usize, Failure> {
     let viewer = me.clone();
@@ -2034,14 +2052,30 @@ pub async fn trash_page(
     Extension(me): Extension<Viewer>,
     RawQuery(q): RawQuery,
 ) -> Result<Response, Failure> {
-    use crate::ui::admin::{TRASH_PAGE, TrashPage, TrashRow};
+    use crate::ui::admin::{Others, TRASH_PAGE, TrashPage, TrashRow};
     let all = q
         .as_deref()
         .is_some_and(|q| q.split('&').any(|p| p == "all"));
     let viewer = me.clone();
-    let (libraries, items, about) = match state
+    let living = living(&state).await?;
+    let (libraries, items, about, others) = match state
         .query(move |c| {
             let items = trash_for(c, &viewer)?;
+            // What is in someone else's own library: counted, never named;
+            // and of that, what removed accounts left.
+            let mut others = Others::default();
+            for t in c.trash_items()? {
+                if items.iter().any(|i| i.id == t.id) {
+                    continue;
+                }
+                let size = t.size.max(0) as u64;
+                others.items += 1;
+                others.bytes += size;
+                if of_the_removed(&viewer, &living, &t.from) {
+                    others.removed += 1;
+                    others.removed_bytes += size;
+                }
+            }
             let mut about = Vec::new();
             for t in items.iter().take(if all { usize::MAX } else { TRASH_PAGE }) {
                 let books = c.trash_books(t.id)?;
@@ -2054,11 +2088,11 @@ pub async fn trash_page(
                     crate::ui::library::tint(cover.as_ref(), t.series),
                 ));
             }
-            Ok((libraries(c, &viewer)?, items, about))
+            Ok((libraries(c, &viewer)?, items, about, others))
         })
         .await
     {
-        Err(Failure::NotScanned) => (Vec::new(), Vec::new(), Vec::new()),
+        Err(Failure::NotScanned) => (Vec::new(), Vec::new(), Vec::new(), Others::default()),
         other => other?,
     };
     let days = state.accounts(|a| Ok(a.trash_days()?)).await?;
@@ -2100,6 +2134,11 @@ pub async fn trash_page(
         rows: &rows,
         total: items.len(),
         bytes: items.iter().map(|t| t.size.max(0) as u64).sum(),
+        others: if me.is_admin() {
+            others
+        } else {
+            Others::default()
+        },
         all,
         done,
     });
@@ -2143,6 +2182,32 @@ pub async fn trash_action(
         Some((_, id)) => vec![id],
         None => all_ids(&f, "t"),
     };
+    // What removed accounts left: the admin deletes it for good, unseen.
+    if action == "removed" {
+        if !me.is_admin() {
+            return Err(refuse(&me));
+        }
+        let viewer = me.clone();
+        let living = living(&state).await?;
+        let ids: Vec<i64> = state
+            .query(move |c| {
+                Ok(c.trash_items()?
+                    .into_iter()
+                    .filter(|t| of_the_removed(&viewer, &living, &t.from))
+                    .map(|t| t.id)
+                    .collect())
+            })
+            .await?;
+        if ids.is_empty() {
+            return Ok(see_other("/trash"));
+        }
+        let title = match ids.len() {
+            1 => "Delete what a removed account left for good".to_owned(),
+            n => format!("Delete {n} items removed accounts left for good"),
+        };
+        let (op, _) = queue(&state, &me, "erase", json!({ "items": ids }), title).await?;
+        return Ok(back_to("/trash", op));
+    }
     let viewer = me.clone();
     let items = state.query(move |c| trash_for(c, &viewer)).await?;
     // Anything picked the viewer may not touch: refused.
@@ -2595,5 +2660,25 @@ mod tests {
         assert!(!may_organise(&ines, "~ines/old") && !ines.sees("~ines/old/Starfall"));
         assert!(!may_organise(&ines, "~ines/new") && !ines.sees("~ines/new/Starfall"));
         assert!(ines.sees("manga/Starfall") && ines.sees("Starfall"));
+    }
+
+    #[test]
+    fn the_admin_deletes_what_removed_accounts_left() {
+        let admin = viewer(1, "mirelle", Role::Admin);
+        let user = viewer(2, "tamsin", Role::User);
+        // bram (3) removed: mirelle and tamsin are left.
+        let living = [1, 2];
+        assert!(of_the_removed(&admin, &living, "~bram/notes/Starfall"));
+        assert!(of_the_removed(&admin, &living, "~ines/old/Starfall"));
+        // Shared, the admin's own, a living account's: not.
+        assert!(!of_the_removed(&admin, &living, "manga/Starfall"));
+        assert!(!of_the_removed(&admin, &living, "~mirelle/Starfall"));
+        assert!(!of_the_removed(
+            &admin,
+            &living,
+            "~tamsin/sketchbooks/Starfall"
+        ));
+        // Only the admin.
+        assert!(!of_the_removed(&user, &living, "~bram/notes/Starfall"));
     }
 }

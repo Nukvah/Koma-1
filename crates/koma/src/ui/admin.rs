@@ -794,6 +794,16 @@ pub struct TrashRow<'a> {
 }
 
 /// What `/trash` shows.
+/// The trash items of other accounts' own libraries, and of them those
+/// that removed accounts left, which the admin may delete unseen.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Others {
+    pub items: usize,
+    pub bytes: u64,
+    pub removed: usize,
+    pub removed_bytes: u64,
+}
+
 pub struct TrashPage<'a> {
     /// The originals optimizations kept for Undo (the admin's), and how
     /// many days they are kept (0: until freed).
@@ -806,6 +816,9 @@ pub struct TrashPage<'a> {
     /// Every item, and their bytes.
     pub total: usize,
     pub bytes: u64,
+    /// What is in other accounts' own libraries (the admin's): counted
+    /// on the storage page, never named here.
+    pub others: Others,
     /// Whether every item is shown.
     pub all: bool,
     pub done: Option<Markup>,
@@ -822,6 +835,37 @@ fn was_in(row: &TrashRow<'_>) -> String {
         row.library.clone()
     } else {
         format!("{} / {}", row.library, inner.replace('/', " / "))
+    }
+}
+
+/// What other accounts' own libraries put in the trash: how much, never
+/// what. What removed accounts left, the admin may delete now.
+fn others_in_trash(o: &Others) -> Markup {
+    html! {
+        section class="st-card st-line" {
+            div class="grow" {
+                h2 { "From people's own libraries" }
+                p class="dim small" {
+                    (plural(o.items as i64, ("item", "items"))) " · " (human_size(o.bytes)) ", not listed: what is in them is theirs to restore or delete. A guest's come back if it is made a user again."
+                    @if o.removed > 0 {
+                        " " (plural(o.removed as i64, ("item", "items"))) " (" (human_size(o.removed_bytes)) ") are what removed accounts left."
+                    }
+                }
+            }
+            @if o.removed > 0 {
+                button class="btn danger" type="button" popovertarget="removed" { "Delete those for good…" }
+                div id="removed" class="st-pop" popover {
+                    form class="st-form" method="post" action="/trash" {
+                        h2 { "Delete what removed accounts left?" }
+                        p class="dim small" { "The " (plural(o.removed as i64, ("item", "items"))) " (" (human_size(o.removed_bytes)) ") are deleted for good, unseen. This can't be undone." }
+                        div class="st-foot" {
+                            button class="btn danger-fill" type="submit" name="action" value="removed" { "Delete for good" }
+                            button class="btn" type="button" popovertarget="removed" popovertargetaction="hide" { "Cancel" }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -865,13 +909,14 @@ pub fn trash(p: &TrashPage<'_>) -> Markup {
                 b { @if p.days > 0 { (p.days) " days" } @else { "Until emptied" } }
             }
         }
+        @if p.others.items > 0 { (others_in_trash(&p.others)) }
         @if !p.kept.is_empty() { (kept_in_trash(p)) }
         @if p.rows.is_empty() {
             (super::parts::state(super::parts::State {
                 tone: super::parts::Tone::Done,
                 place: "Trash · empty",
                 icon: Icon::Trash,
-                title: "The trash is empty",
+                title: if p.others.items > 0 { "Nothing here you can see" } else { "The trash is empty" },
                 text: html! { "A delete moves things here first: they stay for the keep time, then go for good. Restore puts them back where they were." },
                 next: html! { a class="btn" href="/" { "Back to library" } },
             }))
@@ -1409,6 +1454,7 @@ mod tests {
                 rows: &[],
                 total: 0,
                 bytes: 0,
+                others: Others::default(),
                 all: false,
                 done: None,
             })
@@ -1420,6 +1466,46 @@ mod tests {
         assert!(p.contains("name=\"op\" value=\"42\""), "{p}");
         assert!(p.contains("name=\"back\" value=\"trash\""), "{p}");
         assert!(!page(&[]).contains("Originals kept for Undo"));
+    }
+
+    #[test]
+    fn the_trash_counts_what_others_own_without_naming_it() {
+        let page = |others: Others| {
+            trash(&TrashPage {
+                kept: &[],
+                kept_days: 0,
+                admin: true,
+                days: 30,
+                rows: &[],
+                total: 0,
+                bytes: 0,
+                others,
+                all: false,
+                done: None,
+            })
+            .into_string()
+        };
+        let p = page(Others {
+            items: 3,
+            bytes: 25_000_000_000,
+            removed: 2,
+            removed_bytes: 24_000_000_000,
+        });
+        assert!(p.contains("3 items · 25 GB, not listed"), "{p}");
+        assert!(
+            p.contains("2 items (24 GB) are what removed accounts left"),
+            "{p}"
+        );
+        assert!(p.contains("value=\"removed\""), "{p}");
+        // A guest's only: counted, nothing to delete.
+        let p = page(Others {
+            items: 1,
+            bytes: 1_000,
+            ..Others::default()
+        });
+        assert!(p.contains("1 item · "), "{p}");
+        assert!(!p.contains("value=\"removed\""), "{p}");
+        assert!(!page(Others::default()).contains("people's own libraries"));
     }
 
     #[test]
