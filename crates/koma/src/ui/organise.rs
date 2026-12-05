@@ -1481,6 +1481,8 @@ pub struct ConvertPage<'a> {
     /// Animated pages of these books (crate::motion): how many, their
     /// bytes. Left as they are, and out of the bits per pixel.
     pub moving: (i64, u64),
+    /// Books left out: optimized by Koma-1 already.
+    pub optimized: usize,
 }
 
 /// `2.4 bpp`.
@@ -1525,8 +1527,12 @@ pub fn convert_page(p: &ConvertPage<'_>) -> Markup {
         sub: html! {
             (p.name) " · "
             @if p.picked { (plural(p.books.len() as i64, ("book", "books"))) " picked" }
+            @else if p.optimized > 0 { "every book not optimized yet · " (plural(p.books.len() as i64, ("book", "books"))) }
             @else { "every book · " (plural(p.books.len() as i64, ("book", "books"))) }
             ", " (human_size(p.books.iter().map(|b| b.size).sum()))
+            @if p.optimized > 0 {
+                span class="dim" { " · " (plural(p.optimized as i64, ("book", "books"))) " optimized already, left out" }
+            }
         },
         steps: &[],
         aside: None,

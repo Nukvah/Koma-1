@@ -17,7 +17,7 @@ mod copies;
 
 pub use rusqlite::Error;
 
-const SCHEMA_VERSION: i64 = 32;
+const SCHEMA_VERSION: i64 = 33;
 
 /// A job claimed this many times without finishing is given up: the worker
 /// died on it each time (crash, out of memory), so it would only die again.
@@ -1032,12 +1032,13 @@ impl Catalog {
                 }
                 steps.push_str(MIGRATE_30_TO_31);
                 steps.push_str(crate::motion::MOTION);
+                steps.push_str(crate::convert::NOTHING_TABLE);
                 self.conn.execute_batch(&format!(
                     "BEGIN; {steps} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 ))?;
                 Ok(())
             }
-            27..=31 => {
+            27..=32 => {
                 let mut steps = String::new();
                 if version == 27 {
                     steps.push_str(copies::MIGRATE_27_TO_28);
@@ -1047,8 +1048,12 @@ impl Catalog {
                     steps.push_str(OPTIMISE);
                     steps.push_str(MIGRATE_30_TO_31);
                 }
-                // Schema 31 to 32: which pages move (crate::motion).
-                steps.push_str(crate::motion::MOTION);
+                if version <= 31 {
+                    // Schema 31 to 32: which pages move (crate::motion).
+                    steps.push_str(crate::motion::MOTION);
+                }
+                // Schema 32 to 33: books with nothing to take off.
+                steps.push_str(crate::convert::NOTHING_TABLE);
                 self.conn.execute_batch(&format!(
                     "BEGIN; {steps} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 ))
@@ -1071,7 +1076,8 @@ impl Catalog {
                     + VIDEOS
                     + copies::COPIES
                     + copies::LIBRARY_SCREEN
-                    + crate::motion::MOTION;
+                    + crate::motion::MOTION
+                    + crate::convert::NOTHING_TABLE;
                 self.conn.execute_batch(&format!(
                     "BEGIN; {drop} {schema} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 ))?;

@@ -368,6 +368,11 @@ cannot be shown (`koma::copies`; the plan and the measurements are in
   first frame, and left out of its bits per pixel. The worker reads each
   page of those formats once after it is scanned: the start of a PNG or
   WebP, a GIF whole.
+- Books Optimize has done what it can with are not offered again (the
+  Optimize page and Storage's biggest books leave them out): those
+  converted (`converted`), and those Default went through with no page
+  getting smaller (`convert_nothing`, catalogue schema 33), as long as the
+  book's file is the one it had then.
 - Pages in parallel (DIRECTION.md, "Use the whole machine"): `copies::run_job` makes
   `--concurrency` pages at once (by default one per CPU the process may
   use), as many as fit in half its memory, counting twice a page's decoded

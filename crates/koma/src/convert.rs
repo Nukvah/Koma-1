@@ -889,6 +889,27 @@ impl Catalog {
 
     /// Why a book cannot be converted, if it cannot (shown before it is
     /// queued; looked at again when it is converted).
+    /// A book Default went through whose pages all stayed as they were:
+    /// kept with the file it had, so a new file is offered again.
+    pub fn convert_found_nothing(
+        &self,
+        book: i64,
+        preset: Preset,
+        original: &blake3::Hash,
+    ) -> Result<(), Error> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO convert_nothing (book_id, preset, original, at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![
+                book,
+                preset.as_str(),
+                original.as_bytes(),
+                crate::accounts::now()
+            ],
+        )?;
+        Ok(())
+    }
+
     pub fn convert_blocker(&self, book: i64) -> Result<Option<&'static str>, Error> {
         Ok(match self.convert_info(book)? {
             None => Some("it is gone"),
@@ -904,7 +925,9 @@ impl Catalog {
                 "SELECT path, original, original_ext, size, gone IS NOT NULL OR trash IS NOT NULL,
                    EXISTS(SELECT 1 FROM chapters WHERE book_id = books.id),
                    EXISTS(SELECT 1 FROM pages WHERE book_id = books.id AND file IS NOT NULL),
-                   EXISTS(SELECT 1 FROM converted WHERE book_id = books.id)
+                   EXISTS(SELECT 1 FROM converted WHERE book_id = books.id),
+                   EXISTS(SELECT 1 FROM convert_nothing n
+                          WHERE n.book_id = books.id AND n.original = books.original)
                  FROM books WHERE id = ?1",
                 [book],
                 |r| {
@@ -923,7 +946,9 @@ impl Catalog {
                     } else if r.get(6)? || original.is_none() {
                         Some("it is not stored as one file yet")
                     } else if r.get(7)? {
-                        Some("it was converted already")
+                        Some(CONVERTED)
+                    } else if r.get(8)? {
+                        Some(NOTHING_SMALLER)
                     } else if !original
                         .as_ref()
                         .is_some_and(|(_, e)| matches!(e.as_str(), "cbz" | "zip"))
@@ -940,6 +965,27 @@ impl Catalog {
 }
 
 // A book.
+
+/// Why a book is left: converted by Koma-1 already.
+pub const CONVERTED: &str = "it was converted already";
+
+/// Why a book is left: Optimize went through it and no page got smaller.
+pub const NOTHING_SMALLER: &str = "it was optimized already: no page got smaller";
+
+/// Schema 32 to 33: books Default went through without a page getting
+/// smaller ([`NOTHING_SMALLER`]), with the file they had then.
+pub(crate) const NOTHING_TABLE: &str = "CREATE TABLE IF NOT EXISTS convert_nothing (
+    book_id   INTEGER PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
+    preset    TEXT NOT NULL,          -- crate::convert::Preset
+    original  BLOB NOT NULL,          -- the book's file then (books.original)
+    at        INTEGER NOT NULL
+);";
+
+/// Whether a book is left because Optimize has done what it can with it:
+/// such books are not offered again.
+pub fn optimized(why: Option<&str>) -> bool {
+    matches!(why, Some(CONVERTED | NOTHING_SMALLER))
+}
 
 /// How converting a book went.
 #[derive(Debug, PartialEq, Eq)]
@@ -1117,6 +1163,12 @@ pub fn convert_book(
     }
     if !done.values().any(Option::is_some) {
         catalog.convert_forget_pages(book)?;
+        // Optimized already, as far as Default goes: not offered again
+        // while the book's file stays this one. (A book Lossless leaves
+        // may still get smaller with Default.)
+        if preset == Preset::Default {
+            catalog.convert_found_nothing(book, preset, &orig_hash)?;
+        }
         return Ok(Outcome::Left("no page would get smaller".into()));
     }
     let written = match write_book(blobs, &pages, &done, (&orig_hash, &orig_ext)) {

@@ -75,7 +75,10 @@ impl Scope {
 /// wider scopes it can switch to.
 pub struct Asked {
     pub scope: Scope,
+    /// The books, but those Optimize has done what it can with.
     pub books: Vec<ConvertBook>,
+    /// Those: converted by Koma-1, or gone through with no page smaller.
+    pub optimized: usize,
     /// `Harbor of Lanterns`, `the Moonforge collection`, `the Manga library`.
     pub name: String,
     /// The page it was opened from: its URL and name.
@@ -218,8 +221,11 @@ async fn asked(state: &AppState, me: &Viewer, scope: Scope) -> Result<Asked, Fai
                     (lib.url(), lib.name.clone()),
                 ),
             };
+            let before = out.len();
+            out.retain(|b| !crate::convert::optimized(b.left));
             Ok(Some(Asked {
                 scope: scope.clone(),
+                optimized: before - out.len(),
                 books: out,
                 name,
                 back,
@@ -395,6 +401,7 @@ pub async fn convert_page(
         heavy: heavy.as_ref(),
         unaccepted: crate::serve::query_value(q.as_deref(), "heavy").is_some(),
         moving,
+        optimized: a.optimized,
     });
     Ok(Html(html.into_string()).into_response())
 }

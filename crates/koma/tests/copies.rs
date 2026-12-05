@@ -537,7 +537,7 @@ fn schema_27_gets_old_copies_lengths_and_forgets_estimate_samples() {
         .unwrap()
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 32);
+    assert_eq!(version, 33);
     // Estimate samples gave way to bits per pixel and a preview: forgotten.
     assert!(!has_table(&data, "convert_samples"));
     let _ = fs::remove_dir_all(&root);
@@ -1154,5 +1154,5 @@ fn upgrade_said(data: &Path, covers: &[blake3::Hash], said: i64) {
         .unwrap()
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 32);
+    assert_eq!(version, 33);
 }
