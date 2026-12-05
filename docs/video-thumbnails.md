@@ -1,10 +1,28 @@
 # Video thumbnails: Koma-1's own frame extractor
 
-A plan, not built yet. Videos in cosplay sets (M10) show a placeholder tile
-today, because nothing in the image decodes video and ffmpeg stays out
-(owner's choice, [prototype/m10-progress.md](prototype/m10-progress.md)).
-This page says how Koma-1 will take one frame from a video for its tile, what
-was tried before deciding, and what stays a placeholder.
+Being built. Videos in cosplay sets (M10) showed a placeholder tile,
+because nothing in the image decoded video and ffmpeg stays out (owner's
+choice, [prototype/m10-progress.md](prototype/m10-progress.md)). This page
+says how Koma-1 takes one frame from a video for its tile, what was tried
+before deciding, and what stays a placeholder.
+
+## Progress
+
+| Step | What | Status |
+|---|---|---|
+| 1 | The container reader finds the codec, its configuration and the first key frame (`video::key_frame`): MP4, MOV, M4V (not fragmented), WebM, MKV; with the MP4 track's quarter turn (phones' upright videos), applied to the frame | done |
+| 2 | AV1 frames decoded through rav1d (`video_frame`), wrapped in a minimal AVIF in memory, so the AVIF pages' path decodes them | done |
+| 3 | The worker makes a video's thumbnail with the page copies' job (`copies::make_video`), kept by the video's hash in `copies` / `copy_pages`; served at the copies' URLs; kept by the blob sweep | done |
+| 4 | Shown: the set's tile (`ui::series::video_tile`), the reader's `poster`, its thumbnails and scrubber preview | done |
+| 5 | The decode in the sandbox: rav1d can abort the process on a hostile frame (a panic in its C-style API cannot unwind). The sandbox's child may not start threads, so this needs rav1d driven on one thread (a small crate of Koma-1's own, as for libaom and jpegli) | next |
+| 6 | H.264 and HEVC: threers' decoders vendored (`crates/koma-h26x`), in the sandbox. Videos already given up as unsupported must then be tried again (their `copy_pages` rows with an `UNSUPPORTED` error deleted, or `copies::VERSION` raised) | to do |
+| 7 | A frame from about 10 % in instead of the first | later |
+
+Test clips: `crates/koma/tests/clips/`, a few KB each, made with ffmpeg
+from a made-up picture of four flat colours (96 x 64, 1 s, no metadata;
+`geq` source, x264, x265, libaom, libvpx-vp9). In the MP4 of H.264 and the
+MKV of HEVC the sound track comes first; `av1-turned.mp4` is turned a quarter
+turn (`ffmpeg -display_rotation 90`).
 
 ## What gets a thumbnail
 
@@ -114,7 +132,7 @@ Not tried: arm64, and the musl build in the Dockerfile.
 
 ## Picking it up: where the code is
 
-For whoever builds this. Nothing here is started; the decision above
+For whoever builds this. Steps 1 to 4 are done (see Progress); the decision above
 (threers' H.264 and HEVC vendored, AV1 through rav1d, no VP8/VP9, MOV a
 placeholder) is the plan to follow.
 

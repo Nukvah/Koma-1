@@ -270,8 +270,8 @@ a.chip.glass:hover { background: rgba(255, 255, 255, .22); color: #EDEEF2; }
   .photos a { border-radius: 0; }
 }
 
-/* A set's videos (M10, docs/UI/video/Set.html): a placeholder tile with a
- * play mark and the length, until Koma-1 takes a frame; the radios before
+/* A set's videos (M10, docs/UI/video/Set.html): a tile with a play mark and
+ * the length, on its first key frame or a placeholder; the radios before
  * the grid show photos and videos, photos or videos. */
 .set-bar { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; margin: 0 0 20px; }
 .set-bar .set-tabs { margin: 0; flex: 1 1 auto; }
@@ -293,6 +293,10 @@ a.chip.glass:hover { background: rgba(255, 255, 255, .22); color: #EDEEF2; }
   box-shadow: inset 0 0 0 1px var(--line);
 }
 .photos .vid:hover { box-shadow: inset 0 0 0 2px var(--accent); }
+/* With its first key frame (docs/video-thumbnails.md): the frame fills the
+ * tile like a photo, the play mark and the length over it. */
+.photos .vid-frame picture { position: absolute; inset: 0; }
+.photos .vid-frame .vid-play { position: relative; background: color-mix(in srgb, var(--bg) 55%, transparent); color: var(--text); }
 .vid-play {
   width: 52px;
   height: 52px;

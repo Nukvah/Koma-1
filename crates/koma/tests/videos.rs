@@ -188,3 +188,69 @@ fn a_sets_videos_are_kept_between_its_photos() {
     assert_eq!(bytes_at(&data, &c, only, &v[0]), other);
     let _ = fs::remove_dir_all(&root);
 }
+
+/// Video thumbnails (docs/video-thumbnails.md): the worker makes a video's
+/// thumbnail from its first key frame, kept by the video's hash like a
+/// page's copies, in a set's ZIP or in a photo folder. A codec not decoded
+/// yet (H.264) or a header without frames keeps its placeholder, and is
+/// not a failure.
+#[test]
+fn a_videos_thumbnail_is_made_from_its_first_key_frame() {
+    let root = temp_root("thumbs");
+    let data = root.join("data");
+    let lib = data.join("library");
+    // Made-up clips: 96 × 64, four flat colours.
+    let av1 = include_bytes!("clips/av1.mp4");
+    let av1_webm = include_bytes!("clips/av1.webm");
+    let h264 = include_bytes!("clips/h264.mp4");
+    let header_only = mp4(2_000, 640, 360, 9);
+    let mut z = ZipWriter::new();
+    z.add("01.png", &png::page(60, 90, 1), Compression::Stored);
+    z.add("02 clip.mp4", av1, Compression::Stored);
+    z.add("03 clip.mp4", h264, Compression::Stored);
+    z.add("04 clip.mp4", &header_only, Compression::Stored);
+    fs::create_dir_all(lib.join("Cosplay/Mirelle/Starfall")).unwrap();
+    fs::write(
+        lib.join("Cosplay/Mirelle/Starfall/Moonforge.zip"),
+        z.finish(),
+    )
+    .unwrap();
+    let folder = lib.join("Cosplay/Mirelle/Starfall/Duskward");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("01.png"), png::page(60, 90, 2)).unwrap();
+    fs::write(folder.join("02.webm"), av1_webm).unwrap();
+
+    let mut c = Catalog::open(&data.join("koma.db")).unwrap();
+    koma::scan::scan(&lib, &data, &mut c).unwrap();
+
+    let blobs = BlobStore::new(&data);
+    let set = book(&c, "Moonforge.zip");
+    let v = c.videos_of(set).unwrap();
+    assert_eq!(v.len(), 3);
+    // AV1: a thumbnail at the frame's own size (smaller than the box).
+    let (width, height, version) = v[0].thumb.expect("the AV1 video's thumbnail");
+    assert_eq!((width, height, version), (96, 64, koma::copies::VERSION));
+    for format in ["avif", "jpg"] {
+        let path = blobs.copy_path_of(&v[0].hash, koma::copies::Kind::Thumb, 96, version, format);
+        assert!(path.exists(), "{}", path.display());
+    }
+    // H.264 for now, and a header without frames: placeholders.
+    assert_eq!(v[1].thumb, None);
+    assert_eq!(v[2].thumb, None);
+    // A photo folder's video too, wherever it is read from by then.
+    let duskward = c
+        .series()
+        .unwrap()
+        .iter()
+        .flat_map(|s| c.books(s.id).unwrap())
+        .find(|b| b.path.contains("Duskward"))
+        .unwrap()
+        .id;
+    let w = c.videos_of(duskward).unwrap();
+    assert_eq!(w.len(), 1);
+    assert_eq!(w[0].thumb.map(|t| t.0), Some(96));
+
+    // Nothing left to make: a second pass queues nothing.
+    assert_eq!(c.queue_copies(koma::copies::VERSION).unwrap(), 0);
+    let _ = fs::remove_dir_all(&root);
+}

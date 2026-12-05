@@ -714,11 +714,24 @@ fn holds(v: &Volume) -> String {
     }
 }
 
-/// A video's tile (M10): a placeholder with a play mark and its length,
-/// until Koma-1 can take a frame for it.
+/// A video's tile (M10): its first key frame once the worker made its
+/// thumbnail, else a placeholder; a play mark and its length over it.
 fn video_tile(href: &str, v: &crate::catalog::Video) -> Markup {
+    let frame = v.thumb.map(|(width, height, version)| {
+        (
+            crate::copies::Src::of(&v.hash, crate::copies::Kind::Thumb, width, version),
+            width,
+            height,
+        )
+    });
     html! {
-        a class="vid" href=(href) aria-label={ "Video, " (v.name) } {
+        a class={ "vid" @if frame.is_some() { " vid-frame" } } href=(href) aria-label={ "Video, " (v.name) } {
+            @if let Some((src, w, h)) = &frame {
+                picture {
+                    (crate::ui::library::avif_source(src))
+                    img src=(src.url) width=(w) height=(h) alt="" loading="lazy";
+                }
+            }
             span class="vid-play" { (icon(Icon::Play)) }
             @if let Some(ms) = v.duration_ms { span class="vid-len" { (crate::ui::reader::clock(ms)) } }
         }

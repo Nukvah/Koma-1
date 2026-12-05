@@ -105,7 +105,7 @@ const srcset = p => {
 // The smallest picture of a page, for thumbnails and the scrubber: its
 // thumbnail; the page itself while it has none (made yet, or needed).
 const small = p => {
-  if (p.v) return '';
+  if (p.v && !p.t) return '';
   if (p.t) return copy(p, 'thumb', p.t, avif && p.c >= 2 ? 'avif' : 'jpg');
   return p.s ? copy(p, 'screen', p.s[0]) : own(p);
 };
@@ -119,6 +119,8 @@ const film = m => {
   if (p.w) { v.width = p.w; v.height = p.ht; }
   v.dataset.n = m;
   v.setAttribute('aria-label', 'Video ' + m + ', ' + p.n);
+  // Its first key frame, once the worker made its thumbnail.
+  if (p.t) v.poster = small(p);
   v.src = vsrc(p);
   return v;
 };
@@ -544,7 +546,7 @@ const thumbsOn = want => {
   if (!thumbs.childElementCount) {
     thumbs.innerHTML = pages.p.map((p, i) => {
       const m = i + 1;
-      if (p.v) return '<a class="rd-vthumb" href="/r/' + book + '/' + m + '" data-n=' + m + ' aria-label="Video ' + m + '"><i>▶</i><span>' + m + '</span></a>';
+      if (p.v) return '<a class="rd-vthumb" href="/r/' + book + '/' + m + '" data-n=' + m + ' aria-label="Video ' + m + '"><i' + (p.t ? ' style="background-image:url(' + small(p) + ')"' : '') + '>▶</i><span>' + m + '</span></a>';
       return '<a href="/r/' + book + '/' + m + '" data-n=' + m + '><img loading=lazy src="' + small(p) + '" width=' + p.w + ' height=' + p.ht + ' alt=""><span>' + m + '</span></a>';
     }).join('');
   }

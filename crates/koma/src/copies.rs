@@ -38,6 +38,7 @@ use crate::catalog::{self, Catalog, CopyTask};
 use crate::log;
 use crate::scan::ScanError;
 use crate::variants::{self, Error, JobEnd, Limits, Pixels};
+use crate::video::Codec;
 
 /// Raised when what copies are made, or how, changes: older ones are made
 /// again.
@@ -254,6 +255,27 @@ fn filling(width: u32, height: u32, (bw, bh): (u32, u32), shown: bool) -> Option
         Some((width, height))
     } else {
         None
+    }
+}
+
+/// The copies a video's frame of `width` x `height` gets: its thumbnail
+/// alone, filling [`THUMB_BOX`], or at its own size if smaller (no
+/// original can serve in its place).
+pub fn wanted_video(width: u32, height: u32) -> Vec<Wanted> {
+    match filling(width, height, THUMB_BOX, false) {
+        Some((w, h))
+            if w > 0
+                && h > 0
+                && w <= koma_jpegli::MAX_DIMENSION
+                && h <= koma_jpegli::MAX_DIMENSION =>
+        {
+            vec![Wanted {
+                kind: Kind::Thumb,
+                width: w,
+                height: h,
+            }]
+        }
+        _ => Vec::new(),
     }
 }
 
@@ -511,6 +533,9 @@ enum Made {
 /// the catalogue, so that it can run on any thread. A panic in a decoder or
 /// an encoder is the page's error, not the worker's end.
 fn make_page(library: &Path, blobs: &BlobStore, limits: &Limits, task: &CopyTask) -> Made {
+    if task.video {
+        return make_video(library, blobs, limits, task);
+    }
     // A page known to need none (no bigger than a thumbnail, shown by
     // browsers) is not read at all.
     if let Some((w, h)) = task.size
@@ -527,15 +552,75 @@ fn make_page(library: &Path, blobs: &BlobStore, limits: &Limits, task: &CopyTask
     }))
     .unwrap_or_else(|_| Err(Error::Encode("the encoder failed".into())));
     drop(bytes);
-    let copies = match made {
-        Ok(c) => c,
-        Err(e) => return Made::Done(Err(e)),
+    match made {
+        Ok(copies) => write_copies(blobs, &task.hash, &copies),
+        Err(e) => Made::Done(Err(e)),
+    }
+}
+
+/// A video's thumbnail ([`wanted_video`]), from its first key frame
+/// ([`crate::video::key_frame`]): only the container's header and that
+/// frame are read, never the whole video. A video whose frame cannot be
+/// found or whose codec is not decoded keeps its placeholder
+/// ([`Error::Unsupported`]).
+///
+/// Unlike a page, the bytes read are not checked against the video's hash
+/// (that would read it all): a video in the blob store never changes, and
+/// one still in a photo folder is indexed again when its file does.
+fn make_video(library: &Path, blobs: &BlobStore, limits: &Limits, task: &CopyTask) -> Made {
+    let place = &task.place;
+    let (path, base) = match (place.offset, &place.original) {
+        (Some(offset), Some((book, ext))) => (blobs.path(book, ext), offset),
+        (Some(offset), None) => {
+            let rel = Path::new(&place.book_path);
+            if !rel
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)))
+            {
+                return Made::Unreadable("unsafe path in catalogue".into());
+            }
+            (library.join(rel), offset)
+        }
+        (None, _) => (blobs.path(&task.hash, &place.format), 0),
     };
+    let file = match fs::File::open(&path) {
+        Ok(f) => f,
+        Err(e) => return Made::Unreadable(e.to_string()),
+    };
+    let Some(frame) = crate::video::key_frame(&file, base, place.length) else {
+        return Made::Done(Err(Error::Unsupported("this kind of video")));
+    };
+    if let Codec::Other(_) = frame.codec {
+        return Made::Done(Err(Error::Unsupported("this kind of video")));
+    }
+    // Within the video, and at most `MAX_FRAME` bytes: `key_frame` saw to it.
+    let mut bytes = vec![0; frame.length as usize];
+    if let Err(e) =
+        std::os::unix::fs::FileExt::read_exact_at(&file, &mut bytes, base + frame.offset)
+    {
+        return Made::Unreadable(e.to_string());
+    }
+    drop(file);
+    let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let pixels = crate::video_frame::decode(&frame, &bytes, limits)?;
+        let wanted = wanted_video(pixels.width, pixels.height);
+        from_pixels(pixels, &wanted, usize::MAX)
+    }))
+    .unwrap_or_else(|_| Err(Error::Decode("the video decoder failed".into())));
+    drop(bytes);
+    match made {
+        Ok(copies) => write_copies(blobs, &task.hash, &copies),
+        Err(e) => Made::Done(Err(e)),
+    }
+}
+
+/// Writes the blobs of `copies` of `hash`: what to record of them.
+fn write_copies(blobs: &BlobStore, hash: &blake3::Hash, copies: &[Copy]) -> Made {
     let mut rows = Vec::with_capacity(copies.len());
-    for c in &copies {
+    for c in copies {
         for (format, bytes) in c.files() {
-            if let Err(e) = write_blob(blobs, &task.hash, c, format, bytes) {
-                let path = blobs.copy_path(&task.hash, c.kind, c.width, format);
+            if let Err(e) = write_blob(blobs, hash, c, format, bytes) {
+                let path = blobs.copy_path(hash, c.kind, c.width, format);
                 return Made::Failed(ScanError::Io(path, e));
             }
         }

@@ -431,7 +431,8 @@ const META: &str = "CREATE TABLE IF NOT EXISTS meta (
 ) WITHOUT ROWID;";
 
 /// Schema 25 to 26: the videos of photo sets (M10), between their photos.
-/// Not pages: nothing is made of them, they are served as they are.
+/// Not pages: served as they are; only a thumbnail is made from a video's
+/// first key frame, kept in `copies` by its hash like a page's.
 const VIDEOS: &str = "CREATE TABLE IF NOT EXISTS videos (
     book_id  INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
     number   INTEGER NOT NULL,       -- 0-based, in the set's order
@@ -595,6 +596,10 @@ pub struct Video {
     pub file: Option<String>,
     pub duration_ms: Option<u64>,
     pub size: Option<Size>,
+    /// Its thumbnail, once the worker made one from its first key frame
+    /// (`copies`, by its hash): the copy's width and height, and the copies
+    /// version it was made with. Read with it, never stored with it.
+    pub thumb: Option<(u32, u32, i64)>,
 }
 
 /// A book's number and kind, as [`Catalog::book_numbers`] reads them.
@@ -733,11 +738,22 @@ fn video_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Video> {
         file: r.get(7)?,
         duration_ms: r.get::<_, Option<i64>>(8)?.map(|d| d as u64),
         size,
+        thumb: match (
+            r.get::<_, Option<u32>>(11)?,
+            r.get::<_, Option<u32>>(12)?,
+            r.get::<_, Option<i64>>(13)?,
+        ) {
+            (Some(width), Some(height), Some(version)) => Some((width, height, version)),
+            _ => None,
+        },
     })
 }
 
 const VIDEO_COLUMNS: &str =
-    "number, at, name, hash, format, length, offset, file, duration, width, height";
+    "number, at, name, hash, format, length, offset, file, duration, width, height,
+     (SELECT width FROM copies WHERE copies.hash = videos.hash AND kind = 'thumb'),
+     (SELECT height FROM copies WHERE copies.hash = videos.hash AND kind = 'thumb'),
+     (SELECT version FROM copy_pages WHERE copy_pages.hash = videos.hash)";
 
 fn original_from_row(
     r: &rusqlite::Row<'_>,
@@ -2732,7 +2748,8 @@ impl Catalog {
     /// library or the trash: `(own, made)`. `own`: hashes whose blob itself
     /// is needed (originals, EPUB chapters, pages read from the blob store
     /// rather than from inside their book's file). `made`: every page's
-    /// hash, whose variants (`<hash>.<width>.v<n>.<format>`) are needed.
+    /// hash, whose variants (`<hash>.<width>.v<n>.<format>`) are needed,
+    /// and every video's, for its thumbnail.
     pub fn used_hashes(&self) -> Result<(Hashes, Hashes), Error> {
         let set = |sql: &str| -> Result<Hashes, Error> {
             let mut stmt = self.conn.prepare(sql)?;
@@ -2753,7 +2770,7 @@ impl Catalog {
                  UNION SELECT original FROM kept_originals
                  UNION SELECT hash FROM kept_pages WHERE offset IS NULL OR file IS NOT NULL
                  UNION SELECT hash FROM convert_pages WHERE hash IS NOT NULL")?,
-            set("SELECT hash FROM pages")?,
+            set("SELECT hash FROM pages UNION SELECT hash FROM videos")?,
         ))
     }
 
@@ -2933,7 +2950,10 @@ impl Catalog {
     /// decoding it will take (`variants::run_job`).
     pub fn page_pixels(&self, hash: &blake3::Hash) -> Result<Option<u64>, Error> {
         self.conn
-            .prepare_cached("SELECT MAX(width * height) FROM pages WHERE hash = ?1")?
+            .prepare_cached(
+                "SELECT MAX(p) FROM (SELECT width * height AS p FROM pages WHERE hash = ?1
+                                     UNION ALL SELECT width * height FROM videos WHERE hash = ?1)",
+            )?
             .query_row([hash.as_bytes()], |r| r.get::<_, Option<i64>>(0))
             .map(|p| p.map(|p| p.max(0) as u64))
     }
