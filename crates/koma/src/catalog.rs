@@ -618,7 +618,9 @@ pub struct SeriesAbout {
 pub struct SeriesRow {
     pub series: Series,
     pub books: i64,
+    /// Its books' pages, and a photo set's videos among them.
     pub pages: i64,
+    pub videos: i64,
     /// Unix seconds: when its first book was first seen.
     pub added: i64,
     /// Unix seconds: when its newest book was first seen.
@@ -2038,6 +2040,36 @@ impl Catalog {
                     colour: r.get(2)?,
                 })
             })
+            .optional()?
+            .map_or_else(|| self.video_cover(book_id), |c| Ok(Some(c)))
+    }
+
+    /// The cover of a set of videos alone: its first video with a
+    /// thumbnail, shown by that thumbnail (never the video itself).
+    fn video_cover(&self, book_id: i64) -> Result<Option<Cover>, Error> {
+        use crate::copies::{CopyRef, Kind};
+        self.conn
+            .prepare_cached(
+                "SELECT v.hash, v.format, k.width, cp.version,
+                        (SELECT colour FROM cover_colours c WHERE c.hash = v.hash)
+                 FROM videos v
+                 JOIN copies k ON k.hash = v.hash AND k.kind = 'thumb'
+                 JOIN copy_pages cp ON cp.hash = v.hash
+                 WHERE v.book_id = ?1 AND NOT EXISTS (SELECT 1 FROM pages WHERE book_id = ?1)
+                 ORDER BY v.number LIMIT 1",
+            )?
+            .query_row([book_id], |r| {
+                Ok(Cover {
+                    hash: hash_from_row(r, 0)?,
+                    format: r.get(1)?,
+                    copy: Some(CopyRef::New {
+                        kind: Kind::Thumb,
+                        width: r.get(2)?,
+                        version: r.get(3)?,
+                    }),
+                    colour: r.get(4)?,
+                })
+            })
             .optional()
     }
 
@@ -2283,9 +2315,10 @@ impl Catalog {
             // natsort collation on each request.
             "WITH b AS MATERIALIZED (
                  SELECT series_id, COUNT(*) AS n, SUM(page_count) AS pages, MIN(added) AS added,
-                        MAX(added) AS latest
+                        MAX(added) AS latest,
+                        SUM((SELECT COUNT(*) FROM videos v WHERE v.book_id = books.id)) AS videos
                  FROM books WHERE gone IS NULL GROUP BY series_id)
-             SELECT s.id, s.path, s.name, b.n, b.pages, b.added, b.latest
+             SELECT s.id, s.path, s.name, b.n, b.pages, b.added, b.latest, b.videos
              FROM series s JOIN b ON b.series_id = s.id
              WHERE s.library = ?1 AND (?2 IS NULL OR s.collection = ?2)
              ORDER BY s.name COLLATE natsort, s.path COLLATE natsort",
@@ -2299,6 +2332,7 @@ impl Catalog {
                 },
                 books: r.get(3)?,
                 pages: r.get(4)?,
+                videos: r.get(7)?,
                 added: r.get(5)?,
                 latest: r.get(6)?,
                 authors: String::new(),
@@ -2721,6 +2755,24 @@ impl Catalog {
             }
         }
         Ok(out)
+    }
+
+    /// Up to `limit` videos standing as covers ([`Catalog::book_cover`]:
+    /// their set has no photos) whose colour is not taken yet: taken from
+    /// their thumbnail.
+    pub fn video_covers_lacking_colour(&self, limit: usize) -> Result<Vec<blake3::Hash>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT DISTINCT v.hash FROM books JOIN videos v ON v.book_id = books.id
+             WHERE books.gone IS NULL
+               AND v.number = (SELECT MIN(w.number) FROM videos w
+                               JOIN copies k ON k.hash = w.hash AND k.kind = 'thumb'
+                               WHERE w.book_id = books.id)
+               AND NOT EXISTS (SELECT 1 FROM pages WHERE pages.book_id = books.id)
+               AND NOT EXISTS (SELECT 1 FROM cover_colours c WHERE c.hash = v.hash)
+             LIMIT ?1",
+        )?;
+        stmt.query_map([limit as i64], |r| hash_from_row(r, 0))?
+            .collect()
     }
 
     /// Keeps a cover page's colour (`None`: it could not be taken; not

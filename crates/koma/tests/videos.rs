@@ -332,3 +332,48 @@ fn path_of(root: &Path, clip: &[u8]) -> PathBuf {
     fs::write(&path, clip).unwrap();
     path
 }
+
+/// A set of videos alone takes its cover from its first video with a
+/// thumbnail (the thumbnail, never the video), with that picture's colour,
+/// and is said to hold videos, not photos.
+#[test]
+fn a_set_of_videos_alone_has_its_first_thumbnail_as_cover() {
+    let root = temp_root("video-cover");
+    let data = root.join("data");
+    let lib = data.join("library");
+    let folder = lib.join("Cosplay/Mirelle/Starfall/Emberline");
+    fs::create_dir_all(&folder).unwrap();
+    // The first has no frame to show: the second stands as the cover.
+    fs::write(folder.join("01.mp4"), mp4(2_000, 640, 360, 9)).unwrap();
+    fs::write(folder.join("02.mkv"), include_bytes!("clips/hevc.mkv")).unwrap();
+    fs::write(folder.join("03.mp4"), include_bytes!("clips/h264.mp4")).unwrap();
+
+    let mut c = Catalog::open(&data.join("koma.db")).unwrap();
+    koma::scan::scan(&lib, &data, &mut c).unwrap();
+
+    let set = book(&c, "Emberline");
+    let v = c.videos_of(set).unwrap();
+    assert_eq!(v.len(), 3);
+    let cover = c.book_cover(set).unwrap().expect("a cover from a video");
+    assert_eq!(cover.hash, v[1].hash);
+    assert_eq!(
+        cover.copy,
+        Some(koma::copies::CopyRef::New {
+            kind: koma::copies::Kind::Thumb,
+            width: 96,
+            version: koma::copies::VERSION,
+        })
+    );
+    // Its colour, taken from the thumbnail: the clips' four colours mixed.
+    let colour = cover.colour.expect("the cover's colour");
+    assert!(colour.starts_with('#') && colour.len() == 7, "{colour}");
+
+    let row = c
+        .series_rows("Cosplay", None)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.series.name == "Starfall")
+        .unwrap();
+    assert_eq!((row.pages, row.videos), (3, 3));
+    let _ = fs::remove_dir_all(&root);
+}

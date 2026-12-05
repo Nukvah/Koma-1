@@ -63,7 +63,20 @@ pub fn fill(
     let limits = Limits::default();
     let mut done = 0;
     while !should_stop() {
-        let batch = catalog.covers_lacking_colour(64)?;
+        // Pages first; then the videos standing as covers of sets without
+        // photos, which have no place to read but their thumbnail.
+        let mut batch: Vec<_> = catalog
+            .covers_lacking_colour(64)?
+            .into_iter()
+            .map(|(h, p)| (h, Some(p)))
+            .collect();
+        if batch.is_empty() {
+            batch = catalog
+                .video_covers_lacking_colour(64)?
+                .into_iter()
+                .map(|h| (h, None))
+                .collect();
+        }
         if batch.is_empty() {
             break;
         }
@@ -81,20 +94,22 @@ pub fn fill(
                 .and_then(|(kind, width, _)| {
                     fs::read(blobs.copy_path_of(&hash, kind, width, version, "jpg")).ok()
                 });
-            let bytes = match thumb {
-                Some(b) => Ok(b),
-                None => {
-                    variants::read_page(library, blobs, &hash, &place).map_err(|e| e.to_string())
+            let bytes = match (thumb, &place) {
+                (Some(b), _) => Ok(b),
+                (None, Some(place)) => {
+                    variants::read_page(library, blobs, &hash, place).map_err(|e| e.to_string())
                 }
+                (None, None) => Err("the video's thumbnail is missing".to_owned()),
             };
             let colour =
                 bytes.and_then(|b| variants::decode(&b, &limits).map_err(|e| e.to_string()));
             match colour {
                 Ok(p) => catalog.set_cover_colour(&hash, Some(&of(&p)))?,
                 Err(e) => {
+                    let path = place.as_ref().map_or("a video", |p| p.book_path.as_str());
                     log::error(
                         "colour: no colour for a cover",
-                        &[("path", &place.book_path), ("error", &e)],
+                        &[("path", path), ("error", &e)],
                     );
                     catalog.set_cover_colour(&hash, None)?;
                 }

@@ -702,16 +702,7 @@ fn variant_name(v: &Volume) -> String {
 
 /// What a variant holds, in words: "52 photos · 1 video", "2 videos".
 fn holds(v: &Volume) -> String {
-    let photos = v.length - v.videos.0;
-    match (photos, v.videos.0) {
-        (p, 0) => plural(p, ("photo", "photos")),
-        (0, n) => plural(n, ("video", "videos")),
-        (p, n) => format!(
-            "{} · {}",
-            plural(p, ("photo", "photos")),
-            plural(n, ("video", "videos"))
-        ),
-    }
+    super::library::holds(v.length - v.videos.0, v.videos.0)
 }
 
 /// A video's tile (M10): its first key frame once the worker made its

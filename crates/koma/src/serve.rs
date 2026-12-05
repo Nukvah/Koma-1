@@ -633,7 +633,8 @@ fn shelf(
                 name: name.clone(),
                 sets: theirs.len() as i64,
                 variants: theirs.iter().map(|e| e.books).sum(),
-                photos: theirs.iter().map(|e| e.pages).sum(),
+                photos: theirs.iter().map(|e| e.pages - e.videos).sum(),
+                videos: theirs.iter().map(|e| e.videos).sum(),
                 covers,
                 latest: (theirs[0].name.clone(), theirs[0].books),
             });
@@ -808,6 +809,7 @@ fn entry_of(
         name: r.series.name,
         books: r.books,
         pages: r.pages,
+        videos: r.videos,
         added: r.added,
         authors: r.authors,
         genres: r.genres,
