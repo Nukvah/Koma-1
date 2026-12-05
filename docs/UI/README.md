@@ -34,6 +34,7 @@ The four directions considered for the library are kept for reference: `Main.htm
 | Reader | [Reader · thumbnails + settings sheet](reader/Settings.html) | 1440×900 |
 | Reader | [Reader · end of volume](reader/End.html) | 1440×900 |
 | Reader | [Reader · webtoon strip (phone)](reader/Strip.html) | 390×844 |
+| Reader | [Reader · fullscreen on phones and tablets (proposal, not built)](reader/Fullscreen.html) | 1440×1500 |
 | Reader | [EPUB · reading, bars shown](reader/Epub.html) | 1440×900 |
 | Reader | [EPUB · text settings](reader/EpubText.html) | 1440×900 |
 | Reader | [EPUB · phone, contents open](reader/EpubPhone.html) | 390×844 |

@@ -1,16 +1,24 @@
 // Koma-1: adding files (docs/UI/add: Drop, Sending). A drop is read in the
 // browser by name only, the server plans it, and the review shows where
-// each item goes; nothing is sent before "Add". Files go in 8 MB pieces
-// that pick up again after a dropped connection; folders of images are sent
-// image by image and packed on the server. Pause stops between pieces and
-// carries on where it stopped (the server keeps an upload a day). Then the
-// worker files the drop as one change, with Undo.
+// each item goes; nothing is sent before "Add". Another drop before "Add"
+// joins the first. Files go in pieces (8 MB, growing to 64 MB on a fast
+// connection) that pick up again after a dropped connection; folders of
+// images are sent in runs of images, many in one request, and packed on the
+// server. A few files go at once. Pause stops between pieces and carries on
+// where it stopped (the server keeps an upload a day). Then the worker files
+// the drop as one change, with Undo. In a cosplay library every archive
+// lands as a ZIP.
 
 const root = document.querySelector('[data-add]');
 const review = document.querySelector('[data-review]');
 if (root && review) {
   const ds = root.dataset;
   const CHUNK = 8 << 20;
+  const MAX_CHUNK = 64 << 20;
+  // Files sent at once, and the most a run of a pack's images holds.
+  const AT_ONCE = 3;
+  const RUN_BYTES = 16 << 20;
+  const RUN_FILES = 128;
   const META = /(^|\/)(metadata\.json|comicinfo\.xml)$/i;
   let files = [];
   let items = [];
@@ -65,7 +73,14 @@ if (root && review) {
     const n = j.pages.length - v;
     return [n ? n + (n === 1 ? ' image' : ' images') : '', v ? v + (v === 1 ? ' video' : ' videos') : ''].filter(Boolean).join(' · ');
   };
-  const landing = (j) => (std.checked && j.to) || j.name.replace(/\.(cb7|7z)$/i, '.cbz');
+  // The name a job lands with, as the server gives it (drops::landing_name).
+  const ARCHIVE = /\.(cbz|zip|cb7|7z|cbr|rar)$/i;
+  const cosplay = () => !!(plan && plan.cosplay);
+  const asDropped = (name) => (cosplay() ? name.replace(ARCHIVE, '.zip') : name.replace(/\.(cb7|7z)$/i, '.cbz'));
+  const landing = (j) => (std.checked && j.to) || asDropped(j.name);
+  // What the server makes of a dropped archive on the way in.
+  const becomes = (name) =>
+    cosplay() ? (ARCHIVE.test(name) && !/\.zip$/i.test(name) ? 'ZIP' : '') : /\.(cb7|7z)$/i.test(name) ? 'CBZ' : '';
   const steps = (n) => {
     const nav = document.querySelector('.fl-steps');
     if (!nav) return;
@@ -89,7 +104,12 @@ if (root && review) {
 
   // ---- reading the drop
 
+  // A file dropped twice (the same path, size and time) is taken once.
+  let seen = new Set();
   const add = (f, path) => {
+    const key = path + '\0' + f.size + '\0' + f.lastModified;
+    if (seen.has(key)) return;
+    seen.add(key);
     files.push(f);
     items.push({ path, size: f.size });
   };
@@ -105,9 +125,14 @@ if (root && review) {
       }
     }
   };
+  // Rows unticked in the review, by what was dropped: kept when a new drop
+  // joins the list.
+  let off = new Set();
   const start = () => {
     files = [];
     items = [];
+    seen = new Set();
+    off = new Set();
     plan = null;
     review.textContent = '';
     bar();
@@ -126,7 +151,7 @@ if (root && review) {
     e.preventDefault();
     root.classList.remove('over');
     if (sending) return;
-    start();
+    if (!items.length) start();
     const entries = [...e.dataTransfer.items]
       .map((i) => i.webkitGetAsEntry && i.webkitGetAsEntry())
       .filter(Boolean);
@@ -136,7 +161,8 @@ if (root && review) {
   });
   for (const input of root.querySelectorAll('input[type=file]')) {
     input.addEventListener('change', () => {
-      start();
+      if (sending) return;
+      if (!items.length) start();
       for (const f of input.files) add(f, f.webkitRelativePath || f.name);
       input.value = '';
       ask();
@@ -145,8 +171,11 @@ if (root && review) {
 
   // ---- the review
 
+  // Each drop asks again for the whole list; only the latest answer shows.
+  let asked = 0;
   async function ask() {
     if (!items.length) return;
+    const mine = ++asked;
     const meta = {};
     for (let i = 0; i < items.length; i++) {
       if (META.test(items[i].path) && files[i].size < 1 << 20) meta[i] = await files[i].text();
@@ -155,7 +184,9 @@ if (root && review) {
     if (ds.series) body.series = +ds.series;
     if (ds.collection) body.collection = ds.collection;
     const r = await api('POST', '/up/plan', JSON.stringify(body));
+    if (mine !== asked || sending) return;
     if (!r.ok) {
+      review.querySelector('.note.danger')?.remove();
       review.append(
         el('div', { class: 'note danger', role: 'alert' }, el('span', { class: 'grow', text: 'The drop could not be planned: ' + (r.j.error || r.status) })),
       );
@@ -172,7 +203,10 @@ if (root && review) {
     return parts.length ? parts.join(' / ') + ' /' : ds.to + ' /';
   };
 
+  let painters = [];
+  std.addEventListener('change', () => painters.forEach((p) => p()));
   function show() {
+    painters = [];
     steps(1);
     root.querySelector('[data-drop-title]').textContent = 'Drop more files or folders here';
     review.textContent = '';
@@ -200,14 +234,15 @@ if (root && review) {
         name.textContent = landing(j);
       };
       paint();
-      std.addEventListener('change', paint);
-      const converts = !pack && /\.(cb7|7z)$/i.test(first);
+      painters.push(paint);
+      const converts = !pack && becomes(first);
       const badge = pack
         ? el('span', { class: 'fl-badge info', text: 'Packed from ' + holds(j) })
         : converts
-          ? el('span', { class: 'fl-badge info', text: 'Becomes CBZ' })
+          ? el('span', { class: 'fl-badge info', text: 'Becomes ' + converts })
           : el('span', { class: 'fl-badge ok', text: 'Ready' });
-      j.on = el('input', { type: 'checkbox', checked: true, 'aria-label': 'Add ' + dropped });
+      const key = pack ? 'p:' + first : 'f:' + first;
+      j.on = el('input', { type: 'checkbox', checked: !off.has(key), 'aria-label': 'Add ' + dropped });
       j.row = el(
         'div',
         { class: 'fl-dropped' },
@@ -222,7 +257,12 @@ if (root && review) {
         ),
         badge,
       );
-      j.on.addEventListener('change', () => j.row.classList.toggle('off', !j.on.checked));
+      j.row.classList.toggle('off', !j.on.checked);
+      j.on.addEventListener('change', () => {
+        j.row.classList.toggle('off', !j.on.checked);
+        if (j.on.checked) off.delete(key);
+        else off.add(key);
+      });
       list.append(j.row);
     }
     for (const r of plan.refused) {
@@ -318,11 +358,12 @@ if (root && review) {
           ? 'under a minute left'
           : 'about ' + Math.round(left / 60) + ' min left'
         : 'starting';
-    detail.textContent = size(sent) + ' of ' + size(total) + ' · ' + when + ' · in 8 MB pieces that pick up again after a dropped connection';
+    const speed = rate > 0 && !paused ? ' · ' + size(rate) + '/s' : '';
+    detail.textContent = size(sent) + ' of ' + size(total) + speed + ' · ' + when + ' · in pieces that pick up again after a dropped connection';
   };
   const rowFor = (j) => {
     const r = {
-      state: el('span', { class: 'dim', text: 'Waiting' + (/\.(cb7|7z)$/i.test(j.name) ? ' · becomes CBZ on the server' : '') }),
+      state: el('span', { class: 'dim', text: 'Waiting' + (j.kind !== 'pack' && becomes(j.name) ? ' · becomes ' + becomes(j.name) + ' on the server' : '') }),
       meter: el('span', { class: 'bar', style: '--p:0' }),
       pc: el('span', { class: 'pc', text: '0%' }),
       warn: el('span', { class: 'warnline' }),
@@ -344,11 +385,18 @@ if (root && review) {
     if (!r.ok) throw new Error(r.j.error || 'refused');
     const id = r.j.id;
     let at = 0;
+    let piece = CHUNK;
     while (at < f.size) {
       await waitWhilePaused();
       if (stop) throw new Error('cancelled');
-      const end = Math.min(at + CHUNK, f.size);
+      const end = Math.min(at + piece, f.size);
+      const t0 = Date.now();
       const p = await retry(() => api('PATCH', '/up/' + id + '?offset=' + at, f.slice(at, end)), row);
+      // A piece that went quickly: a bigger one next (fewer round trips);
+      // a slow one: smaller (a dropped connection costs less).
+      const took = Date.now() - t0;
+      if (p.j.received === end && took < 2000) piece = Math.min(piece * 2, MAX_CHUNK);
+      else if (took > 10000) piece = Math.max(piece / 2, CHUNK);
       if (p.j.received === undefined) throw new Error(p.j.error || 'refused');
       if (row.dropped) {
         row.warn.textContent = 'The connection dropped; carried on from ' + size(p.j.received);
@@ -368,16 +416,33 @@ if (root && review) {
     const id = r.j.id;
     const all = [...j.pages, ...j.extras];
     let k = 0;
-    for (const i of all) {
+    for (let x = 0; x < all.length; ) {
       await waitWhilePaused();
       if (stop) throw new Error('cancelled');
-      const f = files[i];
-      const name = base(items[i].path);
+      const f = files[all[x]];
+      const name = base(items[all[x]].path);
       const to = '/up/' + id + '/m?name=' + encodeURIComponent(name);
       if (f.size <= CHUNK) {
-        const p = await retry(() => api('PUT', to, f), row);
-        if (!p.ok && p.status !== 409) throw new Error(name + ': ' + (p.j.error || 'refused'));
-        sent += f.size;
+        // A run of small ones, back to back in one request: the server
+        // reads past any it has already, so a run can be sent again whole.
+        const run = [];
+        let bytes = 0;
+        while (x < all.length && run.length < RUN_FILES) {
+          const g = files[all[x]];
+          if (g.size > CHUNK || (run.length && bytes + g.size > RUN_BYTES)) break;
+          run.push(all[x]);
+          bytes += g.size;
+          x++;
+        }
+        const q = run.map((i) => 'name=' + encodeURIComponent(base(items[i].path)) + '&len=' + files[i].size).join('&');
+        const body = new Blob(run.map((i) => files[i]));
+        const p = await retry(() => api('PUT', '/up/' + id + '/m?' + q, body), row);
+        if (!p.ok) throw new Error((run.length === 1 ? name + ': ' : '') + (p.j.error || 'refused'));
+        sent += bytes;
+        k += run.length;
+        row.set(k, all.length, 'Packing on the server · ' + Math.min(k, j.pages.length) + ' of ' + j.pages.length);
+        overall();
+        continue;
       } else {
         // A big one (a video) goes in pieces, each at the offset the server
         // has, so a dropped connection costs a piece and the bar moves.
@@ -402,6 +467,7 @@ if (root && review) {
           overall();
         }
       }
+      x++;
       k++;
       row.set(k, all.length, 'Packing on the server · ' + Math.min(k, j.pages.length) + ' of ' + j.pages.length);
       overall();
@@ -461,19 +527,26 @@ if (root && review) {
     const done = [];
     const failed = [];
     let cancelled = 0;
-    for (const [k, j] of jobs.entries()) {
-      const row = rows[k];
+    // A few at once: one file's round trips overlap another's bytes.
+    let next = 0;
+    const lane = async () => {
+      while (next < jobs.length) {
+        const k = next++;
+        await one(jobs[k], rows[k]);
+      }
+    };
+    const one = async (j, row) => {
       if (stop) {
         cancelled++;
         row.set(0, 1, 'Cancelled');
-        continue;
+        return;
       }
       try {
         const id = j.kind === 'pack' ? await sendPack(j, row) : await sendFile(j, row);
         const d = await retry(() => api('POST', '/up/' + id + '/done'), row);
         if (!d.ok) throw new Error(d.j.error || 'refused');
         row.set(1, 1, j.kind === 'pack' ? 'Packed on the server · ' + holds(j) : 'Sent');
-        done.push({ upload: id, path: j.path, name: landing(j) });
+        done.push({ upload: id, path: j.path, name: landing(j), job: j });
       } catch (e) {
         if (stop) {
           cancelled++;
@@ -484,7 +557,12 @@ if (root && review) {
           row.state.textContent = 'Not sent: ' + e.message;
         }
       }
-    }
+    };
+    await Promise.all(Array.from({ length: Math.min(AT_ONCE, jobs.length) }, lane));
+    // Filed in the order of the review, whichever arrived first.
+    const order = new Map(jobs.map((j, k) => [j, k]));
+    done.sort((a, b) => order.get(a.job) - order.get(b.job));
+    for (const d of done) delete d.job;
     for (const r of plan.refused) failed.push({ name: items[r.file].path, why: r.why, refused: true });
     detail.textContent = 'Handing it to the worker…';
     const c = await api(
@@ -498,6 +576,12 @@ if (root && review) {
   }
 
   function finished(c, n) {
+    // What was sent is done: the next drop starts a new list.
+    files = [];
+    items = [];
+    seen = new Set();
+    off = new Set();
+    plan = null;
     review.textContent = '';
     root.hidden = false;
     steps(0);

@@ -8,6 +8,7 @@
 //! | `GET /up/{id}` | where it got to: `{received, size, done, members}` |
 //! | `PATCH /up/{id}?offset=<n>` | a file's next bytes, from `offset` (409 and `{received}` if not where the server is) |
 //! | `PUT /up/{id}/m?name=<name>` | one image (or metadata file) of a pack |
+//! | `PUT /up/{id}/m?name=<a>&len=<n>&name=<b>&len=<m>…` | a run of them, back to back in one body |
 //! | `POST /up/{id}/done` | all of it is there |
 //! | `DELETE /up/{id}` | cancels it |
 //!
@@ -308,6 +309,9 @@ async fn write<T: Send + 'static>(
     .unwrap_or_else(|_| Err(Error::Io(io::Error::other("task failed"))))
 }
 
+/// The most members one request may carry.
+const MAX_RUN: usize = 256;
+
 /// `PATCH /up/{id}?offset=<n>`: a file's next bytes.
 pub async fn append(
     State(state): State<AppState>,
@@ -355,11 +359,22 @@ pub async fn member(
     RawQuery(q): RawQuery,
     body: Body,
 ) -> Result<Response, Failure> {
-    let Some(name) = crate::curate::query_all(q.as_deref(), "name")
-        .into_iter()
-        .next()
-    else {
+    let names = crate::curate::query_all(q.as_deref(), "name");
+    let lens = crate::curate::query_all(q.as_deref(), "len");
+    let Some(name) = names.first().cloned() else {
         return Ok(refused("name missing"));
+    };
+    // A run of members in one body: `name` and `len` for each, in order.
+    let run: Option<Vec<(String, u64)>> = if lens.is_empty() {
+        None
+    } else {
+        let lens: Option<Vec<u64>> = lens.iter().map(|l| l.parse().ok()).collect();
+        match lens {
+            Some(l) if l.len() == names.len() && l.len() <= MAX_RUN => {
+                Some(names.into_iter().zip(l).collect())
+            }
+            _ => return Ok(refused("a name and a length for each member")),
+        }
     };
     let num = |k: &str| {
         crate::curate::query_all(q.as_deref(), k)
@@ -373,6 +388,10 @@ pub async fn member(
     let got = write(&state, &key, move |s| {
         let mut u = s.get(&id, owner)?;
         let mut reader = reader;
+        if let Some(run) = run {
+            let n = s.add_members(&mut u, &run, &mut reader)?;
+            return Ok(json!({ "members": n }));
+        }
         match piece {
             None => {
                 let n = s.add_member(&mut u, &name, &mut reader)?;
@@ -594,6 +613,7 @@ pub async fn commit(
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    let cosplay = lib.kind == LibraryKind::Cosplay;
     let mut out = Vec::new();
     for j in &jobs {
         let s = |k: &str| {
@@ -603,6 +623,12 @@ pub async fn commit(
                 .to_owned()
         };
         let (id, path, name) = (s("upload"), s("path"), s("name"));
+        // A cosplay library keeps its sets as ZIPs: an archive lands as one.
+        let name = if cosplay {
+            crate::drops::as_zip(&name)
+        } else {
+            name
+        };
         let in_library = if lib.folder.is_empty() {
             crate::libraries::library_of(&format!("{path}/x")).is_empty()
         } else {
@@ -624,6 +650,7 @@ pub async fn commit(
     let n = out.len();
     let payload = json!({
         "library": lib.folder,
+        "cosplay": cosplay,
         "batch": v.get("batch").cloned().unwrap_or(Value::Null),
         "jobs": out,
         "failed": v.get("failed").cloned().unwrap_or(json!([])),
@@ -721,6 +748,10 @@ pub async fn add_page(
     };
     let Some(lib) = lib else {
         if mine.is_empty() {
+            // Nowhere to add to yet: a library first.
+            if me.role >= crate::accounts::Role::User {
+                return Ok(crate::auth::see_other("/libraries/new"));
+            }
             return Err(crate::curate::refuse(&me));
         }
         let choices: Vec<Place> = mine

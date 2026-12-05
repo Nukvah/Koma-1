@@ -348,6 +348,45 @@ impl Staging {
         name: &str,
         body: &mut dyn Read,
     ) -> Result<usize, Error> {
+        self.add_member_of(u, name, body, None)
+    }
+
+    /// Adds several members to a pack from one body that holds them back to
+    /// back, each `(name, length)` in order: one request for a run of small
+    /// photos instead of one each. A member the pack has already (sent by
+    /// an earlier try cut off part-way) is read past, so the same run can
+    /// be sent again. Returns the pack's member count.
+    pub fn add_members(
+        &self,
+        u: &mut Upload,
+        list: &[(String, u64)],
+        body: &mut dyn Read,
+    ) -> Result<usize, Error> {
+        for (name, len) in list {
+            let mut part = (&mut *body).take(*len);
+            match self.may_add(u, name) {
+                Err(Error::Duplicate) => {
+                    let got = io::copy(&mut part, &mut io::sink()).map_err(|_| Error::Cut(0))?;
+                    if got != *len {
+                        return Err(Error::Cut(0));
+                    }
+                }
+                Err(e) => return Err(e),
+                Ok(_) => {
+                    self.add_member_of(u, name, &mut part, Some(*len))?;
+                }
+            }
+        }
+        Ok(u.members.len())
+    }
+
+    fn add_member_of(
+        &self,
+        u: &mut Upload,
+        name: &str,
+        body: &mut dyn Read,
+        expect: Option<u64>,
+    ) -> Result<usize, Error> {
         let name = self.may_add(u, name)?;
         // The member first goes to its own file: its size and CRC must be in
         // the local header before its bytes.
@@ -376,6 +415,11 @@ impl Staging {
                 crc.update(&buf[..n]);
                 out.write_all(&buf[..n])?;
             }
+        }
+        if expect.is_some_and(|e| e != size) {
+            // The body ended before this member did: not taken.
+            let _ = fs::remove_file(&page);
+            return Err(Error::Cut(size));
         }
         u.pending = None;
         self.take_page(u, name, crc.finish(), size)
@@ -799,6 +843,40 @@ mod tests {
         let names: Vec<&str> = index.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["001.jpg", "002.jpg", "metadata.json"]);
         assert!(index.iter().all(|e| e.method == zip::Method::Stored));
+    }
+
+    #[test]
+    fn a_run_of_members_goes_in_one_body_and_can_be_sent_again() {
+        let s = staging("run");
+        let mut u = s
+            .create(1, "cosplay", Kind::Pack, "Mirelle - Starfall.zip", 0, "")
+            .unwrap();
+        let run = |names: &[(&str, u64)]| -> Vec<(String, u64)> {
+            names.iter().map(|(n, l)| ((*n).to_owned(), *l)).collect()
+        };
+        let all = run(&[("001.jpg", 3), ("002.jpg", 4), ("003.jpg", 2)]);
+        // Cut off in the second member: the first stays, the second does not.
+        assert!(matches!(
+            s.add_members(&mut u, &all, &mut Breaks(b"onetwo!xy", 5)),
+            Err(Error::Cut(_))
+        ));
+        assert_eq!(u.members.len(), 1);
+        // The body ends early: what is short is not taken.
+        assert!(matches!(
+            s.add_members(&mut u, &all, &mut &b"onetwo!x"[..]),
+            Err(Error::Cut(_))
+        ));
+        assert_eq!(u.members.len(), 2);
+        // Sent again whole: what is there is read past.
+        assert_eq!(
+            s.add_members(&mut u, &all, &mut &b"onetwo!xy"[..]).unwrap(),
+            3
+        );
+        s.finish(&mut u).unwrap();
+        let index = zip::read_file_index(&s.bytes_of(&u), &zip::Limits::default()).unwrap();
+        let names: Vec<&str> = index.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["001.jpg", "002.jpg", "003.jpg"]);
+        assert_eq!(index[1].uncompressed_size, 4);
     }
 
     #[test]

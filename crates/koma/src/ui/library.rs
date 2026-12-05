@@ -1609,12 +1609,16 @@ pub fn no_library(me: &Viewer) -> String {
             icon: Icon::Library,
             title: "Nothing here yet",
             text: html! {
-                "Books come in by upload, or by an import of a folder on the server ("
-                code { "koma import" } "). Each top-level folder of the library is a library: manga, comics…"
+                @if me.role != crate::accounts::Role::Guest {
+                    "Books go into a library: make one first (manga, comics, books or cosplay), then add files to it, by upload or by an import of a folder on the server ("
+                    code { "koma import" } ")."
+                } @else {
+                    "There is no library you can read yet: the admin shares one with you."
+                }
             },
             next: html! {
                 @if me.role != crate::accounts::Role::Guest {
-                    a class="btn primary" href="/add" { "Add files" }
+                    a class="btn primary" href="/libraries/new" { (icon(Icon::Plus)) "Make a library" }
                 }
             },
         }),

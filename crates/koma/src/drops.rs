@@ -854,22 +854,44 @@ pub struct Known {
     pub books: usize,
 }
 
-/// The extension a file lands with: CB7 and 7z become CBZ.
-fn landing_extension(name: &str) -> String {
+/// The archives a cosplay library keeps as ZIPs.
+const COSPLAY_ZIPS: [&str; 6] = ["cbz", "zip", "cb7", "7z", "cbr", "rar"];
+
+/// The extension a file lands with: CB7 and 7z become CBZ; in a cosplay
+/// library every archive becomes a ZIP.
+fn landing_extension(name: &str, cosplay: bool) -> String {
     let ext = extension(name).unwrap_or("cbz").to_lowercase();
-    if ext == "cb7" || ext == "7z" {
+    if cosplay && COSPLAY_ZIPS.contains(&ext.as_str()) {
+        "zip".to_owned()
+    } else if ext == "cb7" || ext == "7z" {
         "cbz".to_owned()
     } else {
         ext
     }
 }
 
+/// A name in a cosplay library: an archive's extension becomes `.zip`,
+/// anything else (a video) stays as it is.
+pub fn as_zip(name: &str) -> String {
+    match extension(name) {
+        Some(e) if COSPLAY_ZIPS.iter().any(|x| x.eq_ignore_ascii_case(e)) => {
+            format!("{}.zip", stem_of(name))
+        }
+        _ => name.to_owned(),
+    }
+}
+
 impl Job {
-    /// The name it lands with: the standard one, or as dropped (CB7 as CBZ).
+    /// The name it lands with: the standard one, or as dropped (CB7 as
+    /// CBZ; in a cosplay library, every archive as a ZIP).
     pub fn landing_name(&self, standard: bool) -> String {
         match (&self.to, standard) {
             (Some(to), true) => to.clone(),
-            _ => format!("{}.{}", stem_of(&self.name), landing_extension(&self.name)),
+            _ => format!(
+                "{}.{}",
+                stem_of(&self.name),
+                landing_extension(&self.name, self.set.is_some())
+            ),
         }
     }
 }
@@ -934,7 +956,7 @@ fn cosplay_standard(j: &mut Job, k: &Known) {
     j.to = Some(format!(
         "{}.{}",
         safe_name(&name),
-        landing_extension(&j.name)
+        landing_extension(&j.name, true)
     ));
 }
 
@@ -1053,7 +1075,7 @@ fn comics_standard(plan: &mut Plan, drop: &Drop, place: &Place, members: &[usize
         j.to = Some(format!(
             "{}.{}",
             safe_name(&name),
-            landing_extension(&j.name)
+            landing_extension(&j.name, false)
         ));
     }
     // Two files that would get one name keep theirs.
@@ -1208,5 +1230,17 @@ mod tests {
         assert_eq!(sort_of("notes.txt"), Sort::Other);
         assert!(is_junk("__MACOSX/x/._001.jpg"));
         assert!(is_junk("a/Thumbs.db"));
+    }
+
+    #[test]
+    fn cosplay_archives_land_as_zips() {
+        assert_eq!(as_zip("Mirelle - Starfall.cbz"), "Mirelle - Starfall.zip");
+        assert_eq!(as_zip("Mirelle - Starfall.CBR"), "Mirelle - Starfall.zip");
+        assert_eq!(as_zip("Mirelle - Starfall.7z"), "Mirelle - Starfall.zip");
+        assert_eq!(as_zip("clip.mp4"), "clip.mp4");
+        assert_eq!(landing_extension("a.cbz", true), "zip");
+        assert_eq!(landing_extension("a.cbz", false), "cbz");
+        assert_eq!(landing_extension("a.cb7", false), "cbz");
+        assert_eq!(landing_extension("a.mp4", true), "mp4");
     }
 }
