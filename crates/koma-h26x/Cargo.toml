@@ -1,0 +1,28 @@
+[package]
+name = "koma-h26x"
+version = "0.1.2"
+description = "One H.264 or HEVC key frame decoded for Koma-1: threers' decoders, vendored"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+# The decoders (src/decode, src/h264, src/hevc, src/bitstream.rs) are
+# threers-codec 0.1.2's, under its MIT licence (LICENSE-threers), vendored
+# with as few changes as possible (docs/video-thumbnails.md); src/lib.rs
+# and the module files are Koma-1's.
+license = "MIT"
+
+[features]
+# threers' own feature gate around its decoders, kept so that its files
+# stay as they were.
+default = ["decode"]
+decode = []
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+# threers' own style, left as it is.
+too_many_arguments = "allow"
+needless_range_loop = "allow"

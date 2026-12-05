@@ -37,6 +37,8 @@ koma-avif = { path = "../koma-avif" }
 # Video thumbnails: one AV1 frame, through rav1d on one thread (in the
 # sandbox's child), in koma-av1.
 koma-av1 = { path = "../koma-av1" }
+# H.264 and HEVC key frames: threers' decoders, vendored (pure Rust, MIT).
+koma-h26x = { path = "../koma-h26x" }
 # AVIF pages decoded through rav1d (a Rust port of dav1d, its x86_64
 # assembly built with nasm); avif-parse reads a page's size first.
 avif-decode = { version = "3.0.0", default-features = false }

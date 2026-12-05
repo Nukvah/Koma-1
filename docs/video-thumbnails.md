@@ -15,7 +15,7 @@ before deciding, and what stays a placeholder.
 | 3 | The worker makes a video's thumbnail with the page copies' job (`copies::make_video`), kept by the video's hash in `copies` / `copy_pages`; served at the copies' URLs; kept by the blob sweep | done |
 | 4 | Shown: the set's tile (`ui::series::video_tile`), the reader's `poster`, its thumbnails and scrubber preview | done |
 | 5 | The decode in the sandbox (`koma decode video-frame`, `video_frame::in_sandbox`): the child finds the frame again, decodes, turns and brings it down to the thumbnail's size, and sends a PNG. A frame with any byte changed is a picture or an error, never the worker's end (tests/videos.rs). A 4K 10-bit frame: 0.23 s, 62 MiB in the child (optimised build) | done |
-| 6 | H.264 and HEVC: threers' decoders vendored (`crates/koma-h26x`), in the sandbox. Videos already given up as unsupported must then be tried again (their `copy_pages` rows with an `UNSUPPORTED` error deleted, or `copies::VERSION` raised) | to do |
+| 6 | H.264 and HEVC: threers' decoders vendored (`crates/koma-h26x`, safe Rust, no threads), run in the sandbox like AV1 (unspecified colours as players take them: BT.709 from 720 lines up). Videos left as unsupported before are tried again (`VIDEOS_NEEDING` matches their error). A 4K frame, H.264 8-bit or HEVC 10-bit: about 2 s, under 80 MiB with the child | done |
 | 7 | A frame from about 10 % in instead of the first | later |
 
 Test clips: `crates/koma/tests/clips/`, a few KB each, made with ffmpeg
@@ -132,7 +132,7 @@ Not tried: arm64, and the musl build in the Dockerfile.
 
 ## Picking it up: where the code is
 
-For whoever builds this. Steps 1 to 4 are done (see Progress); the decision above
+For whoever builds this. Steps 1 to 6 are done (see Progress); the decision above
 (threers' H.264 and HEVC vendored, AV1 through rav1d, no VP8/VP9, MOV a
 placeholder) is the plan to follow.
 
@@ -172,9 +172,10 @@ placeholder) is the plan to follow.
   `variants::url(hash, width, format)` when the copy exists and keep the
   placeholder otherwise. No new screen: the tile's design is in
   `docs/UI/video/`.
-- **Toolchain.** threers needed Rust 1.99; the workspace is on 1.98
-  (`rust-version` in `Cargo.toml`, `FROM rust:1.98-alpine` in the
-  Dockerfile). Raise both together if the vendored code needs it.
+- **Toolchain.** threers asks for Rust 1.99; the part vendored builds on
+  the workspace's 1.98 (`rust-version` in `Cargo.toml`, `FROM
+  rust:1.98-alpine` in the Dockerfile). Raise both together if a later
+  version of it needs more.
 - **Checks to pass.** `cargo test -p koma`, clippy, `cargo deny check`, the
   image budgets (`budgets.toml`: image 40 MiB, idle RAM 64 MiB), and a
   test with made-up clips (generate them in the test with an encoder crate,

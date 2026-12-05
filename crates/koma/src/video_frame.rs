@@ -4,9 +4,9 @@
 //!
 //! - AV1 goes through rav1d on one thread ([`koma_av1`]), from the frame's
 //!   OBUs after the track's sequence header.
-//! - H.264 and HEVC wait for their decoders (vendored from threers):
-//!   [`Error::Unsupported`] until then, so such a video keeps its
-//!   placeholder and is not counted as a failure.
+//! - H.264 and HEVC go through threers' decoders, vendored
+//!   ([`koma_h26x`]), from the track's parameter sets (`avcC`, `hvcC`) and
+//!   the frame's NAL units.
 //! - Anything else (VP8, VP9...) is [`Error::Unsupported`] for good.
 //!
 //! Decoders of video are hostile-input code, and rav1d's C-style API
@@ -25,10 +25,72 @@ use crate::video::{Codec, KeyFrame};
 /// Whether frames of `codec` are decoded.
 pub fn decodes(codec: &Codec) -> Result<(), Error> {
     match codec {
-        Codec::Av1 => Ok(()),
-        Codec::H264 => Err(Error::Unsupported("H.264 video")),
-        Codec::Hevc => Err(Error::Unsupported("HEVC video")),
+        Codec::Av1 | Codec::H264 | Codec::Hevc => Ok(()),
         Codec::Other(_) => Err(Error::Unsupported("this kind of video")),
+    }
+}
+
+/// A decoded picture's planes, one sample a `u16` whatever the depth, each
+/// plane its own width a row, no padding: what every decoder gives.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Yuv {
+    pub width: u32,
+    pub height: u32,
+    /// Bits a sample: 8 to 12.
+    pub depth: u8,
+    /// How much the chroma planes are subsampled, horizontally and
+    /// vertically (1: halved); `None` without chroma.
+    pub chroma: Option<(u8, u8)>,
+    /// Y, then U and V (empty without chroma).
+    pub planes: [Vec<u16>; 3],
+    /// The planes' widths and heights.
+    pub sizes: [(u32, u32); 3],
+    /// Matrix coefficients (ITU-T H.273; 2: unspecified), and whether
+    /// samples use the full range.
+    pub matrix: u8,
+    pub full_range: bool,
+}
+
+impl From<koma_av1::Yuv> for Yuv {
+    fn from(y: koma_av1::Yuv) -> Self {
+        Yuv {
+            width: y.width,
+            height: y.height,
+            depth: y.depth,
+            chroma: y.chroma,
+            planes: y.planes,
+            sizes: y.sizes,
+            matrix: y.matrix,
+            full_range: y.full_range,
+        }
+    }
+}
+
+impl From<koma_h26x::DecodedFrame> for Yuv {
+    fn from(f: koma_h26x::DecodedFrame) -> Self {
+        use koma_h26x::ChromaFormat;
+        let chroma = match f.chroma {
+            ChromaFormat::Monochrome => None,
+            ChromaFormat::Yuv420 => Some((1, 1)),
+            ChromaFormat::Yuv422 => Some((1, 0)),
+            ChromaFormat::Yuv444 => Some((0, 0)),
+            ChromaFormat::Yuv440 => Some((0, 1)),
+        };
+        let (cw, ch) = f.chroma_size();
+        Yuv {
+            width: f.width,
+            height: f.height,
+            depth: f.bit_depth,
+            chroma,
+            planes: [f.y, f.u, f.v],
+            sizes: [(f.width, f.height), (cw, ch), (cw, ch)],
+            matrix: f
+                .color
+                .vui_matrix
+                .and_then(|m| u8::try_from(m).ok())
+                .unwrap_or(2),
+            full_range: f.color.full_range,
+        }
     }
 }
 
@@ -36,7 +98,27 @@ pub fn decodes(codec: &Codec) -> Result<(), Error> {
 /// shown ([`KeyFrame::turn`]). In-process: only the sandbox's child calls
 /// it outside tests.
 pub fn decode(frame: &KeyFrame, bytes: &[u8], limits: &Limits) -> Result<Pixels, Error> {
-    decodes(&frame.codec)?;
+    let yuv = match frame.codec {
+        Codec::Av1 => decode_av1(frame, bytes, limits)?,
+        Codec::H264 | Codec::Hevc => {
+            let decoded = if frame.codec == Codec::H264 {
+                koma_h26x::decode_h264(&frame.config, bytes)
+            } else {
+                koma_h26x::decode_hevc(&frame.config, bytes)
+            }
+            .map_err(|e| Error::Decode(format!("{} frame: {e}", frame.codec.name())))?;
+            if u64::from(decoded.width) * u64::from(decoded.height) > limits.max_pixels {
+                return Err(Error::Limit("too many pixels"));
+            }
+            Yuv::from(decoded)
+        }
+        Codec::Other(_) => return Err(Error::Unsupported("this kind of video")),
+    };
+    Ok(turned(to_rgb(&yuv)?, frame.turn))
+}
+
+/// An AV1 key frame's planes.
+fn decode_av1(frame: &KeyFrame, bytes: &[u8], limits: &Limits) -> Result<Yuv, Error> {
     let obus = av1_obus(&frame.config, bytes)?;
     // Its size from the sequence header, before anything is decoded.
     let header = avif_parse::AV1Metadata::parse_av1_bitstream(&obus)
@@ -49,7 +131,7 @@ pub fn decode(frame: &KeyFrame, bytes: &[u8], limits: &Limits) -> Result<Pixels,
         koma_av1::Error::TooBig => Error::Limit("too many pixels"),
         e => Error::Decode(format!("AV1 frame: {e}")),
     })?;
-    Ok(turned(to_rgb(&yuv)?, frame.turn))
+    Ok(yuv.into())
 }
 
 /// Limits of the sandbox's child for one frame: a 4K frame decodes in
@@ -121,10 +203,10 @@ fn png_of(p: &Pixels) -> Result<Vec<u8>, String> {
 
 /// A decoded picture in 8-bit RGB (gray without chroma), by its matrix
 /// coefficients (ITU-T H.273: BT.709, BT.601 and its kin, BT.2020,
-/// SMPTE 240, FCC, identity; unspecified as BT.601, as players take
-/// standard-definition video) and range. Chroma is taken from its nearest
+/// SMPTE 240, FCC, identity; unspecified as players take it, BT.709 from
+/// 720 lines up and BT.601 below) and range. Chroma is taken from its nearest
 /// sample: a thumbnail is brought down far below it.
-pub fn to_rgb(yuv: &koma_av1::Yuv) -> Result<Pixels, Error> {
+pub fn to_rgb(yuv: &Yuv) -> Result<Pixels, Error> {
     let (w, h) = (yuv.width as usize, yuv.height as usize);
     let bad = || Error::Decode("a picture whose planes do not fit its size".into());
     if yuv.planes[0].len() != w * h || !(8..=12).contains(&yuv.depth) {
@@ -166,6 +248,7 @@ pub fn to_rgb(yuv: &koma_av1::Yuv) -> Result<Pixels, Error> {
         4 => (0.30, 0.11),
         7 => (0.212, 0.087),
         9 | 10 => (0.2627, 0.0593),
+        2 if yuv.height >= 720 => (0.2126, 0.0722),
         _ => (0.299, 0.114),
     };
     let kg = 1.0 - kr - kb;
@@ -347,8 +430,8 @@ mod tests {
     }
 
     /// One pixel a plane, 4:4:4.
-    fn yuv(y: u16, u: u16, v: u16, depth: u8, matrix: u8, full_range: bool) -> koma_av1::Yuv {
-        koma_av1::Yuv {
+    fn yuv(y: u16, u: u16, v: u16, depth: u8, matrix: u8, full_range: bool) -> Yuv {
+        Yuv {
             width: 1,
             height: 1,
             depth,
@@ -423,21 +506,79 @@ mod tests {
     }
 
     #[test]
-    fn other_codecs_are_unsupported_not_failures() {
+    fn h264_and_hevc_frames_decode_from_mp4_and_matroska() {
         for (clip, codec) in [
             (&include_bytes!("../tests/clips/h264.mp4")[..], Codec::H264),
+            (&include_bytes!("../tests/clips/h264.mkv")[..], Codec::H264),
+            (&include_bytes!("../tests/clips/hevc.mp4")[..], Codec::Hevc),
             (&include_bytes!("../tests/clips/hevc.mkv")[..], Codec::Hevc),
-            (
-                &include_bytes!("../tests/clips/vp9.webm")[..],
-                Codec::Other("V_VP9".into()),
-            ),
         ] {
             let (f, bytes) = frame_of(clip);
             assert_eq!(f.codec, codec);
-            assert!(matches!(
-                decode(&f, &bytes, &Limits::default()),
-                Err(Error::Unsupported(_))
-            ));
+            check_picture(&decode(&f, &bytes, &Limits::default()).unwrap());
+        }
+    }
+
+    /// threers' decoders are safe Rust: changed parameter sets and frames
+    /// are pictures or errors, never panics, even outside the sandbox.
+    #[test]
+    fn changed_h264_and_hevc_frames_do_not_panic() {
+        for clip in [
+            &include_bytes!("../tests/clips/h264.mkv")[..],
+            &include_bytes!("../tests/clips/hevc.mp4")[..],
+        ] {
+            let (f, bytes) = frame_of(clip);
+            for i in 0..f.config.len() + bytes.len() {
+                let (mut g, mut b) = (f.clone(), bytes.clone());
+                match g.config.get_mut(i) {
+                    Some(c) => *c ^= 0x5A,
+                    None => b[i - f.config.len()] ^= 0x5A,
+                }
+                if let Ok(p) = decode(&g, &b, &Limits::default()) {
+                    assert!(p.width > 0 && p.height > 0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn other_codecs_are_unsupported_not_failures() {
+        let (f, bytes) = frame_of(include_bytes!("../tests/clips/vp9.webm"));
+        assert_eq!(f.codec, Codec::Other("V_VP9".into()));
+        assert!(matches!(
+            decode(&f, &bytes, &Limits::default()),
+            Err(Error::Unsupported(_))
+        ));
+    }
+
+    #[test]
+    fn h264_and_hevc_frames_over_the_limits_are_refused() {
+        for clip in [
+            &include_bytes!("../tests/clips/h264.mp4")[..],
+            &include_bytes!("../tests/clips/hevc.mp4")[..],
+        ] {
+            let (f, bytes) = frame_of(clip);
+            let limits = Limits {
+                max_pixels: 96 * 64 - 1,
+                ..Limits::default()
+            };
+            assert!(matches!(decode(&f, &bytes, &limits), Err(Error::Limit(_))));
+        }
+    }
+
+    #[test]
+    fn cut_h264_and_hevc_frames_are_errors() {
+        for clip in [
+            &include_bytes!("../tests/clips/h264.mp4")[..],
+            &include_bytes!("../tests/clips/hevc.mkv")[..],
+        ] {
+            let (f, bytes) = frame_of(clip);
+            for n in [0, 1, 4, bytes.len() / 2] {
+                assert!(decode(&f, &bytes[..n], &Limits::default()).is_err(), "{n}");
+            }
+            let mut empty = f.clone();
+            empty.config.clear();
+            assert!(decode(&empty, &bytes, &Limits::default()).is_err());
         }
     }
 

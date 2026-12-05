@@ -1375,6 +1375,7 @@ dependencies = [
  "koma-av1",
  "koma-avif",
  "koma-fixtures",
+ "koma-h26x",
  "koma-jpegli",
  "koma-webp",
  "libc",
@@ -1418,6 +1419,10 @@ dependencies = [
  "zune-core",
  "zune-jpegxl",
 ]
+
+[[package]]
+name = "koma-h26x"
+version = "0.1.2"
 
 [[package]]
 name = "koma-jpegli"

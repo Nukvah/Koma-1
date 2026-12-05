@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/koma", "crates/koma-av1", "crates/koma-avif", "crates/koma-fixtures", "crates/koma-jpegli", "crates/koma-webp", "xtask"]
+members = ["crates/koma", "crates/koma-av1", "crates/koma-avif", "crates/koma-h26x", "crates/koma-fixtures", "crates/koma-jpegli", "crates/koma-webp", "xtask"]
 # Fuzz targets build on nightly, with their own lock file: see docs/development.md.
 exclude = ["fuzz"]
 
@@ -41,6 +41,10 @@ opt-level = 2
 # The AV1 frame decoder's plane copies too: a 4K frame takes about a
 # minute unoptimised.
 [profile.dev.package.koma-av1]
+opt-level = 2
+
+# The H.264 and HEVC decoders, likewise.
+[profile.dev.package.koma-h26x]
 opt-level = 2
 
 # The test-material crate too: tests write tens of megabytes of made-up pages.

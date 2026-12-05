@@ -4,7 +4,7 @@
 //! too), and their length and picture size read from the header.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use koma::blobs::BlobStore;
 use koma::catalog::{Catalog, Size, Video};
@@ -192,7 +192,7 @@ fn a_sets_videos_are_kept_between_its_photos() {
 /// Video thumbnails (docs/video-thumbnails.md): the worker makes a video's
 /// thumbnail from its first key frame, kept by the video's hash like a
 /// page's copies, in a set's ZIP or in a photo folder. A codec not decoded
-/// yet (H.264) or a header without frames keeps its placeholder, and is
+/// yet or a header without frames keeps its placeholder, and is
 /// not a failure.
 #[test]
 fn a_videos_thumbnail_is_made_from_its_first_key_frame() {
@@ -234,8 +234,8 @@ fn a_videos_thumbnail_is_made_from_its_first_key_frame() {
         let path = blobs.copy_path_of(&v[0].hash, koma::copies::Kind::Thumb, 96, version, format);
         assert!(path.exists(), "{}", path.display());
     }
-    // H.264 for now, and a header without frames: placeholders.
-    assert_eq!(v[1].thumb, None);
+    // H.264 too; a header without frames keeps its placeholder.
+    assert_eq!(v[1].thumb, Some((96, 64, koma::copies::VERSION)));
     assert_eq!(v[2].thumb, None);
     // A photo folder's video too, wherever it is read from by then.
     let duskward = c
@@ -252,14 +252,30 @@ fn a_videos_thumbnail_is_made_from_its_first_key_frame() {
 
     // Nothing left to make: a second pass queues nothing.
     assert_eq!(c.queue_copies(koma::copies::VERSION).unwrap(), 0);
+    // An H.264 video left as unsupported before its decoder came in is
+    // tried again; another codec left so is not.
+    let unsupported = |c: &mut Catalog, hash, what| {
+        c.store_copies(
+            hash,
+            koma::copies::VERSION,
+            (koma::copies::Screen::default(), false),
+            &[],
+            Some(&format!("no copies for {what} pages")),
+        )
+        .unwrap();
+    };
+    unsupported(&mut c, &v[2].hash, "this kind of video");
+    assert_eq!(c.queue_copies(koma::copies::VERSION).unwrap(), 0);
+    unsupported(&mut c, &v[1].hash, "H.264 video");
+    assert_eq!(c.queue_copies(koma::copies::VERSION).unwrap(), 1);
     let _ = fs::remove_dir_all(&root);
 }
 
-/// Hostile AV1 frames are decoded in the sandbox's child (rav1d can abort
-/// the process it runs in): a frame with bytes changed is a picture or an
+/// Hostile frames are decoded in the sandbox's child (rav1d can abort the
+/// process it runs in; AV1, H.264 and HEVC alike): a frame with bytes changed is a picture or an
 /// error, never the end of the caller. Turned videos come out turned.
 #[test]
-fn av1_frames_are_decoded_in_the_sandbox() {
+fn frames_are_decoded_in_the_sandbox() {
     use koma::variants::Limits;
     use koma::video_frame::in_sandbox;
     let root = temp_root("frames");
@@ -277,22 +293,42 @@ fn av1_frames_are_decoded_in_the_sandbox() {
     let p = in_sandbox(&turned, 100, padded.len() as u64 - 100, &Limits::default()).unwrap();
     assert_eq!((p.width, p.height), (64, 96));
 
-    let f = koma::video::key_frame(&clip[..], 0, clip.len() as u64).unwrap();
-    let (mut pictures, mut errors) = (0, 0);
-    for i in f.offset..f.offset + f.length {
-        let mut m = clip.to_vec();
-        m[i as usize] ^= 0x5A;
-        fs::write(&path, &m).unwrap();
-        match in_sandbox(&path, 0, m.len() as u64, &Limits::default()) {
-            Ok(p) => {
-                assert!(p.width > 0 && p.height > 0);
-                pictures += 1;
+    for clip in [
+        &clip[..],
+        &include_bytes!("clips/h264.mp4")[..],
+        &include_bytes!("clips/hevc.mkv")[..],
+    ] {
+        let f = koma::video::key_frame(clip, 0, clip.len() as u64).unwrap();
+        let p = in_sandbox(
+            &path_of(&root, clip),
+            0,
+            clip.len() as u64,
+            &Limits::default(),
+        );
+        assert_eq!(p.map(|p| (p.width, p.height)).ok(), Some((96, 64)));
+        let (mut pictures, mut errors) = (0, 0);
+        for i in f.offset..f.offset + f.length {
+            let mut m = clip.to_vec();
+            m[i as usize] ^= 0x5A;
+            fs::write(&path, &m).unwrap();
+            match in_sandbox(&path, 0, m.len() as u64, &Limits::default()) {
+                Ok(p) => {
+                    assert!(p.width > 0 && p.height > 0);
+                    pictures += 1;
+                }
+                Err(_) => errors += 1,
             }
-            Err(_) => errors += 1,
         }
+        // Every byte of the frame tried; some changes still decode.
+        assert_eq!(pictures + errors, f.length as usize);
+        assert!(errors > 0, "{:?}: {pictures} {errors}", f.codec);
     }
-    // Every byte of the frame tried; some changes still decode.
-    assert_eq!(pictures + errors, f.length as usize);
-    assert!(errors > 0, "{pictures} {errors}");
     let _ = fs::remove_dir_all(&root);
+}
+
+/// A clip written whole to a file of its own in `root`.
+fn path_of(root: &Path, clip: &[u8]) -> PathBuf {
+    let path = root.join(format!("whole-{}.bin", clip.len()));
+    fs::write(&path, clip).unwrap();
+    path
 }
