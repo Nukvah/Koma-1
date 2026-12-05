@@ -1627,6 +1627,9 @@ pub fn tidy(library: &Path, data: &Path, catalog: &mut Catalog) {
         kept.extend(a.kept_names().unwrap_or_default());
     }
     for folder in folders {
+        // Variants are not chapters or volumes, whatever `#1` their names
+        // have: shown by their names.
+        let _ = catalog.clear_numbers_under(&folder);
         let Ok(rows) = crate::naming::tidy_rows(catalog, &folder, &kept) else {
             continue;
         };

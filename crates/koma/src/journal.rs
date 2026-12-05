@@ -771,6 +771,20 @@ impl Catalog {
         .collect()
     }
 
+    /// Forgets the chapter and volume numbers of the books under `folder`
+    /// (a cosplay library: its variants are not chapters or volumes, though
+    /// their names may say `#1`). Returns how many had one.
+    pub fn clear_numbers_under(&self, folder: &str) -> Result<usize, Error> {
+        self.conn.execute(
+            &format!(
+                "UPDATE books SET number = NULL, kind = NULL
+                 WHERE {} AND (number IS NOT NULL OR kind IS NOT NULL)",
+                under("path")
+            ),
+            [folder],
+        )
+    }
+
     /// Used by tests: makes sure a series row for `path` exists.
     pub fn ensure_series(&mut self, path: &str, name: &str) -> Result<i64, Error> {
         let tx = self.conn.transaction()?;

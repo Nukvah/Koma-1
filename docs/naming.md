@@ -122,6 +122,12 @@ whose name holds a ` - ` (`Orrin - 鏡`) is written in the bracket, where it rea
 A set moved to another cosplayer or renamed (Move, or its details) has its variants named after where it goes,
 so the tidy leaves it there; a cosplayer left with no set is gone from the library.
 
+Variant words at the end of a set's name (`Normal`, `Nude`, `Bonus`, `Extra`, `Special`, `SFW`, `NSFW`,
+`+ver`, a short mark before `ver` or `version`: `S ver`, `S_version`) make one set of two names that differ only
+by them: `Wren - Glass Hall #1 Normal` and `Wren - Glass Hall #1 S_version` are the set `Glass Hall #1`, its
+variants `Normal` and `S version`. Alone, such a name keeps its words. A cosplay library's variants are never
+chapters or volumes, whatever number (`#1`) their names have.
+
 A variant is also found from the names of a cosplayer's sets: when one set's name is another's and more
 words, those words are its variant. `Mirelle - Starfall Bunny` and `Mirelle - Starfall Bunny +ver` are one
 set, `Starfall Bunny`, the second the variant `+ver` (named `Mirelle - Starfall Bunny - +ver`). Alone,

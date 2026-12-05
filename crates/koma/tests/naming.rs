@@ -476,6 +476,8 @@ fn cosplay_sets_are_named_to_the_standard_and_variants_found() {
         "Mirelle - Harbor Lights.zip",
         "Mirelle - Moon Maid.zip",
         "Mirelle - Moon Maid (2).zip",
+        "[Seabird] Wren - Glass Hall #1 Normal.zip",
+        "[Seabird] Wren - Glass Hall #1 S_version.zip",
     ]
     .iter()
     .enumerate()
@@ -511,13 +513,21 @@ fn cosplay_sets_are_named_to_the_standard_and_variants_found() {
         at("Mirelle - Harbor Lights.zip"),
         "cosplay/Mirelle/Harbor Lights/Mirelle - Harbor Lights.zip"
     );
+    // Variant words at the end of two names of one set: its variants.
+    assert_eq!(
+        at("[Seabird] Wren - Glass Hall #1 Normal.zip"),
+        "cosplay/Wren/Glass Hall #1/[Seabird] Wren - Glass Hall #1 - Normal.zip"
+    );
+    assert_eq!(
+        at("[Seabird] Wren - Glass Hall #1 S_version.zip"),
+        "cosplay/Wren/Glass Hall #1/[Seabird] Wren - Glass Hall #1 - S version.zip"
+    );
     // Both would be "Mirelle - Moon Maid.zip": each keeps its own.
     assert_eq!(
         at("Mirelle - Moon Maid (2).zip"),
         "cosplay/Mirelle/Moon Maid/Mirelle - Moon Maid (2).zip"
     );
     drop(c);
-
     // The plain set arrives: "S Ver" becomes the other's variant.
     cbz(&lib.join("cosplay/Mirelle - Harbor Night.zip"), 9);
     koma::scan::walk(
@@ -536,5 +546,21 @@ fn cosplay_sets_are_named_to_the_standard_and_variants_found() {
         to["Mirelle - Harbor Night.zip"],
         "cosplay/Mirelle/Harbor Night/Mirelle - Harbor Night.zip"
     );
+    drop(c);
+    // Tidied, the variants are not chapters, whatever "#1" says.
+    {
+        let mut c = Catalog::open(&paths.data.join("koma.db")).unwrap();
+        koma::organise::tidy(lib, &paths.data, &mut c);
+        let glass = c
+            .series()
+            .unwrap()
+            .into_iter()
+            .find(|s| s.path == "cosplay/Wren/Glass Hall #1")
+            .expect("one set");
+        let numbers = c.book_numbers(glass.id).unwrap();
+        assert_eq!(numbers.len(), 2);
+        assert!(numbers.values().all(|n| *n == (None, None)), "{numbers:?}");
+    }
+
     let _ = fs::remove_dir_all(&root);
 }

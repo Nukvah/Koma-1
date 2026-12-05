@@ -72,6 +72,48 @@ pub struct CosplayName {
     pub variant: String,
 }
 
+/// A cosplay set's name split before the variant words it ends with, if
+/// any: `Moon Pier #1 Normal` → (`Moon Pier #1`, `Normal`), `Moon Pier #1
+/// S_version` → (`Moon Pier #1`, `S version`). Variant words: `Normal`,
+/// `Nude`, `Bonus`, `Extra`, `Special`, `SFW`, `NSFW`, `+ver`, and a short
+/// mark before `ver` or `version` (`S ver`, `B_version`, `ver2`).
+pub fn set_variant(set: &str) -> Option<(String, String)> {
+    let words: Vec<&str> = set
+        .split(|c: char| c.is_whitespace() || c == '_')
+        .filter(|w| !w.is_empty())
+        .collect();
+    let lower = |w: &str| w.to_lowercase();
+    let single = |w: &str| {
+        let w = lower(w);
+        matches!(
+            w.as_str(),
+            "normal" | "nude" | "bonus" | "extra" | "special" | "sfw" | "nsfw" | "+ver"
+        ) || (w.starts_with("ver")
+            && w[3..]
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '.')
+            && w.len() <= 6)
+    };
+    let n = words.len();
+    let take = if n >= 3
+        && matches!(lower(words[n - 1]).as_str(), "ver" | "ver." | "version")
+        && words[n - 2].chars().count() <= 3
+    {
+        2
+    } else if n >= 2 && single(words[n - 1]) {
+        1
+    } else {
+        return None;
+    };
+    // The base as written (its own spaces and marks), up to the end of
+    // its last word.
+    let mut end = 0;
+    for w in &words[..n - take] {
+        end += set[end..].find(w)? + w.len();
+    }
+    Some((set[..end].trim().to_owned(), words[n - take..].join(" ")))
+}
+
 /// The standard name of a cosplay variant (without its extension):
 /// `[Photographer] Cosplayer - Set - Variant`, the photographer and the
 /// variant if any. A cosplayer whose name holds a ` - ` (which would read
@@ -586,6 +628,30 @@ mod tests {
             (c.circle.as_str(), c.cosplayer.as_str(), c.set.as_str()),
             ("", "Mirelle", "Bunny")
         );
+    }
+
+    #[test]
+    fn sets_end_with_their_variant_words() {
+        let v = set_variant;
+        assert_eq!(
+            v("Moon Pier #1 Normal"),
+            Some(("Moon Pier #1".into(), "Normal".into()))
+        );
+        assert_eq!(
+            v("Moon Pier #1 S_version"),
+            Some(("Moon Pier #1".into(), "S version".into()))
+        );
+        assert_eq!(
+            v("Moon Pier B ver"),
+            Some(("Moon Pier".into(), "B ver".into()))
+        );
+        assert_eq!(
+            v("Moon Pier ver2"),
+            Some(("Moon Pier".into(), "ver2".into()))
+        );
+        assert_eq!(v("Harbor Night"), None);
+        assert_eq!(v("Normal"), None);
+        assert_eq!(v("Version"), None);
     }
 
     #[test]
