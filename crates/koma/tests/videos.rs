@@ -254,3 +254,45 @@ fn a_videos_thumbnail_is_made_from_its_first_key_frame() {
     assert_eq!(c.queue_copies(koma::copies::VERSION).unwrap(), 0);
     let _ = fs::remove_dir_all(&root);
 }
+
+/// Hostile AV1 frames are decoded in the sandbox's child (rav1d can abort
+/// the process it runs in): a frame with bytes changed is a picture or an
+/// error, never the end of the caller. Turned videos come out turned.
+#[test]
+fn av1_frames_are_decoded_in_the_sandbox() {
+    use koma::variants::Limits;
+    use koma::video_frame::in_sandbox;
+    let root = temp_root("frames");
+    fs::create_dir_all(&root).unwrap();
+    let clip = include_bytes!("clips/av1.webm");
+    let path = root.join("clip.webm");
+    fs::write(&path, clip).unwrap();
+    let p = in_sandbox(&path, 0, clip.len() as u64, &Limits::default()).unwrap();
+    assert_eq!((p.width, p.height, p.gray), (96, 64, false));
+    // At an offset in a bigger file, as in a set's ZIP.
+    let mut padded = vec![0u8; 100];
+    padded.extend_from_slice(include_bytes!("clips/av1-turned.mp4"));
+    let turned = root.join("turned.bin");
+    fs::write(&turned, &padded).unwrap();
+    let p = in_sandbox(&turned, 100, padded.len() as u64 - 100, &Limits::default()).unwrap();
+    assert_eq!((p.width, p.height), (64, 96));
+
+    let f = koma::video::key_frame(&clip[..], 0, clip.len() as u64).unwrap();
+    let (mut pictures, mut errors) = (0, 0);
+    for i in f.offset..f.offset + f.length {
+        let mut m = clip.to_vec();
+        m[i as usize] ^= 0x5A;
+        fs::write(&path, &m).unwrap();
+        match in_sandbox(&path, 0, m.len() as u64, &Limits::default()) {
+            Ok(p) => {
+                assert!(p.width > 0 && p.height > 0);
+                pictures += 1;
+            }
+            Err(_) => errors += 1,
+        }
+    }
+    // Every byte of the frame tried; some changes still decode.
+    assert_eq!(pictures + errors, f.length as usize);
+    assert!(errors > 0, "{pictures} {errors}");
+    let _ = fs::remove_dir_all(&root);
+}

@@ -11,10 +11,10 @@ before deciding, and what stays a placeholder.
 | Step | What | Status |
 |---|---|---|
 | 1 | The container reader finds the codec, its configuration and the first key frame (`video::key_frame`): MP4, MOV, M4V (not fragmented), WebM, MKV; with the MP4 track's quarter turn (phones' upright videos), applied to the frame | done |
-| 2 | AV1 frames decoded through rav1d (`video_frame`), wrapped in a minimal AVIF in memory, so the AVIF pages' path decodes them | done |
+| 2 | AV1 frames decoded through rav1d on one thread (`crates/koma-av1`, safe behind one function), converted to RGB by `video_frame::to_rgb` (BT.601/709/2020, SMPTE 240, FCC, identity; limited or full range; 8 to 12 bits) | done |
 | 3 | The worker makes a video's thumbnail with the page copies' job (`copies::make_video`), kept by the video's hash in `copies` / `copy_pages`; served at the copies' URLs; kept by the blob sweep | done |
 | 4 | Shown: the set's tile (`ui::series::video_tile`), the reader's `poster`, its thumbnails and scrubber preview | done |
-| 5 | The decode in the sandbox: rav1d can abort the process on a hostile frame (a panic in its C-style API cannot unwind). The sandbox's child may not start threads, so this needs rav1d driven on one thread (a small crate of Koma-1's own, as for libaom and jpegli) | next |
+| 5 | The decode in the sandbox (`koma decode video-frame`, `video_frame::in_sandbox`): the child finds the frame again, decodes, turns and brings it down to the thumbnail's size, and sends a PNG. A frame with any byte changed is a picture or an error, never the worker's end (tests/videos.rs). A 4K 10-bit frame: 0.23 s, 62 MiB in the child (optimised build) | done |
 | 6 | H.264 and HEVC: threers' decoders vendored (`crates/koma-h26x`), in the sandbox. Videos already given up as unsupported must then be tried again (their `copy_pages` rows with an `UNSUPPORTED` error deleted, or `copies::VERSION` raised) | to do |
 | 7 | A frame from about 10 % in instead of the first | later |
 

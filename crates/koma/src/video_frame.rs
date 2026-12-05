@@ -2,36 +2,199 @@
 //! (docs/video-thumbnails.md). [`crate::video::key_frame`] says where the
 //! frame is; this decodes its bytes alone, which needs no other frame.
 //!
-//! - AV1 goes through rav1d, the decoder AVIF pages already use: the frame,
-//!   with the track's sequence header, is wrapped in a minimal AVIF in
-//!   memory and handed to [`variants::decode_avif`], so its limits, its
-//!   panic guard and its colour conversion are those of pages.
-//!
-//! **Not sandboxed yet.** rav1d is driven through its C-style API, where a
-//! panic on a hostile frame cannot unwind and aborts the process, as for
-//! AVIF pages: the worker restarts, and a video it died on is given up
-//! like such a page (`copies::give_up_page`). The decode is to move into
-//! the sandbox (`crate::sandbox`) before H.264 and HEVC join; that needs
-//! rav1d on one thread, since the sandbox's child may not start threads.
-//! - H.264 and HEVC wait for their decoders (vendored from threers, in the
-//!   sandbox): [`Error::Unsupported`] until then, so such a video keeps its
+//! - AV1 goes through rav1d on one thread ([`koma_av1`]), from the frame's
+//!   OBUs after the track's sequence header.
+//! - H.264 and HEVC wait for their decoders (vendored from threers):
+//!   [`Error::Unsupported`] until then, so such a video keeps its
 //!   placeholder and is not counted as a failure.
 //! - Anything else (VP8, VP9...) is [`Error::Unsupported`] for good.
+//!
+//! Decoders of video are hostile-input code, and rav1d's C-style API
+//! aborts the process on a panic: frames are decoded only in the sandbox's
+//! child ([`in_sandbox`], `koma decode video-frame`), which sends back the
+//! frame brought down to its thumbnail's size, as a PNG. The worker finds
+//! the frame first in-process (the container reader is safe Rust, bounded
+//! and fuzzed), so a codec not decoded never starts a child.
+
+use std::path::Path;
+use std::time::Duration;
 
 use crate::variants::{self, Error, Limits, Pixels};
 use crate::video::{Codec, KeyFrame};
 
-/// The pixels of `frame`, whose bytes are `bytes`.
+/// Whether frames of `codec` are decoded.
+pub fn decodes(codec: &Codec) -> Result<(), Error> {
+    match codec {
+        Codec::Av1 => Ok(()),
+        Codec::H264 => Err(Error::Unsupported("H.264 video")),
+        Codec::Hevc => Err(Error::Unsupported("HEVC video")),
+        Codec::Other(_) => Err(Error::Unsupported("this kind of video")),
+    }
+}
+
 /// The pixels of `frame`, whose bytes are `bytes`, turned as the video is
-/// shown ([`KeyFrame::turn`]).
+/// shown ([`KeyFrame::turn`]). In-process: only the sandbox's child calls
+/// it outside tests.
 pub fn decode(frame: &KeyFrame, bytes: &[u8], limits: &Limits) -> Result<Pixels, Error> {
-    let pixels = match frame.codec {
-        Codec::Av1 => variants::decode_avif(&av1_as_avif(&frame.config, bytes)?, limits)?,
-        Codec::H264 => return Err(Error::Unsupported("H.264 video")),
-        Codec::Hevc => return Err(Error::Unsupported("HEVC video")),
-        Codec::Other(_) => return Err(Error::Unsupported("this kind of video")),
+    decodes(&frame.codec)?;
+    let obus = av1_obus(&frame.config, bytes)?;
+    // Its size from the sequence header, before anything is decoded.
+    let header = avif_parse::AV1Metadata::parse_av1_bitstream(&obus)
+        .map_err(|e| Error::Decode(format!("AV1 sequence header: {e}")))?;
+    let pixels = u64::from(header.max_frame_width.get()) * u64::from(header.max_frame_height.get());
+    if pixels > limits.max_pixels {
+        return Err(Error::Limit("too many pixels"));
+    }
+    let yuv = koma_av1::decode(&obus, limits.max_pixels).map_err(|e| match e {
+        koma_av1::Error::TooBig => Error::Limit("too many pixels"),
+        e => Error::Decode(format!("AV1 frame: {e}")),
+    })?;
+    Ok(turned(to_rgb(&yuv)?, frame.turn))
+}
+
+/// Limits of the sandbox's child for one frame: a 4K frame decodes in
+/// well under a second.
+fn child_limits() -> crate::sandbox::Limits {
+    crate::sandbox::Limits {
+        cpu: Duration::from_secs(60),
+        wall: Duration::from_secs(120),
+        members: 1,
+        total_bytes: 64 << 20,
+        ..crate::sandbox::Limits::default()
+    }
+}
+
+/// The thumbnail-sized picture of the first key frame of the video of
+/// `len` bytes at `start` in `file`, decoded in the sandbox's child.
+pub fn in_sandbox(file: &Path, start: u64, len: u64, limits: &Limits) -> Result<Pixels, Error> {
+    let mut png = None;
+    crate::sandbox::read_with(
+        crate::sandbox::Format::VideoFrame,
+        file,
+        &[start.to_string(), len.to_string()],
+        false,
+        &child_limits(),
+        |_, _, data| {
+            let mut b = Vec::new();
+            data.read_to_end(&mut b)?;
+            png = Some(b);
+            Ok(())
+        },
+    )
+    .map_err(|e| Error::Decode(e.to_string()))?;
+    let png = png.ok_or_else(|| Error::Decode("the decoder sent no frame".into()))?;
+    variants::decode(&png, limits)
+}
+
+/// The child's work (`koma decode video-frame <file> … <start> <len>`):
+/// the frame found again, decoded, turned and brought down to its
+/// thumbnail's size, as a PNG.
+pub fn child_frame(file: &std::fs::File, start: u64, len: u64) -> Result<Vec<u8>, String> {
+    let frame = crate::video::key_frame(file, start, len).ok_or("no key frame")?;
+    let mut bytes = vec![0; frame.length as usize];
+    std::os::unix::fs::FileExt::read_exact_at(file, &mut bytes, start + frame.offset)
+        .map_err(|e| format!("cannot read the frame: {e}"))?;
+    let pixels = decode(&frame, &bytes, &Limits::default()).map_err(|e| e.to_string())?;
+    drop(bytes);
+    let small = match crate::copies::wanted_video(pixels.width, pixels.height).first() {
+        Some(w) => crate::copies::resized(pixels, w.width, w.height).map_err(|e| e.to_string())?,
+        None => return Err("no thumbnail for its size".into()),
     };
-    Ok(turned(pixels, frame.turn))
+    png_of(&small)
+}
+
+/// `p` as a PNG, quickly compressed: it only crosses a pipe.
+fn png_of(p: &Pixels) -> Result<Vec<u8>, String> {
+    use image::ImageEncoder;
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+    let mut out = Vec::new();
+    let colour = if p.gray {
+        image::ExtendedColorType::L8
+    } else {
+        image::ExtendedColorType::Rgb8
+    };
+    PngEncoder::new_with_quality(&mut out, CompressionType::Fast, FilterType::Adaptive)
+        .write_image(&p.data, p.width, p.height, colour)
+        .map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/// A decoded picture in 8-bit RGB (gray without chroma), by its matrix
+/// coefficients (ITU-T H.273: BT.709, BT.601 and its kin, BT.2020,
+/// SMPTE 240, FCC, identity; unspecified as BT.601, as players take
+/// standard-definition video) and range. Chroma is taken from its nearest
+/// sample: a thumbnail is brought down far below it.
+pub fn to_rgb(yuv: &koma_av1::Yuv) -> Result<Pixels, Error> {
+    let (w, h) = (yuv.width as usize, yuv.height as usize);
+    let bad = || Error::Decode("a picture whose planes do not fit its size".into());
+    if yuv.planes[0].len() != w * h || !(8..=12).contains(&yuv.depth) {
+        return Err(bad());
+    }
+    let max = f32::from((1u16 << yuv.depth) - 1);
+    let scale = f32::from(1u16 << (yuv.depth - 8));
+    let (y_off, y_range, c_range) = if yuv.full_range {
+        (0.0, max, max)
+    } else {
+        (16.0 * scale, 219.0 * scale, 224.0 * scale)
+    };
+    let half = 128.0 * scale;
+    let to8 = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u8;
+    let Some((sx, sy)) = yuv.chroma else {
+        let data = yuv.planes[0]
+            .iter()
+            .map(|&y| to8((f32::from(y) - y_off) / y_range))
+            .collect();
+        return Ok(Pixels {
+            width: yuv.width,
+            height: yuv.height,
+            gray: true,
+            data,
+        });
+    };
+    let (cw, ch) = (yuv.sizes[1].0 as usize, yuv.sizes[1].1 as usize);
+    if yuv.planes[1].len() != cw * ch
+        || yuv.planes[2].len() != cw * ch
+        || cw < (w + usize::from(sx)) >> sx
+        || ch < (h + usize::from(sy)) >> sy
+    {
+        return Err(bad());
+    }
+    // Kr and Kb of each matrix; identity (0) is RGB as G, B, R.
+    let (kr, kb) = match yuv.matrix {
+        0 => (0.0, 0.0),
+        1 => (0.2126, 0.0722),
+        4 => (0.30, 0.11),
+        7 => (0.212, 0.087),
+        9 | 10 => (0.2627, 0.0593),
+        _ => (0.299, 0.114),
+    };
+    let kg = 1.0 - kr - kb;
+    let mut data = Vec::with_capacity(w * h * 3);
+    for y in 0..h {
+        let crow = (y >> sy) * cw;
+        for x in 0..w {
+            let c = crow + (x >> sx);
+            let (l, u, v) = (yuv.planes[0][y * w + x], yuv.planes[1][c], yuv.planes[2][c]);
+            if yuv.matrix == 0 {
+                let n = |s: u16| to8(f32::from(s) / max);
+                data.extend_from_slice(&[n(v), n(l), n(u)]);
+                continue;
+            }
+            let l = (f32::from(l) - y_off) / y_range;
+            let cb = (f32::from(u) - half) / c_range;
+            let cr = (f32::from(v) - half) / c_range;
+            let r = l + 2.0 * (1.0 - kr) * cr;
+            let b = l + 2.0 * (1.0 - kb) * cb;
+            let g = (l - kr * r - kb * b) / kg;
+            data.extend_from_slice(&[to8(r), to8(g), to8(b)]);
+        }
+    }
+    Ok(Pixels {
+        width: yuv.width,
+        height: yuv.height,
+        gray: false,
+        data,
+    })
 }
 
 /// `p` turned clockwise by `degrees` (0, 90, 180 or 270; anything else is
@@ -104,14 +267,13 @@ fn obus(data: &[u8]) -> Option<Vec<(u8, &[u8])>> {
     Some(out)
 }
 
-/// An AV1 key frame as a still AVIF: its OBUs, without temporal
-/// delimiters, after the sequence header of the track's `av1C` record if
-/// the frame does not carry its own (MP4 and Matroska may keep it there
-/// only).
-fn av1_as_avif(av1c: &[u8], frame: &[u8]) -> Result<Vec<u8>, Error> {
+/// An AV1 key frame's OBUs, without temporal delimiters, after the
+/// sequence header of the track's `av1C` record if the frame does not
+/// carry its own (MP4 and Matroska may keep it there only).
+fn av1_obus(av1c: &[u8], frame: &[u8]) -> Result<Vec<u8>, Error> {
     let bad = |what: &str| Error::Decode(format!("AV1 frame: {what}"));
     let frame_obus = obus(frame).ok_or_else(|| bad("unreadable OBUs"))?;
-    let mut item = Vec::with_capacity(frame.len() + av1c.len());
+    let mut out = Vec::with_capacity(frame.len() + av1c.len());
     if !frame_obus.iter().any(|o| o.0 == OBU_SEQUENCE_HEADER) {
         // av1C: 4 bytes, then its configuration OBUs.
         let config = av1c.get(4..).and_then(obus).unwrap_or_default();
@@ -119,61 +281,14 @@ fn av1_as_avif(av1c: &[u8], frame: &[u8]) -> Result<Vec<u8>, Error> {
             .iter()
             .find(|o| o.0 == OBU_SEQUENCE_HEADER)
             .ok_or_else(|| bad("no sequence header"))?;
-        item.extend_from_slice(header.1);
+        out.extend_from_slice(header.1);
     }
     for (kind, bytes) in frame_obus {
         if kind != OBU_TEMPORAL_DELIMITER {
-            item.extend_from_slice(bytes);
+            out.extend_from_slice(bytes);
         }
     }
-    Ok(still_avif(&item))
-}
-
-/// An ISO BMFF box.
-fn boxed(kind: &[u8; 4], body: &[&[u8]]) -> Vec<u8> {
-    let len: usize = 8 + body.iter().map(|b| b.len()).sum::<usize>();
-    let mut out = Vec::with_capacity(len);
-    out.extend_from_slice(&u32::try_from(len).unwrap_or(u32::MAX).to_be_bytes());
-    out.extend_from_slice(kind);
-    for b in body {
-        out.extend_from_slice(b);
-    }
-    out
-}
-
-/// The smallest AVIF avif-parse reads: `ftyp`, then `meta` with the
-/// primary item (`pitm`), its type (`iinf`) and where its bytes are
-/// (`iloc`), then `mdat` holding `item`, the AV1 OBUs.
-fn still_avif(item: &[u8]) -> Vec<u8> {
-    let ftyp = boxed(b"ftyp", &[b"avif", &[0; 4], b"avifmif1miaf"]);
-    let pitm = boxed(b"pitm", &[&[0; 4], &1u16.to_be_bytes()]);
-    // infe version 2: item 1, no protection, type av01, no name.
-    let infe = boxed(b"infe", &[&[2, 0, 0, 0], &[0, 1, 0, 0], b"av01", &[0]]);
-    let iinf = boxed(b"iinf", &[&[0; 4], &1u16.to_be_bytes(), &infe]);
-    // iloc version 0: offsets and lengths of 4 bytes, no base offset; one
-    // item with one extent. Its offset is known once the boxes before
-    // `mdat` are: iloc's own size does not depend on it.
-    let iloc = |offset: u32| {
-        boxed(
-            b"iloc",
-            &[
-                &[0; 4],
-                &[0x44, 0x00],
-                &1u16.to_be_bytes(),
-                &1u16.to_be_bytes(),
-                &0u16.to_be_bytes(),
-                &1u16.to_be_bytes(),
-                &offset.to_be_bytes(),
-                &u32::try_from(item.len()).unwrap_or(u32::MAX).to_be_bytes(),
-            ],
-        )
-    };
-    let meta = |offset| boxed(b"meta", &[&[0; 4], &pitm, &iinf, &iloc(offset)]);
-    let head = ftyp.len() + meta(0).len() + 8;
-    let mut out = ftyp;
-    out.extend_from_slice(&meta(u32::try_from(head).unwrap_or(u32::MAX)));
-    out.extend_from_slice(&boxed(b"mdat", &[item]));
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -231,6 +346,63 @@ mod tests {
         assert!(near(at(58, 90), [220, 30, 60]), "{:?}", at(58, 90));
     }
 
+    /// One pixel a plane, 4:4:4.
+    fn yuv(y: u16, u: u16, v: u16, depth: u8, matrix: u8, full_range: bool) -> koma_av1::Yuv {
+        koma_av1::Yuv {
+            width: 1,
+            height: 1,
+            depth,
+            chroma: Some((0, 0)),
+            planes: [vec![y], vec![u], vec![v]],
+            sizes: [(1, 1); 3],
+            matrix,
+            full_range,
+        }
+    }
+
+    #[test]
+    fn colours_by_matrix_and_range() {
+        let rgb = |p: Pixels| [p.data[0], p.data[1], p.data[2]];
+        // Limited range: 16 is black, 235 white, in 8 and 10 bits.
+        assert_eq!(
+            rgb(to_rgb(&yuv(16, 128, 128, 8, 1, false)).unwrap()),
+            [0, 0, 0]
+        );
+        assert_eq!(
+            rgb(to_rgb(&yuv(235, 128, 128, 8, 1, false)).unwrap()),
+            [255, 255, 255]
+        );
+        assert_eq!(
+            rgb(to_rgb(&yuv(940, 512, 512, 10, 1, false)).unwrap()),
+            [255, 255, 255]
+        );
+        // BT.709 red (Y 63, Cb 102, Cr 240), and BT.601's (81, 90, 240).
+        let red = rgb(to_rgb(&yuv(63, 102, 240, 8, 1, false)).unwrap());
+        assert!(red[0] > 250 && red[1] < 5 && red[2] < 5, "{red:?}");
+        let red = rgb(to_rgb(&yuv(81, 90, 240, 8, 6, false)).unwrap());
+        assert!(red[0] > 250 && red[1] < 5 && red[2] < 5, "{red:?}");
+        // Full range, and identity (G, B, R in the planes).
+        assert_eq!(
+            rgb(to_rgb(&yuv(255, 128, 128, 8, 1, true)).unwrap()),
+            [255, 255, 255]
+        );
+        assert_eq!(
+            rgb(to_rgb(&yuv(10, 20, 30, 8, 0, true)).unwrap()),
+            [30, 10, 20]
+        );
+        // Without chroma: gray.
+        let mut mono = yuv(126, 0, 0, 8, 2, false);
+        mono.chroma = None;
+        mono.planes[1].clear();
+        mono.planes[2].clear();
+        let p = to_rgb(&mono).unwrap();
+        assert_eq!((p.gray, p.data[0]), (true, 128));
+        // Planes that do not fit: an error, not a panic.
+        let mut short = yuv(1, 2, 3, 8, 1, false);
+        short.planes[2].clear();
+        assert!(to_rgb(&short).is_err());
+    }
+
     #[test]
     fn turns_go_clockwise() {
         // 2 x 1 gray: [1, 2].
@@ -279,9 +451,9 @@ mod tests {
         assert!(matches!(decode(&f, &bytes, &limits), Err(Error::Limit(_))));
     }
 
-    /// Frames cut short are errors. Frames with bytes changed are not
-    /// tried here: rav1d can panic inside its C-style API, where a panic
-    /// aborts the process (see the module's notes).
+    /// Frames cut short are errors. Frames with bytes changed are tried
+    /// through the sandbox (tests/videos.rs): rav1d can panic inside its
+    /// C-style API, which aborts the process it runs in.
     #[test]
     fn cut_av1_frames_are_errors() {
         let (f, bytes) = frame_of(include_bytes!("../tests/clips/av1.webm"));

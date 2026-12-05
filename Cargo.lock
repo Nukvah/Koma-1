@@ -1372,6 +1372,7 @@ dependencies = [
  "image",
  "jpeg-encoder",
  "jxl-oxide",
+ "koma-av1",
  "koma-avif",
  "koma-fixtures",
  "koma-jpegli",
@@ -1390,6 +1391,13 @@ dependencies = [
  "tokio",
  "zune-core",
  "zune-jpegxl",
+]
+
+[[package]]
+name = "koma-av1"
+version = "0.0.0"
+dependencies = [
+ "rav1d",
 ]
 
 [[package]]

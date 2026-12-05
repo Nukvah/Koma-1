@@ -7,8 +7,9 @@
 | `crates/koma` | The `koma` binary and its library: CLI, server, archives, catalogue, scan |
 | `crates/koma-fixtures` | Made-up test material: PNG pages, zip and 7z writers, a test library |
 | `crates/koma-jpegli` | JPEG encoding: one safe function over jpegli (C++, built with CMake), no `unsafe` of its own |
-| `crates/koma-avif` | AVIF encoding (the converter's Default preset): one safe function over libavif 1.4 and libaom 3.15 (C, built with CMake and nasm; libaom's build also runs Perl, so `perl` must be installed); with koma-webp, the only crates allowed `unsafe` |
-| `crates/koma-webp` | WebP encoding, lossless (the converter's Lossless preset): safe functions over libwebp; with koma-avif, the only crates allowed `unsafe` |
+| `crates/koma-av1` | One AV1 frame decoded for a video's thumbnail: rav1d on one thread behind one safe function, run only in the sandbox's child; with koma-avif and koma-webp, the only crates allowed `unsafe` |
+| `crates/koma-avif` | AVIF encoding (the converter's Default preset): one safe function over libavif 1.4 and libaom 3.15 (C, built with CMake and nasm; libaom's build also runs Perl, so `perl` must be installed); with koma-webp and koma-av1, the only crates allowed `unsafe` |
+| `crates/koma-webp` | WebP encoding, lossless (the converter's Lossless preset): safe functions over libwebp; with koma-avif and koma-av1, the only crates allowed `unsafe` |
 | `fuzz` | Fuzz targets for every parser of hostile input (nightly, own lock file) |
 | `xtask` | Project tasks: `cargo xtask budgets`, `cargo xtask fixtures`; the browser checks in `xtask/speed` |
 | `budgets.toml` | The budgets: image, memory, latency, worker, and the UI's speed |

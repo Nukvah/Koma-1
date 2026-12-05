@@ -135,7 +135,7 @@ pub fn decode(bytes: &[u8], limits: &Limits) -> Result<Pixels, Error> {
 /// sequence header first, so that a page over [`Limits`] is refused before
 /// anything is decoded. The image's rotation and mirroring boxes (`irot`,
 /// `imir`) are not applied: page scans and converted books do not use them.
-pub(crate) fn decode_avif(bytes: &[u8], limits: &Limits) -> Result<Pixels, Error> {
+fn decode_avif(bytes: &[u8], limits: &Limits) -> Result<Pixels, Error> {
     // A panic in the parser or the decoder (avif-parse asserts in debug
     // builds) is the page's error: covers are decoded outside `make_page`'s
     // guard too.

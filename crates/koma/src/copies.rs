@@ -38,7 +38,6 @@ use crate::catalog::{self, Catalog, CopyTask};
 use crate::log;
 use crate::scan::ScanError;
 use crate::variants::{self, Error, JobEnd, Limits, Pixels};
-use crate::video::Codec;
 
 /// Raised when what copies are made, or how, changes: older ones are made
 /// again.
@@ -518,6 +517,32 @@ fn from_pixels(pixels: Pixels, wanted: &[Wanted], original_len: usize) -> Result
     Ok(out)
 }
 
+/// `pixels` brought down (or up) to `width` x `height`, as copies are.
+pub fn resized(pixels: Pixels, width: u32, height: u32) -> Result<Pixels, Error> {
+    if (width, height) == (pixels.width, pixels.height) {
+        return Ok(pixels);
+    }
+    let pixel_type = if pixels.gray {
+        PixelType::U8
+    } else {
+        PixelType::U8x3
+    };
+    let gray = pixels.gray;
+    let src = Image::from_vec_u8(pixels.width, pixels.height, pixels.data, pixel_type)
+        .map_err(|e| Error::Encode(e.to_string()))?;
+    let mut dst = Image::new(width, height, pixel_type);
+    let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3));
+    Resizer::new()
+        .resize(&src, &mut dst, &options)
+        .map_err(|e| Error::Encode(e.to_string()))?;
+    Ok(Pixels {
+        width,
+        height,
+        gray,
+        data: dst.into_vec(),
+    })
+}
+
 /// What a thread made of a page.
 enum Made {
     /// Its file could not be read (changed or gone since it was indexed).
@@ -560,8 +585,9 @@ fn make_page(library: &Path, blobs: &BlobStore, limits: &Limits, task: &CopyTask
 
 /// A video's thumbnail ([`wanted_video`]), from its first key frame
 /// ([`crate::video::key_frame`]): only the container's header and that
-/// frame are read, never the whole video. A video whose frame cannot be
-/// found or whose codec is not decoded keeps its placeholder
+/// frame are read, never the whole video, and the frame is decoded in the
+/// sandbox ([`crate::video_frame::in_sandbox`]). A video whose frame cannot
+/// be found or whose codec is not decoded keeps its placeholder
 /// ([`Error::Unsupported`]).
 ///
 /// Unlike a page, the bytes read are not checked against the video's hash
@@ -587,27 +613,18 @@ fn make_video(library: &Path, blobs: &BlobStore, limits: &Limits, task: &CopyTas
         Ok(f) => f,
         Err(e) => return Made::Unreadable(e.to_string()),
     };
+    // Found here (safe Rust, bounded): a codec not decoded starts no child.
     let Some(frame) = crate::video::key_frame(&file, base, place.length) else {
         return Made::Done(Err(Error::Unsupported("this kind of video")));
     };
-    if let Codec::Other(_) = frame.codec {
-        return Made::Done(Err(Error::Unsupported("this kind of video")));
-    }
-    // Within the video, and at most `MAX_FRAME` bytes: `key_frame` saw to it.
-    let mut bytes = vec![0; frame.length as usize];
-    if let Err(e) =
-        std::os::unix::fs::FileExt::read_exact_at(&file, &mut bytes, base + frame.offset)
-    {
-        return Made::Unreadable(e.to_string());
-    }
     drop(file);
-    let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let pixels = crate::video_frame::decode(&frame, &bytes, limits)?;
-        let wanted = wanted_video(pixels.width, pixels.height);
-        from_pixels(pixels, &wanted, usize::MAX)
-    }))
-    .unwrap_or_else(|_| Err(Error::Decode("the video decoder failed".into())));
-    drop(bytes);
+    if let Err(e) = crate::video_frame::decodes(&frame.codec) {
+        return Made::Done(Err(e));
+    }
+    let made = crate::video_frame::in_sandbox(&path, base, place.length, limits).and_then(|p| {
+        let wanted = wanted_video(p.width, p.height);
+        from_pixels(p, &wanted, usize::MAX)
+    });
     match made {
         Ok(copies) => write_copies(blobs, &task.hash, &copies),
         Err(e) => Made::Done(Err(e)),

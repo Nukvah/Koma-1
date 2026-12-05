@@ -1,0 +1,22 @@
+[package]
+name = "koma-av1"
+version = "0.0.0"
+description = "One AV1 frame decoded for Koma-1: rav1d on one thread, behind one safe function"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The same rav1d as avif-decode's (AVIF pages): a Rust port of dav1d, its
+# x86_64 assembly built with nasm. Driven here on one thread, so that it
+# runs in the sandbox's child, which may not start threads.
+rav1d = "1.1.0"
+
+# With koma-avif and koma-webp, the crates of the workspace allowed `unsafe`:
+# rav1d's dav1d-style API. Every other lint of the workspace applies.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"

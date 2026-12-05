@@ -15,7 +15,8 @@ libavif-sys = { version = "0.18.0", default-features = false, features = ["codec
 [dev-dependencies]
 avif-decode = { version = "3.0.0", default-features = false }
 
-# One of the two crates in the workspace allowed `unsafe` (with koma-webp):
+# One of the three crates in the workspace allowed `unsafe` (with koma-webp
+# and koma-av1):
 # the calls into libavif. Every other lint of the workspace applies.
 [lints.rust]
 unsafe_code = "deny"
