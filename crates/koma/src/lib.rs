@@ -20,7 +20,6 @@ pub mod curate;
 pub mod download;
 pub mod drops;
 pub mod epub;
-pub mod estimate;
 pub mod filing;
 pub mod health;
 pub mod html;
@@ -30,6 +29,7 @@ pub mod kept;
 pub mod libraries;
 pub mod log;
 pub mod meta;
+pub mod motion;
 pub mod names;
 pub mod naming;
 pub mod natsort;
@@ -38,6 +38,7 @@ pub mod organise;
 pub mod pack;
 pub mod password;
 pub mod pdf;
+pub mod preview;
 pub mod rename;
 pub mod sandbox;
 pub mod scan;
@@ -587,13 +588,15 @@ fn tick(
 ) -> bool {
     let settings = apply_settings(&paths.data, catalog);
     let changes = organise::run(&paths.library, &paths.data, catalog);
-    // Pages converted for an estimate: asked for by a page someone has open.
-    estimate::run(&paths.library, &paths.data, catalog);
+    // Parts of pages encoded for Convert pages' preview: asked for by a
+    // page someone has open.
+    preview::run(&paths.library, &paths.data, catalog);
+    // Which pages move, for Optimize: read once, after they are scanned.
+    motion::run(&paths.library, &paths.data, catalog);
     if expired.get().elapsed() >= EXPIRE_EVERY {
         expired.set(std::time::Instant::now());
         organise::expire_trash(&paths.data, catalog);
         convert::expire(&paths.data, catalog);
-        estimate::expire(&paths.data, catalog);
     }
     settings || changes
 }

@@ -527,7 +527,7 @@ worker's side) and `optimise.rs` (the pages and settings in `koma serve`).
 Waves 4a and 4b, in one pull request, from the design pages
 [organise/Optimize.html](../UI/organise/Optimize.html) and
 [settings/Storage.html](../UI/settings/Storage.html). The code is
-`estimate.rs` (samples, both sides), `optimise.rs` (Convert pages) and
+`preview.rs` (bits per pixel and the preview, both sides; was `estimate.rs`), `optimise.rs` (Convert pages) and
 `storage.rs` (the Storage page).
 
 - **Scopes.** Convert pages takes the books picked on a series (`b=…`), a
@@ -535,26 +535,29 @@ Waves 4a and 4b, in one pull request, from the design pages
   (`l=<folder>`); a switch at the top moves between those that apply. Only
   books the viewer may organise and can see are counted. A library's
   toolbar has "Convert…" next to Organise.
-- **Samples.** For each preset, up to 24 pages of the books it would
-  change, spread over the books and then over each book's pages (the
-  middle ones first), the same ones every time. `koma serve` cannot write
-  pages, so it asks: the accounts.db setting `convert-samples` holds the
-  pages wanted and when (an ask lasts ten minutes, at most 96 pages). The
-  worker converts them on its quarter-second look, a few at a time in
-  parallel, with the converter's own checks, and stores each in
-  `convert_samples` (catalogue schema 25): bytes after, format, time taken.
-  A page that would not get smaller counts with its own size. The converted
-  bytes are kept as blobs for a day, for the compare, then freed.
-- **The estimate.** Bytes after = bytes before − the bytes of the pages the
-  preset would change × (1 − Σafter ÷ Σbefore of its samples); time = the
-  samples' mean time × those pages ÷ the worker's threads. The page shows
-  "Estimating… n of m" and reloads when the worker is done (it polls
-  `/convert/estimate`, a few bytes). Measured: 15 samples of 1600 × 2400
-  made-up pages in about 6 s with four threads (1.3 s a page).
-- **Compare.** One sample at a time, the one with the least saved first:
-  side by side, a slider, or 2× zoom (CSS only, the slider's position set
-  by a line of script). The converted page is served from the blob store
-  (`/convert/sample/<hash>.<avif|webp>`) only while it is a sample.
+- **Bits per pixel, not estimates** (schema 28, replacing the sample
+  estimates of schema 25). Each preset shows the bits per pixel of the
+  pages it would convert (their bytes × 8 ÷ their pixels, read from the
+  catalogue, nothing converted), and the books are listed heaviest first,
+  each with a tick box (all ticked) and quick picks (above 4, 2 or 1 bpp,
+  or all); only the ticked books are converted (`only` and `pick` in the
+  form). The heavier a page for its pixels, the more there is to take off.
+  The converter's own check still leaves any page that would not get
+  smaller.
+- **Preview** (`preview.rs`). The heaviest pages for their pixels (a
+  quarter megapixel or more) in a strip; the one picked at 1:1, one pixel
+  of the page to one of the screen, in a window: as it is left of a line,
+  as the preset makes it right of it. Dragging moves around the page (the
+  arrow keys too) and the line; where the page is let go, the part in view
+  is asked for again. `koma serve` does not encode: the page asks
+  (`/convert/preview`, which puts the part in the accounts.db setting
+  `convert-previews`, a 15-second lease renewed as the page looks every
+  quarter second, at most 8 parts), the worker encodes it on its
+  quarter-second look with the preset's encoder (on every thread: someone
+  waits) and keeps the last 64 parts in `convert_previews`, served by
+  `/convert/preview/part`. Only while the worker is idle: during a scan or
+  a conversion the part waits. Measured, release build, 4 threads: a
+  800 × 600 part in AVIF about 1.2 s; a 1500 × 900 one about 2 s.
 - **Converted books.** `converted` (schema 25) keeps each converted book's
   bytes before and after, after its original is freed, so the savings stay
   known; filled from the converter's queue for books converted before.

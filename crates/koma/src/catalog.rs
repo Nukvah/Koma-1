@@ -17,7 +17,7 @@ mod copies;
 
 pub use rusqlite::Error;
 
-const SCHEMA_VERSION: i64 = 30;
+const SCHEMA_VERSION: i64 = 33;
 
 /// A job claimed this many times without finishing is given up: the worker
 /// died on it each time (crash, out of memory), so it would only die again.
@@ -209,6 +209,21 @@ fn migrate_11_to_12() -> String {
     )
 }
 
+/// Schema 30 to 31: tags for one sex are kept as `female:robot` and
+/// `male:robot`, not `robot ♀` and `robot ♂`, and the search index is
+/// filled again by the next scan; Convert pages' estimates from converted
+/// sample pages give way to bits per pixel and a preview (crate::preview,
+/// its table made by OPTIMISE), so the samples go, their blobs with the
+/// next sweep.
+const MIGRATE_30_TO_31: &str = "UPDATE OR IGNORE book_terms
+    SET name = 'female:' || rtrim(substr(name, 1, length(name) - 1))
+    WHERE kind = 'tag' AND name LIKE '_% ♀';
+UPDATE OR IGNORE book_terms
+    SET name = 'male:' || rtrim(substr(name, 1, length(name) - 1))
+    WHERE kind = 'tag' AND name LIKE '_% ♂';
+DELETE FROM search;
+DROP TABLE IF EXISTS convert_samples;";
+
 /// Library settings changed in the UI (`koma serve` queues them in
 /// accounts.db, the worker writes them here).
 const LIBRARY_SETTINGS: &str = "CREATE TABLE IF NOT EXISTS library_settings (
@@ -372,18 +387,22 @@ CREATE TABLE IF NOT EXISTS variant_failures (
     at        INTEGER NOT NULL        -- when last
 ) WITHOUT ROWID;";
 
-/// Schema 24 to 25 (M9, wave 4): pages converted to estimate a
-/// conversion, and the books converted, for the storage page.
-const OPTIMISE: &str = "CREATE TABLE IF NOT EXISTS convert_samples (
-    hash      BLOB NOT NULL,          -- a page, converted to estimate
+/// Schema 24 to 25 (M9, wave 4): the books converted, for the storage
+/// page; from 28, Convert pages' previews (crate::preview).
+const OPTIMISE: &str = "CREATE TABLE IF NOT EXISTS convert_previews (
+    hash      BLOB NOT NULL,          -- a page
     preset    TEXT NOT NULL,          -- crate::convert::Preset
-    after     BLOB,                   -- its new bytes, blob <after>.<format>; NULL: not smaller
+    x         INTEGER NOT NULL,       -- the part of it, as shown
+    y         INTEGER NOT NULL,
+    w         INTEGER NOT NULL,
+    h         INTEGER NOT NULL,
+    bytes     BLOB,                   -- the part encoded; NULL: the preset leaves the page
     format    TEXT,
-    length    INTEGER NOT NULL,       -- its new length; the page's own if not smaller
+    length    INTEGER NOT NULL,
     ms        INTEGER NOT NULL,       -- how long it took
-    at        INTEGER NOT NULL,       -- when; forgotten after a day
-    PRIMARY KEY (hash, preset)
-) WITHOUT ROWID;
+    at        INTEGER NOT NULL,       -- when; the latest few are kept
+    UNIQUE (hash, preset, x, y, w, h)
+);
 CREATE TABLE IF NOT EXISTS converted (
     book_id   INTEGER PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
     preset    TEXT NOT NULL,          -- a book converted, until undone
@@ -876,10 +895,28 @@ impl Catalog {
         Ok(Self { conn })
     }
 
+    fn has_table(&self, name: &str) -> Result<bool, Error> {
+        self.conn.query_row(
+            "SELECT count(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = ?1",
+            [name],
+            |r| r.get(0),
+        )
+    }
+
     fn migrate(&self) -> Result<(), Error> {
-        let version: i64 = self
+        let mut version: i64 = self
             .conn
             .pragma_query_value(None, "user_version", |r| r.get(0))?;
+        // A catalogue a build of the Optimize redesign made before it met
+        // the page copies rework says 27 or 28 for its own steps (the
+        // female:/male: tags, the samples dropped), not the copies' ones,
+        // and the first build after says 31 for it, its copies' steps
+        // skipped: it has no copy_pages, which every catalogue from 27 on
+        // has. It is upgraded from 26; the redesign's own steps run again
+        // in 30 to 31 and change nothing twice.
+        if (27..=SCHEMA_VERSION).contains(&version) && !self.has_table("copy_pages")? {
+            version = 26;
+        }
         match version {
             // From 7 on the catalogue is upgraded in place, one step at a
             // time: remaking page variants is too costly to start over.
@@ -982,8 +1019,6 @@ impl Catalog {
                 steps.push_str(VIDEOS);
                 steps.push_str(copies::COPIES);
                 steps.push_str(copies::MIGRATE_26_TO_27);
-                steps.push_str(copies::MIGRATE_28_TO_29);
-                steps.push_str(copies::MIGRATE_29_TO_30);
                 // No catalogue of 26 or before has the column (before 20
                 // the table is made by a step above, without it); one taken
                 // back to 26 by hand, as tests do, may.
@@ -995,20 +1030,30 @@ impl Catalog {
                 if !has_screen {
                     steps.push_str(copies::LIBRARY_SCREEN);
                 }
+                steps.push_str(MIGRATE_30_TO_31);
+                steps.push_str(crate::motion::MOTION);
+                steps.push_str(crate::convert::NOTHING_TABLE);
                 self.conn.execute_batch(&format!(
                     "BEGIN; {steps} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 ))?;
                 Ok(())
             }
-            27..=29 => {
+            27..=32 => {
                 let mut steps = String::new();
                 if version == 27 {
                     steps.push_str(copies::MIGRATE_27_TO_28);
                 }
-                if version <= 28 {
-                    steps.push_str(copies::MIGRATE_28_TO_29);
+                if version <= 30 {
+                    // Convert pages' previews (made if missing).
+                    steps.push_str(OPTIMISE);
+                    steps.push_str(MIGRATE_30_TO_31);
                 }
-                steps.push_str(copies::MIGRATE_29_TO_30);
+                if version <= 31 {
+                    // Schema 31 to 32: which pages move (crate::motion).
+                    steps.push_str(crate::motion::MOTION);
+                }
+                // Schema 32 to 33: books with nothing to take off.
+                steps.push_str(crate::convert::NOTHING_TABLE);
                 self.conn.execute_batch(&format!(
                     "BEGIN; {steps} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 ))
@@ -1030,7 +1075,9 @@ impl Catalog {
                     + OPTIMISE
                     + VIDEOS
                     + copies::COPIES
-                    + copies::LIBRARY_SCREEN;
+                    + copies::LIBRARY_SCREEN
+                    + crate::motion::MOTION
+                    + crate::convert::NOTHING_TABLE;
                 self.conn.execute_batch(&format!(
                     "BEGIN; {drop} {schema} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 ))?;
@@ -1116,6 +1163,10 @@ impl Catalog {
                     .zip([&d.authors, &d.publishers, &d.genres, &d.tags])
             {
                 for (pos, name) in names.iter().enumerate() {
+                    let name = match *kind {
+                        "tag" => crate::meta::tag_name(name),
+                        _ => name.clone(),
+                    };
                     insert.execute(params![book_id, kind, name, pos as i64])?;
                 }
             }
@@ -2701,8 +2752,7 @@ impl Catalog {
                  UNION SELECT hash FROM chapters
                  UNION SELECT original FROM kept_originals
                  UNION SELECT hash FROM kept_pages WHERE offset IS NULL OR file IS NOT NULL
-                 UNION SELECT hash FROM convert_pages WHERE hash IS NOT NULL
-                 UNION SELECT after FROM convert_samples WHERE after IS NOT NULL")?,
+                 UNION SELECT hash FROM convert_pages WHERE hash IS NOT NULL")?,
             set("SELECT hash FROM pages")?,
         ))
     }
@@ -2718,8 +2768,7 @@ impl Catalog {
              UNION SELECT hash FROM chapters
              UNION SELECT original FROM kept_originals
              UNION SELECT hash FROM kept_pages WHERE offset IS NULL
-             UNION SELECT hash FROM convert_pages WHERE hash IS NOT NULL
-             UNION SELECT after FROM convert_samples WHERE after IS NOT NULL",
+             UNION SELECT hash FROM convert_pages WHERE hash IS NOT NULL",
         )?;
         let rows = stmt.query_map([], |r| r.get::<_, Vec<u8>>(0))?;
         let mut out = Hashes::new();

@@ -259,11 +259,78 @@ label.pill .dot { width: 7px; height: 7px; border-radius: 50%; background: var(-
   background: color-mix(in srgb, var(--c, var(--raised)) 60%, var(--surface));
 }
 .fl-coverimg img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.fl-pages summary { list-style: none; width: fit-content; }
-.fl-pages summary::-webkit-details-marker { display: none; }
+/* One book's cover: large, with the button that opens its window. */
+.fl-covers:has(.fl-cvhero) { flex: 1 1 440px; }
+.fl-cvhero { display: grid; grid-template-columns: minmax(120px, 180px) minmax(0, 1fr); gap: 16px 20px; align-items: start; }
+.fl-cvtitle { grid-column: 1 / -1; margin: 0; }
+.fl-cvbig {
+  position: relative;
+  display: block;
+  padding: 0;
+  border: 0;
+  aspect-ratio: 2 / 3;
+  border-radius: 14px;
+  overflow: hidden;
+  cursor: pointer;
+  background: color-mix(in srgb, var(--c, var(--raised)) 60%, var(--surface));
+  box-shadow: 0 18px 50px rgba(0, 0, 0, .4);
+}
+.fl-cvbig img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.fl-cvbig:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.fl-cvhero.is-changed .fl-cvbig { box-shadow: 0 0 0 3px var(--accent), 0 18px 50px rgba(0, 0, 0, .4); }
+.fl-cvfacts { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
+.fl-cvfacts h2 { margin: 2px 0 0; }
+.fl-cvfacts .fl-facts { margin: 6px 0; }
+.fl-cvtag { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent); }
+.fl-cvbtns { display: flex; flex-wrap: wrap; gap: 8px; }
+.fl-cvhero .btn.quiet, .fl-cvwin .btn.quiet { background: transparent; color: var(--dim); }
+.fl-cvhero .btn.quiet:hover, .fl-cvwin .btn.quiet:hover { background: var(--raised); color: var(--text); }
+@media (max-width: 520px) {
+  .fl-cvhero { grid-template-columns: 112px minmax(0, 1fr); gap: 14px; }
+  .fl-cvfacts .fl-facts { display: none; }
+}
+/* The cover window: the pages to choose from; a sheet from the bottom on
+ * a phone. */
+.fl-cvwin {
+  width: min(980px, calc(100vw - 48px));
+  max-height: min(86vh, 900px);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 30px 90px rgba(0, 0, 0, .5);
+  overflow: hidden;
+}
+.fl-cvwin[open] { display: flex; flex-direction: column; }
+.fl-cvwin::backdrop { background: rgba(0, 0, 0, .55); }
+.fl-cvwin-head, .fl-cvwin-foot { display: flex; align-items: center; gap: 10px; padding: 16px 20px; }
+.fl-cvwin-head { border-bottom: 1px solid var(--line); }
+.fl-cvwin-head .grow { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.fl-cvwin-head h2 { margin: 0; font-size: 18px; }
+.fl-cvwin-foot { border-top: 1px solid var(--line); }
+.fl-cvwin-foot .grow { flex: 1; }
+.fl-cvwin .fl-pagegrid { flex: 1; min-height: 0; overflow-y: auto; margin: 0; padding: 16px 20px; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 14px 12px; }
+.fl-cvwin .fl-pagegrid label.was img { outline: 2px dashed var(--dim); outline-offset: 3px; }
+.fl-cvwin .fl-pagegrid label.was span::after { content: " · now"; }
+.fl-cvwin .fl-pagegrid label:has(input:checked) span { color: var(--accent); font-weight: 600; }
+@media (max-width: 640px) {
+  .fl-cvwin {
+    width: 100vw;
+    max-width: none;
+    max-height: 88vh;
+    margin: auto 0 0;
+    border-radius: var(--r-panel) var(--r-panel) 0 0;
+    border-width: 1px 0 0;
+  }
+  .fl-cvwin .fl-pagegrid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 8px; padding: 12px 16px; }
+  .fl-cvwin-head, .fl-cvwin-foot { padding: 12px 16px; }
+  .fl-cvwin-foot [data-cover-cancel] { display: none; }
+}
 .fl-pagegrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 8px; margin-top: 12px; }
 .fl-pagegrid label { display: flex; flex-direction: column; align-items: center; gap: 4px; cursor: pointer; position: relative; }
 .fl-pagegrid input { position: absolute; opacity: 0; }
+.fl-pagegrid picture { display: block; width: 100%; }
 .fl-pagegrid img { width: 100%; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 8px; background: var(--raised); }
 .fl-pagegrid label:has(input:checked) img { box-shadow: 0 0 0 3px var(--accent); }
 .fl-pagegrid label:has(input:focus-visible) img { outline: 2px solid var(--accent); outline-offset: 3px; }
@@ -286,7 +353,7 @@ label.pill .dot { width: 7px; height: 7px; border-radius: 50%; background: var(-
 .field.is-changed textarea,
 .field.is-changed .fl-chips { border-color: var(--accent); }
 .fl-numkind { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.fl-numkind input { width: 110px; flex: 1 1 90px; }
+.fl-numkind > input { width: 110px; flex: 1 1 90px; }
 .fl-numkind .seg { flex: none; }
 /* A list as chips (the script makes them from the comma-separated field). */
 .fl-chips {
@@ -451,14 +518,11 @@ label.pill .dot { width: 7px; height: 7px; border-radius: 50%; background: var(-
 .cv-top .fl-lead { flex: 1 1 420px; margin: 0; }
 .cv-scopes { flex-wrap: wrap; }
 .cv-two .fl-where { flex: 1 1 380px; }
-.cv-compare { flex: 999 1 560px; }
+.cv-compare { flex: 999 1 560px; min-width: 0; }
 .cv-preset .grow { gap: 4px; }
 .cv-tag { display: inline-block; padding: 1px 8px; border-radius: 999px; background: var(--raised); color: var(--dim); font-size: 12px; font-weight: 500; }
 .cv-est { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-top: 6px; }
 .cv-est b { font-size: 20px; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
-.cv-saved { padding: 2px 9px; border-radius: 999px; background: var(--ok-bg); color: var(--ok); font-size: 12px; font-weight: 600; }
-.cv-saved.small { background: var(--raised); color: var(--dim); }
-.cv-preset .bar { height: 6px; margin: 6px 0 2px; }
 .cv-down { color: var(--ok); }
 .cv-heavy { margin-top: 12px; align-items: flex-start; }
 .cv-heavy .grow { display: flex; flex-direction: column; gap: 6px; }
@@ -466,32 +530,92 @@ label.pill .dot { width: 7px; height: 7px; border-radius: 50%; background: var(-
 .cv-accept { display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--text); cursor: pointer; }
 /* Only Default needs the memory: with Lossless the warning goes. */
 .cv-two:has(input[name="preset"][value="lossless"]:checked) .cv-heavy { display: none; }
-.cv-modes { align-self: flex-start; }
-.cv-pair { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-.cv-pair figure { margin: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.cv-pair figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 8px; }
-.cv-frame { border-radius: 8px; overflow: hidden; background: var(--bg); aspect-ratio: 2 / 3; display: grid; place-items: center; }
-.cv-frame img { display: block; width: 100%; height: 100%; object-fit: contain; }
-.cv-wait { border: 1px dashed var(--line); }
-.cv-slide { display: none; }
-/* Zoom 2×: each page twice as large, scrolled to its middle. */
-.cv-compare:has(input[value="zoom"]:checked) .cv-frame { overflow: auto; place-items: start; }
-.cv-compare:has(input[value="zoom"]:checked) .cv-frame img { width: 200%; height: auto; max-width: none; }
-/* Slider: the page after over the page before, cut at the slider. */
-.cv-compare:has(input[value="slider"]:checked) .cv-pair { grid-template-columns: minmax(0, 1fr); }
-.cv-compare:has(input[value="slider"]:checked) .cv-after { position: absolute; inset: 0 0 auto; pointer-events: none; }
-.cv-compare:has(input[value="slider"]:checked) .cv-after .cv-frame { clip-path: inset(0 0 0 var(--x)); background: transparent; }
-.cv-compare:has(input[value="slider"]:checked) .cv-after figcaption { justify-content: flex-end; text-align: right; }
-.cv-compare:has(input[value="slider"]:checked) .cv-before figcaption { visibility: hidden; }
-.cv-compare:has(input[value="slider"]:checked) .cv-slide { display: block; position: absolute; inset: 0 0 auto; width: 100%; aspect-ratio: 2 / 3; margin: 0; opacity: 0; cursor: ew-resize; }
-.cv-compare:has(input[value="slider"]:checked) .cv-pair::after {
-  content: ""; position: absolute; top: 0; left: var(--x); width: 2px; aspect-ratio: auto; height: calc(100% - 32px);
-  background: var(--accent); pointer-events: none;
+/* The left column: the presets, then the books to pick. */
+.cv-side { flex: 1 1 380px; display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.cv-side .fl-where { flex: none; }
+.cv-picks { display: flex; flex-wrap: wrap; gap: 6px; }
+.cv-list { display: flex; flex-direction: column; gap: 2px; max-height: 460px; overflow-y: auto; margin: 0 -6px; padding: 0 6px; }
+.cv-book {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 7px 8px;
+  border-radius: 10px;
+  cursor: pointer;
+  background: linear-gradient(to right, color-mix(in srgb, var(--accent) 14%, transparent) var(--w), transparent var(--w)) no-repeat;
+  background-size: 100% 3px;
+  background-position: 0 100%;
 }
+.cv-book:hover { background-color: var(--raised); }
+.cv-book input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+.cv-book-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-bpp { font-variant-numeric: tabular-nums; font-weight: 600; }
+.cv-book:has(input:not(:checked)) { opacity: .55; }
+.cv-book-size { min-width: 7ch; text-align: right; font-variant-numeric: tabular-nums; }
+/* The preview: the page at 1:1 in a window, as it is left of the line,
+ * the part in view as the preset makes it right of it. Dragged to move. */
+.cv-view {
+  position: relative;
+  height: min(64vh, 760px);
+  min-height: 320px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--bg);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  outline-offset: 3px;
+}
+.cv-view.grabbing { cursor: grabbing; }
+.cv-layer { position: absolute; inset: 0; overflow: hidden; }
+.cv-made { clip-path: inset(0 0 0 var(--x)); }
+.cv-page { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.cv-page img { position: absolute; display: block; max-width: none; image-rendering: auto; pointer-events: none; }
+.cv-now { left: 0; top: 0; }
+.cv-split {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--x);
+  width: 2px;
+  margin-left: -1px;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .35);
+  cursor: ew-resize;
+}
+.cv-split::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 30px;
+  height: 30px;
+  margin: -15px 0 0 -15px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .4);
+}
+.cv-state {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(10, 11, 14, .72);
+  color: #fff;
+  font-size: 12px;
+  pointer-events: none;
+  transition: opacity .2s;
+}
+.cv-view:not(.busy) .cv-state { opacity: 0; }
+.cv-caption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
+.cv-hint { margin: 0; }
 .cv-strip { display: flex; flex-direction: column; gap: 8px; }
 .cv-thumbs { display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 4px; }
-.cv-thumbs a { flex: none; width: 54px; aspect-ratio: 2 / 3; border-radius: 6px; overflow: hidden; background: var(--bg); }
+.cv-thumbs a { position: relative; flex: none; width: 54px; aspect-ratio: 2 / 3; border-radius: 6px; overflow: hidden; background: var(--bg); }
 .cv-thumbs a[aria-current] { outline: 2px solid var(--accent); outline-offset: 2px; }
+.cv-thumbs span { position: absolute; left: 3px; bottom: 3px; padding: 0 4px; border-radius: 4px; background: rgba(10, 11, 14, .75); color: #fff; font-size: 11px; font-variant-numeric: tabular-nums; }
 .cv-thumbs img { display: block; width: 100%; height: 100%; object-fit: cover; }
 
 @media (max-width: 900px) {

@@ -161,8 +161,9 @@ fn default_page(
     format: &str,
     limits: &Limits,
 ) -> Result<Option<(Vec<u8>, &'static str)>, variants::Error> {
-    // AVIF already: encoding it again only loses.
-    if format == "avif" {
+    // AVIF already: encoding it again only loses. Animated: a still AVIF
+    // would keep only its first frame.
+    if format == "avif" || crate::motion::moves(bytes, format) {
         return Ok(None);
     }
     let pixels = match variants::decode(bytes, limits) {
@@ -190,6 +191,60 @@ fn default_page(
         )));
     }
     Ok(Some((out, "avif")))
+}
+
+/// A part of a page, `w` by `h` from `x`, `y` (as shown, its turn
+/// applied), encoded as `preset` encodes pages: what Convert pages'
+/// preview shows at 1:1. `None` when the preset leaves the page as it is.
+/// The part is cut to the page.
+pub fn preview_part(
+    bytes: &[u8],
+    format: &str,
+    preset: Preset,
+    limits: &Limits,
+    (x, y, w, h): (u32, u32, u32, u32),
+) -> Result<Option<(Vec<u8>, &'static str)>, variants::Error> {
+    let leaves = match preset {
+        Preset::Default => format == "avif",
+        Preset::Lossless => !matches!(format, "png" | "bmp"),
+    };
+    if leaves || crate::motion::moves(bytes, format) {
+        return Ok(None);
+    }
+    let pixels = match variants::decode(bytes, limits) {
+        Ok(p) => p,
+        Err(variants::Error::Unsupported(_)) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let x = x.min(pixels.width.saturating_sub(1));
+    let y = y.min(pixels.height.saturating_sub(1));
+    let w = w.min(pixels.width - x).max(1);
+    let h = h.min(pixels.height - y).max(1);
+    let size = if pixels.gray { 1 } else { 3 };
+    let mut data = Vec::with_capacity((w * h) as usize * size);
+    for row in y..y + h {
+        let at = (row as usize * pixels.width as usize + x as usize) * size;
+        data.extend_from_slice(&pixels.data[at..at + w as usize * size]);
+    }
+    let part = variants::Pixels {
+        width: w,
+        height: h,
+        gray: pixels.gray,
+        data,
+    };
+    Ok(Some(match preset {
+        Preset::Default => (encode_avif(&part)?, "avif"),
+        Preset::Lossless => {
+            let rgb: Vec<u8> = if part.gray {
+                part.data.iter().flat_map(|&v| [v, v, v]).collect()
+            } else {
+                part.data
+            };
+            let out = koma_webp::encode_lossless_rgb(&rgb, w, h)
+                .map_err(|e| variants::Error::Encode(e.to_string()))?;
+            (out, "webp")
+        }
+    }))
 }
 
 /// What converting a page of `pixels` with `preset` may cost in memory:
@@ -266,6 +321,10 @@ fn lossless_page(
         // Lossy already, or animated (GIF): left as they are.
         _ => return Ok(None),
     };
+    // An APNG: a still WebP would keep only its first frame.
+    if crate::motion::moves(bytes, format) {
+        return Ok(None);
+    }
     let mut reader = ImageReader::with_format(Cursor::new(bytes), fmt);
     let mut image_limits = image::Limits::default();
     image_limits.max_alloc = Some(limits.max_alloc);
@@ -830,6 +889,27 @@ impl Catalog {
 
     /// Why a book cannot be converted, if it cannot (shown before it is
     /// queued; looked at again when it is converted).
+    /// A book Default went through whose pages all stayed as they were:
+    /// kept with the file it had, so a new file is offered again.
+    pub fn convert_found_nothing(
+        &self,
+        book: i64,
+        preset: Preset,
+        original: &blake3::Hash,
+    ) -> Result<(), Error> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO convert_nothing (book_id, preset, original, at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![
+                book,
+                preset.as_str(),
+                original.as_bytes(),
+                crate::accounts::now()
+            ],
+        )?;
+        Ok(())
+    }
+
     pub fn convert_blocker(&self, book: i64) -> Result<Option<&'static str>, Error> {
         Ok(match self.convert_info(book)? {
             None => Some("it is gone"),
@@ -845,7 +925,9 @@ impl Catalog {
                 "SELECT path, original, original_ext, size, gone IS NOT NULL OR trash IS NOT NULL,
                    EXISTS(SELECT 1 FROM chapters WHERE book_id = books.id),
                    EXISTS(SELECT 1 FROM pages WHERE book_id = books.id AND file IS NOT NULL),
-                   EXISTS(SELECT 1 FROM converted WHERE book_id = books.id)
+                   EXISTS(SELECT 1 FROM converted WHERE book_id = books.id),
+                   EXISTS(SELECT 1 FROM convert_nothing n
+                          WHERE n.book_id = books.id AND n.original = books.original)
                  FROM books WHERE id = ?1",
                 [book],
                 |r| {
@@ -864,7 +946,9 @@ impl Catalog {
                     } else if r.get(6)? || original.is_none() {
                         Some("it is not stored as one file yet")
                     } else if r.get(7)? {
-                        Some("it was converted already")
+                        Some(CONVERTED)
+                    } else if r.get(8)? {
+                        Some(NOTHING_SMALLER)
                     } else if !original
                         .as_ref()
                         .is_some_and(|(_, e)| matches!(e.as_str(), "cbz" | "zip"))
@@ -881,6 +965,27 @@ impl Catalog {
 }
 
 // A book.
+
+/// Why a book is left: converted by Koma-1 already.
+pub const CONVERTED: &str = "it was converted already";
+
+/// Why a book is left: Optimize went through it and no page got smaller.
+pub const NOTHING_SMALLER: &str = "it was optimized already: no page got smaller";
+
+/// Schema 32 to 33: books Default went through without a page getting
+/// smaller ([`NOTHING_SMALLER`]), with the file they had then.
+pub(crate) const NOTHING_TABLE: &str = "CREATE TABLE IF NOT EXISTS convert_nothing (
+    book_id   INTEGER PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
+    preset    TEXT NOT NULL,          -- crate::convert::Preset
+    original  BLOB NOT NULL,          -- the book's file then (books.original)
+    at        INTEGER NOT NULL
+);";
+
+/// Whether a book is left because Optimize has done what it can with it:
+/// such books are not offered again.
+pub fn optimized(why: Option<&str>) -> bool {
+    matches!(why, Some(CONVERTED | NOTHING_SMALLER))
+}
 
 /// How converting a book went.
 #[derive(Debug, PartialEq, Eq)]
@@ -1058,6 +1163,12 @@ pub fn convert_book(
     }
     if !done.values().any(Option::is_some) {
         catalog.convert_forget_pages(book)?;
+        // Optimized already, as far as Default goes: not offered again
+        // while the book's file stays this one. (A book Lossless leaves
+        // may still get smaller with Default.)
+        if preset == Preset::Default {
+            catalog.convert_found_nothing(book, preset, &orig_hash)?;
+        }
         return Ok(Outcome::Left("no page would get smaller".into()));
     }
     let written = match write_book(blobs, &pages, &done, (&orig_hash, &orig_ext)) {

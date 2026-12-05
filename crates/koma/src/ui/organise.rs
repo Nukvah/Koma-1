@@ -1040,6 +1040,81 @@ pub struct DetailsPage<'a> {
     pub cover: i64,
 }
 
+/// One book's cover: large, what it was, and the button that opens the
+/// pages in their own window to choose another. The choice is a field of
+/// the details form, saved with them.
+fn cover_picker(p: &DetailsPage<'_>, b: &DetailBook) -> Markup {
+    let what = if p.cosplay {
+        ("photo", "photos")
+    } else {
+        ("page", "pages")
+    };
+    let total = b.pages.max(p.pages.len() as i64);
+    let first = if p.cosplay {
+        "Back to the first photo"
+    } else {
+        "Back to the first page"
+    };
+    html! {
+        div class="fl-cvhero" data-field="cover" data-of=(total) data-what=(what.0) {
+            h2 class="fl-label fl-cvtitle" { "Cover" }
+            button class="fl-cvbig" type="button" data-cover-open aria-label="Replace cover"
+                style=[b.colour.as_ref().map(|c| format!("--c:{c}"))] {
+                @if let Some(u) = &b.cover {
+                    picture class="av" data-cover-was { (super::library::avif_source(u)) img src=(u.url) alt=""; }
+                }
+                img class="fl-cvnew" alt="" data-cover-img hidden;
+            }
+            div class="fl-cvfacts" {
+                span class="tag fl-cvtag" data-cover-tag hidden { "New cover · not saved" }
+                h2 data-cover-text { (capital(what.0)) " " (p.cover) " of " (total) }
+                span class="dim small" data-cover-was-text {
+                    @if p.cover == 1 { "The first " (what.0) "." } @else { "Chosen in Koma-1, not the first " (what.0) "." }
+                }
+                dl class="fl-facts" {
+                    dt { "Shown on" } dd { "the library, the series, search and the reader's end page" }
+                    dt { "The files" } dd { "not changed: the choice is kept in Koma-1" }
+                }
+                div class="fl-cvbtns" {
+                    button class="btn" type="button" data-cover-open { (icon(Icon::Images)) "Replace cover" }
+                    button class="btn quiet" type="button" data-cover-first hidden[p.cover == 1] { (icon(Icon::Undo)) (first) }
+                }
+            }
+            input type="hidden" name="was_cover" value=(p.cover);
+            dialog class="fl-cvwin" aria-labelledby="cvwin-title" {
+                div class="fl-cvwin-head" {
+                    span class="grow" {
+                        h2 id="cvwin-title" { "Choose a cover" }
+                        span class="dim small" {
+                            (plural(total, what)) " · click one, or use the arrow keys and Enter"
+                            @if (p.pages.len() as i64) < total { " · the first " (p.pages.len()) " shown" }
+                        }
+                    }
+                    button class="btn quiet" type="button" data-cover-cancel aria-label="Close" { (icon(Icon::X)) }
+                }
+                div class="fl-pagegrid" {
+                    @for (n, url) in p.pages {
+                        label class=[(*n == p.cover).then_some("was")] {
+                            input type="radio" name="cover" value=(n) checked[*n == p.cover];
+                            picture class="av" {
+                                (super::library::avif_source(url))
+                                img src=(url.url) alt={ (capital(what.0)) " " (n) } loading="lazy" decoding="async";
+                            }
+                            span class="small" { (n) }
+                        }
+                    }
+                }
+                div class="fl-cvwin-foot" {
+                    button class="btn quiet" type="button" data-cover-first-pick { (icon(Icon::Undo)) "First " (what.0) }
+                    span class="grow" {}
+                    button class="btn" type="button" data-cover-cancel { "Cancel" }
+                    button class="btn primary" type="button" data-cover-use { "Use " (what.0) " " span data-cover-n { (p.cover) } }
+                }
+            }
+        }
+    }
+}
+
 pub fn details_page(p: &DetailsPage<'_>) -> Markup {
     let many = p.books.len() > 1;
     let field = |name: &str| p.fields.iter().find(|f| f.name == name);
@@ -1073,42 +1148,24 @@ pub fn details_page(p: &DetailsPage<'_>) -> Markup {
             form id="details" class="fl-two" method="post" action="/details" data-changes {
                 @for b in p.books { input type="hidden" name="b" value=(b.id); }
                 section class="fl-card fl-covers" aria-label="Covers" {
-                    h2 { @if many { "Covers" } @else { "Cover" } }
-                    div class="fl-coverrow" {
-                        @for b in p.books.iter().take(6) {
-                            div class="fl-cover" {
-                                span class="fl-coverimg" style=[b.colour.as_ref().map(|c| format!("--c:{c}"))] {
-                                    @if let Some(u) = &b.cover {
-                                        picture class="av" { (super::library::avif_source(u)) img src=(u.url) alt="" loading="lazy"; }
-                                    }
-                                }
-                                span class="dim small" { (b.label) }
-                            }
-                        }
-                        @if p.books.len() > 6 { span class="dim small" { "and " (p.books.len() - 6) " more" } }
-                    }
-                    @if !p.pages.is_empty() {
-                        details class="fl-pages" {
-                            summary class="btn" { @if p.cosplay { "Use a photo…" } @else { "Use a page…" } }
-                            div class="fl-pagegrid" {
-                                @for (n, url) in p.pages {
-                                    label {
-                                        input type="radio" name="cover" value=(n) checked[*n == p.cover];
-                                        picture class="av" {
-                                            (super::library::avif_source(url))
-                                            img src=(url.url) alt={ "Page " (n) } loading="lazy";
+                    @if let (false, Some(b)) = (many || p.pages.is_empty(), p.books.first()) {
+                        (cover_picker(p, b))
+                    } @else {
+                        h2 { @if many { "Covers" } @else { "Cover" } }
+                        div class="fl-coverrow" {
+                            @for b in p.books.iter().take(6) {
+                                div class="fl-cover" {
+                                    span class="fl-coverimg" style=[b.colour.as_ref().map(|c| format!("--c:{c}"))] {
+                                        @if let Some(u) = &b.cover {
+                                            picture class="av" { (super::library::avif_source(u)) img src=(u.url) alt="" loading="lazy"; }
                                         }
-                                        span class="small" { (n) }
                                     }
+                                    span class="dim small" { (b.label) }
                                 }
                             }
+                            @if p.books.len() > 6 { span class="dim small" { "and " (p.books.len() - 6) " more" } }
                         }
-                        input type="hidden" name="was_cover" value=(p.cover);
-                        @if p.cover != 1 {
-                            button class="btn" type="submit" name="cover" value="1" { "Back to the first page" }
-                        }
-                    } @else if many {
-                        p class="small dim" { "A cover is chosen one book at a time." }
+                        @if many { p class="small dim" { "A cover is chosen one book at a time." } }
                     }
                     h2 { "Read from the files" }
                     dl class="fl-facts" {
@@ -1364,17 +1421,29 @@ pub fn add_page(p: &AddPage<'_>) -> Markup {
 
 // Converting pages (M9, waves 3 and 4a).
 
-/// A sample page in the compare.
-pub struct ConvertSample {
+/// A book in Convert pages' list, weighed.
+pub struct ConvertWeight {
+    pub id: i64,
+    pub label: String,
+    pub size: u64,
+    /// Bits per pixel of its pages.
+    pub bpp: f64,
+    pub pages: i64,
+}
+
+/// A page the preview can show: the heaviest for their pixels.
+pub struct PreviewPage {
     /// `Volume 4, page 37`.
     pub label: String,
-    /// The page now: its URL, format and bytes.
-    pub before: (String, String, u64),
-    /// What the preset made: its URL (None: not smaller, kept as it is),
-    /// format and bytes. None until converted.
-    pub after: Option<(Option<String>, String, u64)>,
-    /// A small picture of it, for the strip.
+    /// Its hash (hex), the URL of the page as it is, and of a small picture.
+    pub hash: String,
+    pub url: String,
     pub thumb: String,
+    pub format: String,
+    pub length: u64,
+    pub width: u32,
+    pub height: u32,
+    pub bpp: f64,
 }
 
 /// What Convert pages shows.
@@ -1391,104 +1460,64 @@ pub struct ConvertPage<'a> {
     /// Books picked in select mode.
     pub picked: bool,
     pub books: &'a [crate::optimise::ConvertBook],
+    /// The books that would be converted, the heaviest for their pixels
+    /// first.
+    pub ranked: &'a [ConvertWeight],
     /// Days originals are kept; 0: until removed.
     pub days: i64,
     /// The night window, if one is set: `01:00–06:00`.
     pub window: Option<String>,
-    pub estimates: &'a [(crate::convert::Preset, crate::estimate::Estimate)],
-    /// The preset the compare shows, its samples (the least saved first),
-    /// and the one shown.
+    /// Each preset, and the pages it converts: how many, bytes, pixels.
+    pub presets: &'a [(crate::convert::Preset, (i64, u64, u64))],
+    /// The preset the preview shows, its pages (the heaviest first), and
+    /// the one shown.
     pub cmp: crate::convert::Preset,
-    pub samples: &'a [ConvertSample],
-    pub picked_sample: usize,
+    pub pages: &'a [PreviewPage],
+    pub picked_page: usize,
     /// Pages Default needs more memory for than the process may use.
     pub heavy: Option<&'a crate::optimise::Heavy>,
     /// Optimize was sent without accepting that: the warning is marked.
     pub unaccepted: bool,
+    /// Animated pages of these books (crate::motion): how many, their
+    /// bytes. Left as they are, and out of the bits per pixel.
+    pub moving: (i64, u64),
+    /// Books left out: optimized by Koma-1 already.
+    pub optimized: usize,
 }
 
-/// `about 25 min`.
-fn duration(seconds: i64) -> String {
-    match seconds {
-        ..60 => "under a minute".to_owned(),
-        60..5400 => format!("about {} min", (seconds + 59) / 60),
-        _ => format!("about {} h", (seconds + 1799) / 3600),
+/// `2.4 bpp`.
+fn bpp_text(bpp: f64) -> String {
+    if bpp >= 10.0 {
+        format!("{bpp:.0} bpp")
+    } else {
+        format!("{bpp:.1} bpp")
     }
 }
 
-fn estimate_text(
-    preset: crate::convert::Preset,
-    e: &crate::estimate::Estimate,
-    of: usize,
-    window: bool,
-) -> Markup {
-    let books = |n: i64| plural(n, ("book", "books"));
-    html! {
-        @match (e.after, e.books) {
-            (_, 0) => {
-                span class="cv-est" { b { "No change" } }
-                span class="dim small" {
-                    @if preset == crate::convert::Preset::Lossless { "None of these books has PNG or BMP pages." }
-                    @else { "These books' pages are AVIF already, or can't be read yet." }
-                }
-            },
-            (None, _) => {
-                span class="cv-est" data-estimating { b { "Estimating…" } span class="dim small" { (e.done) " of " (e.samples) " sample pages" } }
-                span class="bar" style="--p:0" aria-hidden="true" {}
-                span class="dim small" { (books(e.books)) " with pages to optimize" }
-            },
-            (Some(after), _) => {
-                @let saved = e.before.saturating_sub(after);
-                @let pct = (saved * 100).checked_div(e.before).unwrap_or(0);
-                span class="cv-est" {
-                    b { (human_size(e.before)) " → " (human_size(after)) }
-                    span class={ "cv-saved" @if pct < 10 { " small" } } { "saves about " (human_size(saved)) " · " (pct) "%" }
-                }
-                span class="bar" style={ "--p:" (100 - pct) } aria-hidden="true" {}
-                span class="dim small" {
-                    @if e.books as usize == of { "All " (books(e.books)) " have pages to optimize" }
-                    @else { (e.books) " of " (books(of as i64)) " have pages to optimize; the others stay as they are" }
-                    @if let Some(s) = e.seconds { " · " (duration(s)) @if window { " of the night" } }
-                }
-            },
-        }
-    }
-}
+/// The bits per pixel the list's quick picks pick above.
+const PICK_ABOVE: [f64; 3] = [4.0, 2.0, 1.0];
 
 pub fn convert_page(p: &ConvertPage<'_>) -> Markup {
     use crate::convert::Preset;
-    let going: Vec<&crate::optimise::ConvertBook> =
-        p.books.iter().filter(|b| b.left.is_none()).collect();
     let left: Vec<&crate::optimise::ConvertBook> =
         p.books.iter().filter(|b| b.left.is_some()).collect();
-    let size: u64 = going.iter().map(|b| b.size).sum();
-    let n = going.len() as i64;
-    let estimating = p
-        .estimates
-        .iter()
-        .any(|(_, e)| e.after.is_none() && e.books > 0);
-    let saved_default = p
-        .estimates
-        .iter()
-        .find(|(pr, _)| *pr == Preset::Default)
-        .and_then(|(_, e)| e.saved());
+    let size: u64 = p.ranked.iter().map(|b| b.size).sum();
+    let n = p.ranked.len() as i64;
+    let heaviest = p.ranked.first().map_or(1.0, |b| b.bpp.max(0.1));
     let bar = html! {
-        span class="grow" {
+        span class="grow" data-picked-count {
             b { (plural(n, ("book", "books"))) " · " (human_size(size)) }
             span class="dim" {
-                @if let Some(s) = saved_default { " · about " (human_size(s)) " saved with Default" }
                 " · originals kept " @if p.days > 0 { (p.days) " days" } @else { "until removed" }
             }
         }
         a class="btn" href=(p.back.0) { "Cancel" }
-        button class="btn primary" type="submit" form="convert" disabled[n == 0] {
+        button class="btn primary" type="submit" form="convert" disabled[n == 0] data-convert-button {
             "Optimize " (plural(n, ("book", "books")))
         }
     };
-    let shown = p.samples.get(p.picked_sample);
+    let shown = p.pages.get(p.picked_page);
     let link = |cmp: Preset, i: usize| format!("/convert?{}&cmp={}&p={i}", p.query, cmp.as_str());
-    let picture =
-        |url: &str, alt: &str| html! { img src=(url) alt=(alt) loading="lazy" decoding="async"; };
     flow(Flow {
         title: "Optimize Pages",
         theme: p.theme,
@@ -1498,8 +1527,12 @@ pub fn convert_page(p: &ConvertPage<'_>) -> Markup {
         sub: html! {
             (p.name) " · "
             @if p.picked { (plural(p.books.len() as i64, ("book", "books"))) " picked" }
+            @else if p.optimized > 0 { "every book not optimized yet · " (plural(p.books.len() as i64, ("book", "books"))) }
             @else { "every book · " (plural(p.books.len() as i64, ("book", "books"))) }
             ", " (human_size(p.books.iter().map(|b| b.size).sum()))
+            @if p.optimized > 0 {
+                span class="dim" { " · " (plural(p.optimized as i64, ("book", "books"))) " optimized already, left out" }
+            }
         },
         steps: &[],
         aside: None,
@@ -1507,7 +1540,8 @@ pub fn convert_page(p: &ConvertPage<'_>) -> Markup {
         main: html! {
             div class="cv-top" {
                 p class="fl-lead dim" {
-                    "The estimates come from up to " (crate::estimate::SAMPLES) " pages picked across the books and optimized for real, so they are close, not exact. "
+                    "Bits per pixel (bpp) is a page's size over its pixels: the higher, the more a preset can take off. "
+                    "The books and pages are ranked by it; the preview shows a part of the heaviest pages at 1:1, as the preset makes it. "
                     "Each page is checked before it counts; a page that wouldn't get smaller stays as it is. "
                     "Books keep their place, details and everyone's reading progress."
                 }
@@ -1519,70 +1553,112 @@ pub fn convert_page(p: &ConvertPage<'_>) -> Markup {
                     }
                 }
             }
-            form id="convert" class="fl-two cv-two" method="post" action="/convert" data-estimate=[estimating.then(|| format!("/convert/estimate?{}", p.query))] {
+            form id="convert" class="fl-two cv-two" method="post" action="/convert" {
                 input type="hidden" name="scope" value=(p.query);
-                section class="fl-card fl-where" aria-label="Preset" {
-                    div class="fl-plan-head" {
-                        h2 { "Preset" }
-                    }
-                    div class="fl-targets" {
-                        @for (preset, e) in p.estimates {
-                            label class="fl-target cv-preset" {
-                                input type="radio" name="preset" value=(preset.as_str()) checked[*preset == Preset::Default];
+                div class="cv-side" {
+                    section class="fl-card fl-where" aria-label="Preset" {
+                        div class="fl-plan-head" { h2 { "Preset" } }
+                        div class="fl-targets" {
+                            @for (preset, (pages, bytes, pixels)) in p.presets {
+                                label class="fl-target cv-preset" {
+                                    input type="radio" name="preset" value=(preset.as_str()) checked[*preset == Preset::Default];
+                                    span class="grow" {
+                                        b { (preset.label()) " " span class="cv-tag" { @if *preset == Preset::Default { "AVIF" } @else { "WebP" } } }
+                                        span class="dim" { (preset.about()) }
+                                        span class="cv-est" {
+                                            @if *pages == 0 {
+                                                b { "No change" }
+                                                span class="dim small" {
+                                                    @if *preset == Preset::Lossless { "None of these books has PNG or BMP pages." }
+                                                    @else { "These books' pages are AVIF already, or can't be read yet." }
+                                                }
+                                            } @else {
+                                                b { (bpp_text(crate::preview::bpp(*bytes, *pixels))) }
+                                                span class="dim small" { "now, over the " (plural(*pages, ("page", "pages"))) " it converts · " (human_size(*bytes)) }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        @if let Some(h) = p.heavy {
+                            div class={ "note warn cv-heavy" @if p.unaccepted { " cv-ask" } } {
+                                (icon(Icon::TriangleAlert))
                                 span class="grow" {
-                                    b { (preset.label()) " " span class="cv-tag" { @if *preset == Preset::Default { "AVIF" } @else { "WebP" } } }
-                                    span class="dim" { (preset.about()) }
-                                    (estimate_text(*preset, e, going.len(), p.window.is_some()))
+                                    b { (plural(h.pages, ("page needs", "pages need"))) " more memory than Koma-1 may use" }
+                                    " With Default, the largest (" (h.largest.0) "×" (h.largest.1) ") needs about " (human_size(h.need))
+                                    "; Koma-1 may use " (human_size(h.memory)) ". They are optimized all the same, one at a time, "
+                                    "but the system may stop the worker if memory runs out. More memory is the fix."
+                                    label class="cv-accept" {
+                                        input type="checkbox" name="heavy" value="1" required data-heavy;
+                                        " Optimize them anyway"
+                                    }
+                                    @if p.unaccepted { span class="small" { "Accept this to optimize with Default, or cancel." } }
                                 }
                             }
                         }
-                    }
-                    @if let Some(h) = p.heavy {
-                        div class={ "note warn cv-heavy" @if p.unaccepted { " cv-ask" } } {
-                            (icon(Icon::TriangleAlert))
-                            span class="grow" {
-                                b { (plural(h.pages, ("page needs", "pages need"))) " more memory than Koma-1 may use" }
-                                " With Default, the largest (" (h.largest.0) "×" (h.largest.1) ") needs about " (human_size(h.need))
-                                "; Koma-1 may use " (human_size(h.memory)) ". They are optimized all the same, one at a time, "
-                                "but the system may stop the worker if memory runs out. More memory is the fix."
-                                label class="cv-accept" {
-                                    input type="checkbox" name="heavy" value="1" required data-heavy;
-                                    " Optimize them anyway"
-                                }
-                                @if p.unaccepted { span class="small" { "Accept this to optimize with Default, or cancel." } }
-                            }
-                        }
-                    }
-                    dl class="fl-facts" {
-                        dt { "When" }
-                        dd {
-                            @match &p.window {
-                                Some(w) => { "In the night window, " (w) ". Run now on Jobs starts it at once." },
-                                None => { "As soon as the worker is free: one book at a time." },
-                            }
-                        }
-                        dt { "Originals" }
-                        dd {
-                            "Kept "
-                            @if p.days > 0 { "for " (p.days) " days" } @else { "until removed" }
-                            " (" (human_size(size)) " meanwhile). Undo on Jobs puts the books back exactly as they were."
-                        }
-                        @if !left.is_empty() {
-                            dt { "Left as they are" }
+                        dl class="fl-facts" {
+                            dt { "When" }
                             dd {
-                                @for b in left.iter().take(6) {
-                                    span class="fl-row" { b { (b.label) } span class="dim" { " · " (b.left.unwrap_or_default()) } }
-                                    br;
+                                @match &p.window {
+                                    Some(w) => { "In the night window, " (w) ". Run now on Jobs starts it at once." },
+                                    None => { "As soon as the worker is free: one book at a time." },
                                 }
-                                @if left.len() > 6 { span class="dim" { "and " (left.len() - 6) " more" } }
+                            }
+                            dt { "Originals" }
+                            dd {
+                                "Kept "
+                                @if p.days > 0 { "for " (p.days) " days" } @else { "until removed" }
+                                ". Undo on Jobs puts the books back exactly as they were."
+                            }
+                            @if p.moving.0 > 0 {
+                                dt { "Animated" }
+                                dd {
+                                    (plural(p.moving.0, ("page", "pages"))) " (" (human_size(p.moving.1)) ") that move, GIF, WebP or APNG: "
+                                    "left as they are, and not counted in bits per pixel. A still page would keep only their first frame."
+                                }
+                            }
+                            @if !left.is_empty() {
+                                dt { "Left as they are" }
+                                dd {
+                                    @for b in left.iter().take(6) {
+                                        span class="fl-row" { b { (b.label) } span class="dim" { " · " (b.left.unwrap_or_default()) } }
+                                        br;
+                                    }
+                                    @if left.len() > 6 { span class="dim" { "and " (left.len() - 6) " more" } }
+                                }
+                            }
+                        }
+                    }
+                    @if !p.ranked.is_empty() {
+                        section class="fl-card cv-books" aria-label="Books" {
+                            input type="hidden" name="pick" value="1";
+                            div class="fl-plan-head" {
+                                h2 { "Books" span class="dim small" { " · the heaviest first" } }
+                                div class="cv-picks" role="group" aria-label="Pick" {
+                                    @for above in PICK_ABOVE {
+                                        button class="btn small" type="button" data-above=(above) { "Above " (above) " bpp" }
+                                    }
+                                    button class="btn small" type="button" data-above="0" { "All" }
+                                }
+                            }
+                            div class="cv-list" {
+                                @for b in p.ranked {
+                                    label class="cv-book" style={ "--w:" (format!("{:.1}", (b.bpp / heaviest * 100.0).min(100.0))) "%" } {
+                                        input type="checkbox" name="only" value=(b.id) checked data-bpp=(format!("{:.3}", b.bpp)) data-size=(b.size);
+                                        span class="cv-book-name" { (b.label) }
+                                        span class="cv-bpp" { (bpp_text(b.bpp)) }
+                                        span class="dim small cv-book-size" { (human_size(b.size)) }
+                                    }
+                                }
                             }
                         }
                     }
                 }
-                section class="fl-card cv-compare" aria-label="Compare" {
+                section class="fl-card cv-compare" aria-label="Preview" {
                     div class="fl-plan-head" {
-                        h2 { "Compare" @if let Some(s) = shown { span class="dim small" { " · " (s.label) } } }
-                        nav class="seg" aria-label="Preset to compare" {
+                        h2 { "Preview" @if let Some(s) = shown { span class="dim small" { " · " (s.label) } } }
+                        nav class="seg" aria-label="Preset to preview" {
                             @for preset in Preset::ALL {
                                 a href=(link(preset, 0)) aria-current=[(preset == p.cmp).then_some("true")] { (preset.label()) }
                             }
@@ -1593,44 +1669,36 @@ pub fn convert_page(p: &ConvertPage<'_>) -> Markup {
                             p class="dim" { "No page of these books would change with " (p.cmp.label()) "." }
                         },
                         Some(s) => {
-                            div class="seg cv-modes" role="radiogroup" aria-label="How to compare" {
-                                label { input type="radio" name="cv-mode" value="side" checked; span { "Side by side" } }
-                                label { input type="radio" name="cv-mode" value="slider"; span { "Slider" } }
-                                label { input type="radio" name="cv-mode" value="zoom"; span { "Zoom 2×" } }
-                            }
-                            div class="cv-pair" style="--x:50%" {
-                                figure class="cv-before" {
-                                    div class="cv-frame" { (picture(&s.before.0, &format!("{} as it is", s.label))) }
-                                    figcaption { b { "Now" } span class="dim small" { (s.before.1.to_uppercase()) " · " (human_size(s.before.2)) } }
-                                }
-                                figure class="cv-after" {
-                                    @match &s.after {
-                                        None => {
-                                            div class="cv-frame cv-wait" { span class="dim" { "Optimizing…" } }
-                                            figcaption { b { (p.cmp.label()) } span class="dim small" { "not optimized yet" } }
-                                        },
-                                        Some((url, fmt, len)) => {
-                                            div class="cv-frame" { (picture(url.as_deref().unwrap_or(&s.before.0), &format!("{} with {}", s.label, p.cmp.label()))) }
-                                            figcaption {
-                                                b { (p.cmp.label()) }
-                                                span class="dim small" {
-                                                    @if url.is_some() {
-                                                        (fmt.to_uppercase()) " · " (human_size(*len)) " · "
-                                                        span class="cv-down" { "−" ((s.before.2.saturating_sub(*len) * 100).checked_div(s.before.2).unwrap_or(0)) "%" }
-                                                    } @else { "stays as it is: it would not get smaller" }
-                                                }
-                                            }
-                                        },
+                            div class="cv-view" tabindex="0" role="img"
+                                aria-label={ (s.label) ": as it is on the left of the line, with " (p.cmp.label()) " on the right; drag to move around the page" }
+                                data-pg=(s.hash) data-preset=(p.cmp.as_str()) data-w=(s.width) data-h=(s.height) style="--x:50%" {
+                                div class="cv-layer" {
+                                    div class="cv-page" {
+                                        // Not decoded apart (`decoding="async"`): a large page then
+                                        // stayed unpainted in mobile Chromium.
+                                        img class="cv-now" src=(s.url) alt="" draggable="false";
                                     }
                                 }
-                                input class="cv-slide" type="range" min="0" max="100" value="50" aria-label="Before and after";
+                                div class="cv-layer cv-made" {
+                                    div class="cv-page" {
+                                        img class="cv-part" alt="" draggable="false" hidden;
+                                    }
+                                }
+                                span class="cv-split" aria-hidden="true" {}
+                                span class="cv-state" { "Encoding…" }
                             }
+                            div class="cv-caption" {
+                                span { b { "Now" } span class="dim small" { " · " (s.format.to_uppercase()) " · " (bpp_text(s.bpp)) " · " (human_size(s.length)) } }
+                                span data-made { b { (p.cmp.label()) } span class="dim small" data-made-text { " · encoding the part in view…" } }
+                            }
+                            p class="dim small cv-hint" { "At 1:1: one pixel of the page to one of the screen. Drag to move around the page (or the arrow keys); the part in view is encoded again where you let go. Drag the line to compare." }
                             div class="cv-strip" {
-                                span class="dim small" { "Sample pages · the one with the least saved first" }
-                                nav class="cv-thumbs" aria-label="Sample pages" {
-                                    @for (i, t) in p.samples.iter().enumerate() {
-                                        a href=(link(p.cmp, i)) aria-current=[(i == p.picked_sample).then_some("true")] title=(t.label) {
+                                span class="dim small" { "The heaviest pages · bits per pixel" }
+                                nav class="cv-thumbs" aria-label="Pages to preview" {
+                                    @for (i, t) in p.pages.iter().enumerate() {
+                                        a href=(link(p.cmp, i)) aria-current=[(i == p.picked_page).then_some("true")] title=(t.label) {
                                             img src=(t.thumb) alt=(t.label) loading="lazy" decoding="async";
+                                            span { (format!("{:.1}", t.bpp)) }
                                         }
                                     }
                                 }

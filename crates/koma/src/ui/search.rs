@@ -103,6 +103,14 @@ impl TermHit {
         format!("{field}:\"{}\"", self.name)
     }
 
+    /// As shown: a tag for one sex with its sign (`robot♀️`).
+    fn shown(&self) -> String {
+        match self.kind.as_str() {
+            "author" | "publisher" | "genre" => self.name.clone(),
+            _ => crate::meta::tag_label(&self.name),
+        }
+    }
+
     fn person(&self) -> bool {
         matches!(self.kind.as_str(), "author" | "publisher")
     }
@@ -367,7 +375,7 @@ pub fn quick(q: &Quick<'_>) -> String {
                     @for t in f.terms.iter().take(QUICK_TERMS) {
                         a class="qs-item qs-chip" role="option" href=(url(&t.query(), folder, Kind::All)) data-q=(t.query()) {
                             span class="dim" { (t.kind) }
-                            span { (marked(&t.name, q.needles)) }
+                            span { (marked(&t.shown(), q.needles)) }
                             span class="dim" { (t.books) }
                         }
                     }
@@ -559,7 +567,7 @@ fn terms_section(p: &ResultsPage<'_>) -> Markup {
                             span class="qr-face square" { (icon(Icon::Hash)) }
                         }
                         span class="grow" {
-                            b { (marked(&t.name, p.needles)) }
+                            b { (marked(&t.shown(), p.needles)) }
                             span class="dim" { (capitalised(&t.kind)) " · " (plural(t.books, ("book", "books"))) }
                         }
                         (icon(Icon::ChevronRight))

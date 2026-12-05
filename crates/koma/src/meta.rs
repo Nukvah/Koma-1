@@ -176,7 +176,7 @@ pub fn comic_info(bytes: &[u8]) -> Meta {
 /// `metadata.json` (gallery-downloader style): title, series (else the
 /// title names the series), number, type and genres, summary, release,
 /// direction, artists, groups, tags (strings, or `{tag, female, male}`
-/// giving `tag ♀` / `tag ♂`), parodys (added to tags), year (else the first
+/// giving `female:tag` / `male:tag`), parodys (added to tags), year (else the first
 /// four digits of date), language, thumbnail, seriesCover.
 pub fn metadata_json(bytes: &[u8]) -> Meta {
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
@@ -224,10 +224,10 @@ pub fn metadata_json(bytes: &[u8]) -> Meta {
                     };
                     let (f, m) = (flag("female"), flag("male"));
                     if f {
-                        tags.push(format!("{name} ♀"));
+                        tags.push(format!("female:{name}"));
                     }
                     if m {
-                        tags.push(format!("{name} ♂"));
+                        tags.push(format!("male:{name}"));
                     }
                     if !f && !m {
                         tags.push(name.to_owned());
@@ -370,6 +370,69 @@ fn unescape(s: &str) -> Option<String> {
     Some(out)
 }
 
+/// Who a tag is about, when it says: `female:robot` and `male:robot` are
+/// kept so, and shown as `robot♀️` and `robot♂️`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sex {
+    Female,
+    Male,
+}
+
+impl Sex {
+    /// The sign shown after the tag (with the emoji selector, as typed).
+    pub fn sign(self) -> &'static str {
+        match self {
+            Sex::Female => "\u{2640}\u{FE0F}",
+            Sex::Male => "\u{2642}\u{FE0F}",
+        }
+    }
+}
+
+/// A tag as it is kept: `female:` or `male:` (in lower case) before a tag
+/// for one sex, however it was given: `Female: robot`, `robot ♀`,
+/// `robot♀️`. Others as they are, trimmed.
+pub fn tag_name(raw: &str) -> String {
+    match tag_parts(raw) {
+        (name, Some(Sex::Female)) => format!("female:{name}"),
+        (name, Some(Sex::Male)) => format!("male:{name}"),
+        (name, None) => name.to_owned(),
+    }
+}
+
+/// A tag's name and sex, as [`tag_name`] reads it.
+pub fn tag_parts(raw: &str) -> (&str, Option<Sex>) {
+    let t = raw.trim();
+    let prefixed = |p: &str| {
+        t.get(..p.len())
+            .filter(|h| h.eq_ignore_ascii_case(p))
+            .map(|_| t[p.len()..].trim())
+            .filter(|rest| !rest.is_empty())
+    };
+    if let Some(rest) = prefixed("female:") {
+        return (rest, Some(Sex::Female));
+    }
+    if let Some(rest) = prefixed("male:") {
+        return (rest, Some(Sex::Male));
+    }
+    let bare = t.trim_end_matches('\u{FE0F}');
+    for (sign, sex) in [('\u{2640}', Sex::Female), ('\u{2642}', Sex::Male)] {
+        if let Some(rest) = bare.strip_suffix(sign).map(str::trim_end)
+            && !rest.is_empty()
+        {
+            return (rest, Some(sex));
+        }
+    }
+    (t, None)
+}
+
+/// A tag as shown: `female:robot` is `robot♀️`.
+pub fn tag_label(name: &str) -> String {
+    match tag_parts(name) {
+        (n, Some(sex)) => format!("{n}{}", sex.sign()),
+        (n, None) => n.to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -408,6 +471,29 @@ mod tests {
     }
 
     #[test]
+    fn tags_for_one_sex_are_kept_with_a_prefix_and_shown_with_a_sign() {
+        for raw in [
+            "female:robot",
+            "Female: robot",
+            "robot ♀",
+            "robot♀\u{FE0F}",
+            " FEMALE:robot ",
+        ] {
+            assert_eq!(tag_name(raw), "female:robot", "{raw}");
+        }
+        for raw in ["male:robot", "MALE:robot", "robot ♂", "robot♂\u{FE0F}"] {
+            assert_eq!(tag_name(raw), "male:robot", "{raw}");
+        }
+        assert_eq!(tag_name(" night "), "night");
+        // Nothing after the prefix, or only a sign: kept as it is.
+        assert_eq!(tag_name("female:"), "female:");
+        assert_eq!(tag_name("♀"), "♀");
+        assert_eq!(tag_label("female:robot"), "robot\u{2640}\u{FE0F}");
+        assert_eq!(tag_label("male:glasses"), "glasses\u{2642}\u{FE0F}");
+        assert_eq!(tag_label("night"), "night");
+    }
+
+    #[test]
     fn metadata_json_fields() {
         let m = metadata_json(
             br#"{"title": "Starfall Bunny", "artists": ["Mirelle"], "groups": ["Lumen Studio"],
@@ -424,9 +510,9 @@ mod tests {
             m.tags,
             [
                 "outdoor",
-                "glasses ♀",
-                "glasses ♂",
-                "bunny ♀",
+                "female:glasses",
+                "male:glasses",
+                "female:bunny",
                 "night",
                 "Starfall"
             ]

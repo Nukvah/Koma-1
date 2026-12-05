@@ -359,9 +359,20 @@ cannot be shown (`koma::copies`; the plan and the measurements are in
 - The book converter (M9 wave 3, `convert.rs`; "✨Optimize Pages" in the
   UI since the page copies rework, its URLs still `/convert`) is described in
   [prototype/m9-progress.md](prototype/m9-progress.md#the-converter-as-built);
-  its estimates and the Storage page (wave 4, `estimate.rs`, `storage.rs`,
-  catalogue schema 25) in
+  its bits per pixel and preview, and the Storage page (wave 4, `preview.rs`,
+  `storage.rs`, catalogue schemas 25 and 31) in
   [Estimates and storage as built](prototype/m9-progress.md#estimates-and-storage-as-built).
+- Animated pages (a GIF of more than one frame, an animated WebP, an APNG;
+  `motion.rs`, catalogue schema 32, `page_motion` by page content) are left
+  as they are by the converter, whose still AVIF would keep only their
+  first frame, and left out of its bits per pixel. The worker reads each
+  page of those formats once after it is scanned: the start of a PNG or
+  WebP, a GIF whole.
+- Books Optimize has done what it can with are not offered again (the
+  Optimize page and Storage's biggest books leave them out): those
+  converted (`converted`), and those Default went through with no page
+  getting smaller (`convert_nothing`, catalogue schema 33), as long as the
+  book's file is the one it had then.
 - Pages in parallel (DIRECTION.md, "Use the whole machine"): `copies::run_job` makes
   `--concurrency` pages at once (by default one per CPU the process may
   use), as many as fit in half its memory, counting twice a page's decoded

@@ -13,9 +13,10 @@ use serde_json::json;
 use crate::auth::{Viewer, field, form, see_other};
 use crate::convert::{self, Preset, Window, settings};
 use crate::curate::{list_names, may_organise, query_ids, refuse};
-use crate::estimate;
 use crate::libraries::library_of;
+use crate::preview;
 use crate::serve::{AppState, Failure};
+use rusqlite::OptionalExtension;
 
 /// A book as Convert pages shows it.
 pub struct ConvertBook {
@@ -74,7 +75,10 @@ impl Scope {
 /// wider scopes it can switch to.
 pub struct Asked {
     pub scope: Scope,
+    /// The books, but those Optimize has done what it can with.
     pub books: Vec<ConvertBook>,
+    /// Those: converted by Koma-1, or gone through with no page smaller.
+    pub optimized: usize,
     /// `Harbor of Lanterns`, `the Moonforge collection`, `the Manga library`.
     pub name: String,
     /// The page it was opened from: its URL and name.
@@ -217,8 +221,11 @@ async fn asked(state: &AppState, me: &Viewer, scope: Scope) -> Result<Asked, Fai
                     (lib.url(), lib.name.clone()),
                 ),
             };
+            let before = out.len();
+            out.retain(|b| !crate::convert::optimized(b.left));
             Ok(Some(Asked {
                 scope: scope.clone(),
+                optimized: before - out.len(),
                 books: out,
                 name,
                 back,
@@ -228,6 +235,9 @@ async fn asked(state: &AppState, me: &Viewer, scope: Scope) -> Result<Asked, Fai
         .await?;
     found.ok_or_else(|| refuse(me))
 }
+
+/// Pages shown in the preview's strip: the heaviest for their pixels.
+const HEAVIEST: usize = 12;
 
 /// Pages of the books that the Default preset needs more memory for than
 /// the process may use (M9, wave 6): libaom takes about 28 bytes a pixel,
@@ -279,128 +289,95 @@ async fn heavy(state: &AppState, books: &[&ConvertBook]) -> Result<Option<Heavy>
     }))
 }
 
-/// The estimates of every preset for the books that would be converted,
-/// with their samples; the samples not done yet are asked of the worker.
-async fn estimates(
-    state: &AppState,
-    books: &[ConvertBook],
-) -> Result<Vec<(Preset, estimate::Estimate, Vec<estimate::Sample>)>, Failure> {
-    let going: Vec<(i64, u64)> = books
-        .iter()
-        .filter(|b| b.left.is_none())
-        .map(|b| (b.id, b.size))
-        .collect();
-    let mut all = state.query(move |c| Ok(estimate::all(c, &going)?)).await?;
-    let mut out = Vec::new();
-    let mut missing = Vec::new();
-    for preset in Preset::ALL {
-        let Some((e, samples)) = all.remove(preset.as_str()) else {
-            continue;
-        };
-        if e.done < e.samples {
-            let hashes: Vec<blake3::Hash> = samples.iter().map(|s| s.hash).collect();
-            let not_done = state
-                .query(move |c| {
-                    let mut out = Vec::new();
-                    for h in hashes {
-                        if c.sample_done(&h, preset)?.is_none() {
-                            out.push((h, preset));
-                        }
-                    }
-                    Ok(out)
-                })
-                .await?;
-            missing.extend(not_done);
-        }
-        out.push((preset, e, samples));
-    }
-    if !missing.is_empty() {
-        state
-            .accounts(move |a| Ok(estimate::ask(a, &missing)?))
-            .await?;
-    }
-    Ok(out)
-}
-
-/// `GET /convert?…` (see [`Scope::parse`]), with `cmp=<preset>&p=<sample>`
-/// for the compare: the presets with their estimates, a sample page before
-/// and after, what is converted and what is left, when it runs, and that
-/// the originals are kept.
+/// `GET /convert?…` (see [`Scope::parse`]), with `cmp=<preset>&p=<page>`
+/// for the preview: the presets with the pages each converts, the books
+/// ranked by bits per pixel to pick from, the preview of the heaviest
+/// pages at 1:1, what is left as it is, when it runs, and that the
+/// originals are kept.
 pub async fn convert_page(
     State(state): State<AppState>,
     Extension(me): Extension<Viewer>,
     RawQuery(q): RawQuery,
 ) -> Result<Response, Failure> {
+    use crate::ui::organise::{ConvertWeight, PreviewPage};
     let scope = Scope::parse(q.as_deref()).ok_or(Failure::NotFound)?;
     let a = asked(&state, &me, scope).await?;
     let (days, window) = state
         .accounts(|a| Ok((convert::kept_days(a), convert::window(a))))
         .await?;
-    let estimates = estimates(&state, &a.books).await?;
-    let going: Vec<&ConvertBook> = a.books.iter().filter(|b| b.left.is_none()).collect();
-    let heavy = heavy(&state, &going).await?;
+    let heavy = {
+        let going: Vec<&ConvertBook> = a.books.iter().filter(|b| b.left.is_none()).collect();
+        heavy(&state, &going).await?
+    };
     let cmp = crate::serve::query_value(q.as_deref(), "cmp")
         .and_then(|p| Preset::parse(&p))
         .unwrap_or(Preset::Default);
     let picked: usize = crate::serve::query_value(q.as_deref(), "p")
         .and_then(|p| p.parse().ok())
         .unwrap_or(0);
-    // The compare's samples, the least saved first, with what they came to.
-    let samples: Vec<estimate::Sample> = estimates
+    let going: Vec<i64> = a
+        .books
         .iter()
-        .find(|e| e.0 == cmp)
-        .map(|e| e.2.clone())
-        .unwrap_or_default();
-    let shown = state
+        .filter(|b| b.left.is_none())
+        .map(|b| b.id)
+        .collect();
+    let (weights, presets, pages, moving) = state
         .query(move |c| {
-            let mut out = Vec::new();
-            for s in samples {
-                let done = c.sample_done(&s.hash, cmp)?;
-                let version = c.copies_version(&s.hash)?.unwrap_or(crate::copies::VERSION);
+            let weights = c.book_weights(&going)?;
+            let moving = c.moving_pages(&going)?;
+            let mut presets = Vec::new();
+            for p in Preset::ALL {
+                presets.push((p, c.preset_pages(&going, p)?));
+            }
+            let mut pages = Vec::new();
+            for h in c.heaviest_pages(&going, cmp, HEAVIEST)? {
+                let version = c.copies_version(&h.hash)?.unwrap_or(crate::copies::VERSION);
                 let thumb = c
-                    .copies_of(&s.hash)?
+                    .copies_of(&h.hash)?
                     .into_iter()
                     .find(|k| k.0 == crate::copies::Kind::Thumb)
                     .map(|(kind, width, _)| {
-                        crate::copies::url(&s.hash, kind, width, version, "jpg")
+                        crate::copies::url(&h.hash, kind, width, version, "jpg")
                     });
                 let label = c
-                    .book_label(s.book)?
+                    .book_label(h.book)?
                     .map(|(name, number, kind, _)| {
                         crate::ui::library::book_label(&name, number, kind.as_deref())
                     })
                     .unwrap_or_default();
-                out.push(crate::ui::organise::ConvertSample {
-                    label: format!("{label}, page {}", s.number + 1),
-                    before: (
-                        format!("/p/{}.{}", s.hash.to_hex(), s.format),
-                        s.format.clone(),
-                        s.length,
-                    ),
-                    after: done.as_ref().map(|d| match &d.after {
-                        Some((h, f)) => (
-                            Some(format!("/convert/sample/{}.{f}", h.to_hex())),
-                            f.clone(),
-                            d.length,
-                        ),
-                        None => (None, s.format.clone(), s.length),
-                    }),
-                    thumb: thumb.unwrap_or_else(|| format!("/p/{}.{}", s.hash.to_hex(), s.format)),
+                let url = format!("/p/{}.{}", h.hash.to_hex(), h.format);
+                pages.push(PreviewPage {
+                    label: format!("{label}, page {}", h.number + 1),
+                    hash: h.hash.to_hex().to_string(),
+                    thumb: thumb.unwrap_or_else(|| url.clone()),
+                    url,
+                    format: h.format.clone(),
+                    length: h.length,
+                    width: h.width,
+                    height: h.height,
+                    bpp: h.bpp(),
                 });
             }
-            Ok(out)
+            Ok((weights, presets, pages, moving))
         })
         .await?;
-    let mut shown = shown;
-    // The least saved first: what to look at to judge a preset.
-    shown.sort_by(|x, y| {
-        let ratio = |s: &crate::ui::organise::ConvertSample| {
-            s.after
-                .as_ref()
-                .map_or(2.0, |a| a.2 as f64 / s.before.2.max(1) as f64)
-        };
-        ratio(y).total_cmp(&ratio(x))
-    });
+    // The heaviest for their pixels first: the most to take off.
+    let mut ranked: Vec<ConvertWeight> = a
+        .books
+        .iter()
+        .filter(|b| b.left.is_none())
+        .map(|b| {
+            let w = weights.iter().find(|w| w.id == b.id);
+            ConvertWeight {
+                id: b.id,
+                label: b.label.clone(),
+                size: b.size,
+                bpp: w.map_or(0.0, |w| w.bpp()),
+                pages: w.map_or(0, |w| w.pages),
+            }
+        })
+        .collect();
+    ranked.sort_by(|x, y| y.bpp.total_cmp(&x.bpp));
     let html = crate::ui::organise::convert_page(&crate::ui::organise::ConvertPage {
         theme: me.theme,
         follow: me.follow,
@@ -414,72 +391,142 @@ pub async fn convert_page(
             .collect::<Vec<_>>(),
         picked: matches!(a.scope, Scope::Picked(_)),
         books: &a.books,
+        ranked: &ranked,
         days,
         window: window.map(|w| w.label()),
-        estimates: &estimates
-            .iter()
-            .map(|(p, e, _)| (*p, e.clone()))
-            .collect::<Vec<_>>(),
+        presets: &presets,
         cmp,
-        samples: &shown,
-        picked_sample: picked.min(shown.len().saturating_sub(1)),
+        pages: &pages,
+        picked_page: picked.min(pages.len().saturating_sub(1)),
         heavy: heavy.as_ref(),
         unaccepted: crate::serve::query_value(q.as_deref(), "heavy").is_some(),
+        moving,
+        optimized: a.optimized,
     });
     Ok(Html(html.into_string()).into_response())
 }
 
-/// `GET /convert/estimate?…`: whether every sample of the page's estimates
-/// is done (its script reloads the page then), as JSON.
-pub async fn estimate_ready(
+/// The part of a page a preview asks for (`pg`, `preset`, `x`, `y`, `w`,
+/// `ht`), if the viewer may convert the page's book: the part, cut to the
+/// page, and the page.
+async fn preview_part(
+    state: &AppState,
+    me: &Viewer,
+    q: Option<&str>,
+) -> Result<(preview::Part, preview::HeavyPage), Failure> {
+    let value = |k: &str| crate::serve::query_value(q, k);
+    let number = |k: &str| -> Result<u32, Failure> {
+        value(k)
+            .and_then(|v| v.parse().ok())
+            .ok_or(Failure::NotFound)
+    };
+    let hash = value("pg")
+        .and_then(|h| blake3::Hash::from_hex(h).ok())
+        .ok_or(Failure::NotFound)?;
+    let preset = value("preset")
+        .and_then(|p| Preset::parse(&p))
+        .ok_or(Failure::NotFound)?;
+    let (x, y, w, h) = (number("x")?, number("y")?, number("w")?, number("ht")?);
+    let viewer = me.clone();
+    let page = state
+        .query(move |c| {
+            let book: Option<(i64, String)> = c
+                .conn
+                .query_row(
+                    "SELECT b.id, s.path FROM pages p JOIN books b ON b.id = p.book_id
+                     JOIN series s ON s.id = b.series_id
+                     WHERE p.hash = ?1 AND b.gone IS NULL AND b.trash IS NULL LIMIT 1",
+                    [hash.as_bytes()],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            let Some((book, path)) = book else {
+                return Ok(None);
+            };
+            if !viewer.sees(&path) || !may_organise(&viewer, library_of(&path)) {
+                return Ok(None);
+            }
+            Ok(c.page_of(&[book], &hash)?)
+        })
+        .await?
+        .ok_or(Failure::NotFound)?;
+    if w == 0 || h == 0 || x >= page.width || y >= page.height {
+        return Err(Failure::NotFound);
+    }
+    let part = preview::Part {
+        hash,
+        preset,
+        x,
+        y,
+        w: w.min(preview::MOST_SIDE).min(page.width - x),
+        h: h.min(preview::MOST_SIDE).min(page.height - y),
+    };
+    Ok((part, page))
+}
+
+/// `GET /convert/preview?pg=<page>&preset=…&x=…&y=…&w=…&ht=…`: the part
+/// of a page in view, as the preset makes it, as JSON: not ready yet (the
+/// worker is asked, a lease the page renews as it looks), what it came to
+/// and where to fetch it, or that the preset leaves the page as it is.
+pub async fn preview_ready(
     State(state): State<AppState>,
     Extension(me): Extension<Viewer>,
     RawQuery(q): RawQuery,
 ) -> Result<Response, Failure> {
-    let scope = Scope::parse(q.as_deref()).ok_or(Failure::NotFound)?;
-    let a = asked(&state, &me, scope).await?;
-    let e = estimates(&state, &a.books).await?;
-    let ready = e.iter().all(|(_, e, _)| e.done == e.samples);
-    let (done, total) = e
-        .iter()
-        .fold((0, 0), |(d, t), (_, e, _)| (d + e.done, t + e.samples));
+    let (part, page) = preview_part(&state, &me, q.as_deref()).await?;
+    let made = state.query(move |c| Ok(c.preview_made(&part)?)).await?;
+    let body = match made {
+        None => {
+            state.accounts(move |a| Ok(preview::ask(a, part)?)).await?;
+            json!({ "ready": false })
+        }
+        Some(m) => {
+            let pixels = u64::from(part.w) * u64::from(part.h);
+            json!({
+                "ready": true,
+                "x": part.x, "y": part.y, "w": part.w, "h": part.h,
+                "format": m.format,
+                "length": m.length,
+                "bpp": m.format.as_ref().map(|_| preview::bpp(m.length, pixels)),
+                "page_bpp": page.bpp(),
+                "ms": m.ms,
+                "url": m.format.as_ref().map(|_| format!(
+                    "/convert/preview/part?pg={}&preset={}&x={}&y={}&w={}&ht={}",
+                    part.hash.to_hex(), part.preset.as_str(), part.x, part.y, part.w, part.h
+                )),
+            })
+        }
+    };
     Ok((
         [
             (axum::http::header::CACHE_CONTROL, "no-store"),
             (axum::http::header::CONTENT_TYPE, "application/json"),
         ],
-        json!({ "ready": ready, "done": done, "total": total }).to_string(),
+        body.to_string(),
     )
         .into_response())
 }
 
-/// `GET /convert/sample/<hash>.<ext>`: a sample page as a preset made it,
-/// for the compare. Only converted samples are served.
-pub async fn sample_bytes(
+/// `GET /convert/preview/part?…`: a part's bytes, once made.
+pub async fn preview_bytes(
     State(state): State<AppState>,
-    axum::extract::Path(file): axum::extract::Path<String>,
+    Extension(me): Extension<Viewer>,
+    RawQuery(q): RawQuery,
 ) -> Result<Response, Failure> {
-    let (hex, ext) = file.split_once('.').ok_or(Failure::NotFound)?;
-    let hash = blake3::Hash::from_hex(hex).map_err(|_| Failure::NotFound)?;
-    let content_type = match ext {
+    let (part, _) = preview_part(&state, &me, q.as_deref()).await?;
+    let (bytes, format) = state
+        .query(move |c| Ok(c.preview_bytes(&part)?))
+        .await?
+        .ok_or(Failure::NotFound)?;
+    let content_type = match format.as_str() {
         "avif" => "image/avif",
         "webp" => "image/webp",
         _ => return Err(Failure::NotFound),
     };
-    let ext = ext.to_owned();
-    let path = state.blobs().path(&hash, &ext);
-    let bytes = state
-        .query(move |c| {
-            if !c.is_sample(&hash, &ext)? {
-                return Err(Failure::NotFound);
-            }
-            std::fs::read(&path).map_err(|_| Failure::NotFound)
-        })
-        .await?;
     Ok((
         [
             (axum::http::header::CONTENT_TYPE, content_type),
-            (axum::http::header::CACHE_CONTROL, "private, max-age=86400"),
+            (axum::http::header::CACHE_CONTROL, "private, max-age=3600"),
         ],
         bytes,
     )
@@ -497,7 +544,18 @@ pub async fn convert_apply(
     let preset = Preset::parse(field(&f, "preset")).ok_or(Failure::NotFound)?;
     let scope = Scope::parse(Some(field(&f, "scope"))).ok_or(Failure::NotFound)?;
     let a = asked(&state, &me, scope).await?;
-    let books: Vec<&ConvertBook> = a.books.iter().filter(|b| b.left.is_none()).collect();
+    // The books ticked in the list (`pick` says the list was there).
+    let only: Vec<i64> = f
+        .iter()
+        .filter(|(k, _)| k == "only")
+        .filter_map(|(_, v)| v.parse().ok())
+        .collect();
+    let picking = !field(&f, "pick").is_empty();
+    let books: Vec<&ConvertBook> = a
+        .books
+        .iter()
+        .filter(|b| b.left.is_none() && (!picking || only.contains(&b.id)))
+        .collect();
     if books.is_empty() {
         return Ok(see_other(&a.back.0));
     }
@@ -510,6 +568,15 @@ pub async fn convert_apply(
         return Ok(see_other(&format!("/convert?{}&heavy=1", a.scope.query())));
     }
     let title = match &a.scope {
+        _ if picking && books.len() < a.books.iter().filter(|b| b.left.is_none()).count() => {
+            let names: Vec<&str> = books.iter().map(|b| b.label.as_str()).collect();
+            format!(
+                "Optimize {} of {} to {}",
+                list_names(&names),
+                a.name,
+                preset.pages()
+            )
+        }
         Scope::Picked(_) => {
             let names: Vec<&str> = books.iter().map(|b| b.label.as_str()).collect();
             format!(

@@ -507,7 +507,7 @@ fn the_sweep_keeps_only_the_copies_still_wanted() {
 }
 
 #[test]
-fn schema_27_gets_old_copies_lengths_and_forgets_rav1e_samples() {
+fn schema_27_gets_old_copies_lengths_and_forgets_estimate_samples() {
     let root = temp_root("schema-27");
     let data = root.join("data");
     let catalog = Catalog::open(&db(&data)).unwrap();
@@ -519,6 +519,9 @@ fn schema_27_gets_old_copies_lengths_and_forgets_rav1e_samples() {
              version INTEGER NOT NULL, format TEXT NOT NULL,
              PRIMARY KEY (hash, width, format)) WITHOUT ROWID;
          INSERT INTO old_copies VALUES (x'00', 720, 5, 'jpg');
+         CREATE TABLE convert_samples (hash BLOB NOT NULL, preset TEXT NOT NULL,
+             after BLOB, format TEXT, length INTEGER NOT NULL, ms INTEGER NOT NULL,
+             at INTEGER NOT NULL, PRIMARY KEY (hash, preset)) WITHOUT ROWID;
          INSERT INTO convert_samples VALUES (x'00', 'default', NULL, NULL, 10, 900, 0);
          INSERT INTO convert_samples VALUES (x'00', 'lossless', NULL, NULL, 10, 30, 0);
          PRAGMA user_version = 27;",
@@ -534,50 +537,21 @@ fn schema_27_gets_old_copies_lengths_and_forgets_rav1e_samples() {
         .unwrap()
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 30);
-    // Estimate samples of the Default preset were made with rav1e: forgotten,
-    // to be measured again with libaom.
-    let presets: Vec<String> = rusqlite::Connection::open(db(&data))
-        .unwrap()
-        .prepare("SELECT preset FROM convert_samples")
-        .unwrap()
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
-    assert_eq!(presets, ["lossless"]);
+    assert_eq!(version, 33);
+    // Estimate samples gave way to bits per pixel and a preview: forgotten.
+    assert!(!has_table(&data, "convert_samples"));
     let _ = fs::remove_dir_all(&root);
 }
 
-#[test]
-fn schema_29_forgets_samples_made_before_10_bit_tune_iq() {
-    let root = temp_root("schema-29");
-    let data = root.join("data");
-    drop(Catalog::open(&db(&data)).unwrap());
-    rusqlite::Connection::open(db(&data))
+fn has_table(data: &Path, name: &str) -> bool {
+    rusqlite::Connection::open(db(data))
         .unwrap()
-        .execute_batch(
-            "INSERT INTO convert_samples VALUES (x'00', 'default', NULL, NULL, 10, 900, 0);
-             INSERT INTO convert_samples VALUES (x'00', 'lossless', NULL, NULL, 10, 30, 0);
-             PRAGMA user_version = 29;",
+        .query_row(
+            "SELECT count(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = ?1",
+            [name],
+            |r| r.get(0),
         )
-        .unwrap();
-    drop(Catalog::open(&db(&data)).unwrap());
-    let conn = rusqlite::Connection::open(db(&data)).unwrap();
-    let version: i64 = conn
-        .pragma_query_value(None, "user_version", |r| r.get(0))
-        .unwrap();
-    assert_eq!(version, 30);
-    let presets: Vec<String> = conn
-        .prepare("SELECT preset FROM convert_samples")
         .unwrap()
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
-    assert_eq!(presets, ["lossless"]);
-    drop(conn);
-    let _ = fs::remove_dir_all(&root);
 }
 
 /// A colour AVIF page, as a converter or a shop would make it.
@@ -1138,4 +1112,47 @@ fn an_idle_worker_makes_what_a_change_calls_for_at_once() {
     worker.kill().unwrap();
     worker.wait().unwrap();
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_catalogue_of_the_optimize_redesign_before_page_copies_is_upgraded_from_26() {
+    // That build said 28 after main's 26 (its tags and its samples
+    // dropped), so it has none of the copies' tables.
+    let root = temp_root("redesign-28");
+    let lib = library(&root);
+    let data = root.join("data");
+    let mut catalog = Catalog::open(&db(&data)).unwrap();
+    scan(&lib, &data, &mut catalog).unwrap();
+    let covers: Vec<_> = catalog
+        .series()
+        .unwrap()
+        .iter()
+        .flat_map(|s| catalog.books(s.id).unwrap())
+        .map(|b| catalog.book_cover(b.id).unwrap().unwrap().hash)
+        .collect();
+    drop(catalog);
+    // 28, and 31 as the first build after the merge left it.
+    for said in [28, 31] {
+        upgrade_said(&data, &covers, said);
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+fn upgrade_said(data: &Path, covers: &[blake3::Hash], said: i64) {
+    back_to_schema_26(data, covers);
+    rusqlite::Connection::open(db(data))
+        .unwrap()
+        .execute_batch(&format!("PRAGMA user_version = {said};"))
+        .unwrap();
+
+    let catalog = Catalog::open(&db(data)).unwrap();
+    assert!(has_table(data, "copy_pages"), "said {said}");
+    assert!(!has_table(data, "variant_pages"), "said {said}");
+    assert_eq!(catalog.old_copies_left().unwrap().0, covers.len() as i64);
+    drop(catalog);
+    let version: i64 = rusqlite::Connection::open(db(data))
+        .unwrap()
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 33);
 }

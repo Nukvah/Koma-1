@@ -58,14 +58,9 @@ DELETE FROM variant_failures;";
 /// listed by 27 have none.
 pub(super) const MIGRATE_27_TO_28: &str = "ALTER TABLE old_copies ADD COLUMN length INTEGER;";
 
-/// Schema 28 to 29: the Default preset encodes with libaom now, not rav1e:
-/// the estimate samples made with rav1e are forgotten (their blobs freed
-/// with the next sweep), so estimates are measured again.
-pub(super) const MIGRATE_28_TO_29: &str = "DELETE FROM convert_samples WHERE preset = 'default';";
-
-/// Schema 29 to 30: the Default preset is 10-bit and tuned for image
-/// quality now (`convert::AVIF_OPTIONS`): its samples are made again.
-pub(super) const MIGRATE_29_TO_30: &str = "DELETE FROM convert_samples WHERE preset = 'default';";
+// Schema 28 to 29 and 29 to 30 forgot the Default preset's estimate
+// samples (made with rav1e, then before 10-bit `tune=iq`); schema 31 drops
+// the samples' table, so those steps are left out.
 
 /// Libraries' screen copy setting, for a new catalogue and an old one.
 pub(super) const LIBRARY_SCREEN: &str =

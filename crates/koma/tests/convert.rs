@@ -345,3 +345,53 @@ fn a_jpeg_xl_page_is_optimised_to_avif() {
             .is_none()
     );
 }
+
+#[test]
+fn a_book_with_nothing_to_take_off_is_not_offered_again_while_its_file_stays() {
+    // A book whose one page is AVIF already: Default leaves every page.
+    let root = temp_root("nothing");
+    let data = root.join("data");
+    let lib = data.join("library");
+    let px: Vec<u8> = (0..64 * 96 * 3).map(|i| (i % 253) as u8).collect();
+    let avif = koma_avif::encode(&px, 64, 96, false, 80, 10).unwrap();
+    let mut z = ZipWriter::new();
+    z.add("001.avif", &avif, Compression::Stored);
+    fs::create_dir_all(lib.join("manga/Moonforge")).unwrap();
+    fs::write(lib.join("manga/Moonforge/Moonforge v01.cbz"), z.finish()).unwrap();
+    let mut catalog = Catalog::open(&data.join("koma.db")).unwrap();
+    koma::scan::scan(&lib, &data, &mut catalog).unwrap();
+    let book = catalog.books(catalog.series().unwrap()[0].id).unwrap()[0].id;
+    let accounts = Accounts::open(&data.join("accounts.db")).unwrap();
+    let admin = accounts.create("mirelle", Role::Admin, None).unwrap().id;
+    assert_eq!(catalog.convert_blocker(book).unwrap(), None);
+
+    let payload = serde_json::json!({ "books": [book], "preset": "default" });
+    let op = accounts
+        .queue_op(admin, "mirelle", "convert", &payload.to_string(), "convert")
+        .unwrap();
+    assert!(koma::organise::run(&lib, &data, &mut catalog));
+    assert_eq!(
+        koma::convert::step(&lib, &data, &mut catalog, &|| false).unwrap(),
+        Step::Did
+    );
+    let s = catalog.op_state(op).unwrap().unwrap();
+    assert_eq!(s.state, "done", "{}", s.message);
+
+    // Optimized as far as it goes: left out of Optimize from now on.
+    let why = catalog.convert_blocker(book).unwrap();
+    assert_eq!(why, Some(koma::convert::NOTHING_SMALLER));
+    assert!(koma::convert::optimized(why));
+
+    // Its file changed (another one put in its place): offered again.
+    drop(catalog);
+    rusqlite::Connection::open(data.join("koma.db"))
+        .unwrap()
+        .execute(
+            "UPDATE books SET original = zeroblob(32) WHERE id = ?1",
+            [book],
+        )
+        .unwrap();
+    let catalog = Catalog::open(&data.join("koma.db")).unwrap();
+    assert_eq!(catalog.convert_blocker(book).unwrap(), None);
+    let _ = fs::remove_dir_all(&root);
+}

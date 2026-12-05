@@ -18,6 +18,9 @@
 // - a photo set's videos (M10), in their places among the photos: one
 //   plays when it is shown, the dock's scrubber becoming its own (play,
 //   time, sound, loop); space plays or pauses, j and l go 5 s back or on.
+//   Over it: a big play sign while it is paused, a pause sign flashed as
+//   a tap starts it, and a fullscreen button in its corner; a double click
+//   on it is fullscreen too.
 //
 // Position and settings are kept with the account: read from the page, sent
 // back as they change (POST /kept).
@@ -322,26 +325,89 @@ const go = m => {
 
 // Zoom (a double tap or click, or z): twice the size, sharper pictures,
 // the spot tapped kept under the finger; panned by scrolling or dragging;
-// out again the same way, on Escape or a turn.
+// out again the same way, on Escape or a turn. Zoomed, the wheel and a
+// pinch zoom further in or out (1 to 8 times the fitted size); a pinch
+// zooms in from the fitted page too, and out of zoom below it.
 let zoomed = false;
-const zoom = (want, e) => {
+let scale = 1;
+let fitted = [];
+const zoomIms = () => [...stage.querySelectorAll('img')];
+// The pictures `s` times their fitted size, the point (x, y) on screen
+// kept where it is.
+const scaleTo = (s, x, y) => {
+  const ims = zoomIms();
+  if (!ims.length) return;
+  const r = stage.getBoundingClientRect();
+  if (x === undefined) { x = r.left + r.width / 2; y = r.top + r.height / 2; }
+  const box = () => {
+    const rs = ims.map(im => im.getBoundingClientRect());
+    const l = Math.min(...rs.map(q => q.left)), t = Math.min(...rs.map(q => q.top));
+    return { l, t, w: Math.max(...rs.map(q => q.right)) - l, h: Math.max(...rs.map(q => q.bottom)) - t };
+  };
+  const b = box();
+  const u = (x - b.l) / b.w, v = (y - b.t) / b.h;
+  scale = Math.min(8, Math.max(1, s));
+  ims.forEach((im, i) => {
+    const w = Math.round(fitted[i] * scale);
+    im.style.width = w + 'px';
+    // Sharper copies as it grows; none fetched again as it shrinks.
+    if (w > (+im.dataset.zw || 0)) { im.dataset.zw = w; im.sizes = w + 'px'; }
+  });
+  const a = box();
+  stage.scrollBy(a.l + u * a.w - x, a.t + v * a.h - y);
+};
+const zoom = (want, e, s = 2) => {
   if (want === zoomed || (want && view === 'strip')) return;
   zoomed = want;
-  const ims = [...stage.querySelectorAll('img')];
-  const ws = ims.map(im => im.clientWidth * 2);
-  const r = stage.getBoundingClientRect();
-  const x = (e ? e.clientX : r.left + r.width / 2) - r.left;
-  const y = (e ? e.clientY : r.top + r.height / 2) - r.top;
-  const u = (stage.scrollLeft + x) / stage.scrollWidth;
-  const v = (stage.scrollTop + y) / stage.scrollHeight;
+  const ims = zoomIms();
+  if (want) fitted = ims.map(im => im.clientWidth);
   body.classList.toggle('zoom', want);
-  ims.forEach((im, i) => {
-    im.style.width = want ? ws[i] + 'px' : '';
-    im.sizes = want ? ws[i] + 'px' : sizes(+im.dataset.n, view === 'double');
+  if (want) { scaleTo(s, e && e.clientX, e && e.clientY); return; }
+  scale = 1;
+  ims.forEach(im => {
+    im.style.width = '';
+    delete im.dataset.zw;
+    im.sizes = sizes(+im.dataset.n, view === 'double');
   });
-  if (want) stage.scrollTo(u * stage.scrollWidth - x, v * stage.scrollHeight - y);
-  else start(1);
+  start(1);
 };
+// Zoomed, the wheel zooms (out of zoom at the fitted size); so does a
+// pinch on a touchpad (the wheel with Ctrl), from the fitted page too.
+on(window, 'wheel', e => {
+  if (view === 'strip' || !pages || !e.deltaY || (!zoomed && !(e.ctrlKey && !isV(n)))) return;
+  if (e.target.closest('.rd-bar, .rd-sheet, .rd-thumbs')) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  // The same gesture, zoomed out, does not go on to turn the page.
+  wheeled = e.timeStamp;
+  if (!zoomed) zoom(true, e, 1);
+  const s = scale * Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : e.ctrlKey ? 0.01 : 0.0015));
+  if (s <= 1.01 && e.deltaY > 0) zoom(false);
+  else scaleTo(s, e.clientX, e.clientY);
+}, { passive: false });
+// A pinch with two fingers on the page (the browser's own pinch is off
+// there): zooms from where it starts, around the point between them.
+let pinch = null;
+const spread = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+const middle = t => [(t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2];
+on(window, 'touchstart', e => {
+  if (e.touches.length !== 2 || view === 'strip' || !pages || isV(n) || e.target.closest('.rd-bar, .rd-sheet')) return;
+  if (!zoomed) zoom(true, undefined, 1);
+  pinch = { d: spread(e.touches), s: scale };
+}, { passive: true });
+on(window, 'touchmove', e => {
+  if (!pinch || e.touches.length !== 2) return;
+  e.preventDefault();
+  const [x, y] = middle(e.touches);
+  scaleTo(pinch.s * spread(e.touches) / pinch.d, x, y);
+}, { passive: false });
+on(window, 'touchend', e => {
+  if (!pinch || e.touches.length >= 2) return;
+  pinch = null;
+  // A finger lifted from a pinch is not a swipe.
+  x0 = null;
+  if (scale < 1.05) zoom(false);
+});
 // Two taps within 300 ms are a double tap; a single one does `one` after.
 let tapped = -1e3;
 let tapWait;
@@ -640,7 +706,13 @@ zones.forEach(a => on(a, 'click', e => {
   if (e.detail) a.blur();
   if (unhint()) return;
   if (a.hasAttribute('data-bars')) {
-    if (film0()) { playPause(); return; }
+    if (film0()) {
+      // A click plays or pauses; a second within 300 ms puts that back
+      // and goes fullscreen (or out of it).
+      playPause(true);
+      if (e.timeStamp - vtapped < 300) { vtapped = -1e3; vfull(); } else vtapped = e.timeStamp;
+      return;
+    }
     taps(e, () => bars());
     return;
   }
@@ -661,7 +733,11 @@ const fullButton = $('[data-full]');
 const full = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {}));
 fullButton.hidden = !document.fullscreenEnabled;
 on(fullButton, 'click', full);
-on(document, 'fullscreenchange', () => fullButton.setAttribute('aria-pressed', !!document.fullscreenElement));
+on(document, 'fullscreenchange', () => {
+  fullButton.setAttribute('aria-pressed', !!document.fullscreenElement);
+  vfullButton.setAttribute('aria-pressed', !!document.fullscreenElement);
+  vfullButton.setAttribute('aria-label', document.fullscreenElement ? 'Exit fullscreen' : 'Fullscreen');
+});
 
 on(window, 'keydown', e => {
   if (e.altKey || e.ctrlKey || e.metaKey) return;
@@ -677,7 +753,7 @@ on(window, 'keydown', e => {
   if (view === 'strip' && (k === 'ArrowDown' || k === 'ArrowUp')) return;
   if (t.type === 'range' && (toLeft || toRight)) return;
   const f = film0();
-  if (f && k === ' ') playPause();
+  if (f && k === ' ') playPause(true);
   else if (f && (k === 'j' || k === 'l')) f.currentTime = Math.max(0, f.currentTime + (k === 'j' ? -5 : 5));
   else if (f && k === 'v') sound(!f.muted);
   else if (toLeft || toRight) turn(toLeft === rtl() ? 1 : -1);
@@ -703,7 +779,7 @@ on(window, 'keydown', e => {
 // the bars or the sheet; elsewhere it scrolls.
 let wheeled = 0;
 on(window, 'wheel', e => {
-  if (view === 'strip' || zoomed || fit !== 'page' || e.target.closest('.rd-bar, .rd-sheet') || !e.deltaY) return;
+  if (view === 'strip' || zoomed || e.ctrlKey || fit !== 'page' || e.target.closest('.rd-bar, .rd-sheet') || !e.deltaY) return;
   e.preventDefault();
   if (e.timeStamp - wheeled > 300) turn(e.deltaY > 0 ? 1 : -1);
   wheeled = e.timeStamp;
@@ -749,7 +825,56 @@ const sound = on => {
   $('[data-sound]').setAttribute('aria-pressed', !muted);
   store('vmute', muted ? 1 : 0);
 };
-const playPause = () => { const f = film0(); if (f) (f.paused ? f.play().catch(() => {}) : f.pause()); };
+// `flash`: a tap or click did it, so the start shows: a pause sign that
+// fades (stopped, the play sign stays).
+const playPause = flash => {
+  const f = film0();
+  if (!f) return;
+  if (f.paused) {
+    f.play().catch(() => {});
+    if (flash === true) {
+      vstate.classList.remove('flash');
+      void vstate.offsetWidth;
+      vstate.classList.add('flash');
+    }
+  } else {
+    vstate.classList.remove('flash');
+    f.pause();
+  }
+};
+// The box over the video: where the video is on the stage, as the stage
+// and the video change size.
+const vbox = $('.rd-vbox');
+const vstate = $('.rd-vstate');
+const vfullButton = $('[data-vfull]');
+let vtapped = -1e3;
+const placeBox = () => {
+  const f = pages && film0();
+  vbox.hidden = !f;
+  if (!f) return;
+  const r = f.getBoundingClientRect();
+  const st = stage.getBoundingClientRect();
+  const left = Math.max(r.left, st.left), top = Math.max(r.top, st.top);
+  const right = Math.min(r.right, st.right), bottom = Math.min(r.bottom, st.bottom);
+  Object.assign(vbox.style, {
+    left: left + 'px', top: top + 'px',
+    width: Math.max(0, right - left) + 'px', height: Math.max(0, bottom - top) + 'px',
+  });
+};
+const boxWatch = new ResizeObserver(placeBox);
+boxWatch.observe(stage);
+let watched = null;
+// Fullscreen for the video: the whole reader with the bars put away, so
+// the video fills the screen; on an iPhone, which has no fullscreen for a
+// page, the video's own player.
+const vfull = () => {
+  const f = film0();
+  if (!f) return;
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  else if (document.fullscreenEnabled) document.documentElement.requestFullscreen().then(() => bars(false), () => {});
+  else if (f.webkitEnterFullscreen) f.webkitEnterFullscreen();
+};
+on(vfullButton, 'click', e => { e.stopPropagation(); vfull(); });
 const tick = () => {
   const f = film0();
   if (!f) return;
@@ -773,27 +898,35 @@ const failed = f => {
 const player = () => {
   const f = film0();
   body.classList.toggle('vid', !!f);
+  if (watched) boxWatch.unobserve(watched);
+  watched = f;
+  placeBox();
   if (!f) { body.classList.remove('playing'); return; }
+  boxWatch.observe(f);
+  // Until it has tried to start, no play sign: it is about to play.
+  vbox.classList.add('wait');
+  const tried = () => vbox.classList.remove('wait');
   f.loop = looping;
   if (!f.dataset.wired) {
     f.dataset.wired = 1;
     for (const ev of ['timeupdate', 'progress', 'play', 'pause', 'loadedmetadata', 'durationchange']) on(f, ev, tick);
     on(f, 'error', () => failed(f));
-    on(f, 'click', playPause);
+    on(f, 'click', () => playPause(true));
+    on(f, 'loadedmetadata', placeBox);
   }
   f.muted = kept.vmute === '1';
   body.classList.toggle('muted', f.muted);
   $('[data-sound]').setAttribute('aria-pressed', !f.muted);
   tick();
-  f.play().catch(() => {
+  f.play().then(tried, () => {
     // Sound needs a gesture first in some browsers: muted, then.
-    if (f.muted) return;
+    if (f.muted) { tried(); return; }
     f.muted = true;
     body.classList.add('muted');
-    f.play().catch(() => {});
+    f.play().then(tried, tried);
   });
 };
-on($('[data-play]'), 'click', playPause);
+on($('[data-play]'), 'click', () => playPause());
 on($('[data-sound]'), 'click', () => { const f = film0(); sound(f ? f.muted : true); });
 on(loopButton, 'click', () => {
   looping = !looping;

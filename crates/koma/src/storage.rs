@@ -15,6 +15,11 @@ use crate::convert::{self, settings};
 use crate::libraries::Library;
 use crate::serve::{AppState, Failure};
 
+/// A book `b` Optimize went through with no page getting smaller, its
+/// file unchanged since: optimized as far as it goes.
+const NOTHING_SMALLER: &str = "EXISTS (SELECT 1 FROM convert_nothing n
+    WHERE n.book_id = b.id AND n.original = b.original)";
+
 /// Books the page lists as the biggest not converted yet, or all of them.
 pub const BIGGEST: usize = 5;
 pub const BIGGEST_ALL: usize = 50;
@@ -145,6 +150,7 @@ impl Catalog {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT b.id, s.id, s.path, b.size FROM books b JOIN series s ON s.id = b.series_id
              WHERE {PRESENT} AND NOT EXISTS (SELECT 1 FROM converted cv WHERE cv.book_id = b.id)
+               AND NOT {NOTHING_SMALLER}
                AND NOT EXISTS (SELECT 1 FROM chapters ch WHERE ch.book_id = b.id)
              ORDER BY b.size DESC, b.id LIMIT ?1"
         ))?;
@@ -300,6 +306,7 @@ async fn storage(state: &AppState, me: &Viewer, all: bool) -> Result<Storage, Fa
             let not_converted = c.one(&format!(
                 "SELECT count(*) FROM books b WHERE {PRESENT}
                    AND NOT EXISTS (SELECT 1 FROM converted cv WHERE cv.book_id = b.id)
+                   AND NOT {NOTHING_SMALLER}
                    AND NOT EXISTS (SELECT 1 FROM chapters ch WHERE ch.book_id = b.id)"
             ))? as i64;
             let kept_lines = c
