@@ -156,7 +156,8 @@ impl Catalog {
     }
 
     /// The pages of the present book at `path` whose copies need making,
-    /// each content once, in reading order.
+    /// each content once: its cover first (the slowest to make, with its
+    /// AVIF cover copy), then in reading order.
     pub fn pages_needing_copies(&self, path: &str, version: i64) -> Result<Vec<CopyTask>, Error> {
         let changed = self.screen_changed()?;
         let mut stmt = self.conn.prepare_cached(&format!(
@@ -164,7 +165,7 @@ impl Catalog {
                     pages.offset, books.original, books.original_ext, MIN(pages.number) AS first,
                     pages.width, pages.height, COALESCE({WANTED_SCREEN}, 2560), {IS_COVER},
                     c.version = ?1 AND c.error IS NULL, c.screen, c.cover
-             {} AND books.path = ?2 GROUP BY pages.hash ORDER BY first",
+             {} AND books.path = ?2 GROUP BY pages.hash ORDER BY {IS_COVER} DESC, first",
             needing(changed)
         ))?;
         let rows = stmt.query_map(params![version, path], |r| {

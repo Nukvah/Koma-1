@@ -619,8 +619,14 @@ fn only_screen_changed(task: &CopyTask) -> bool {
 /// the pages it was on. `one_at_a_time` makes them in order, one by one: a
 /// job the worker died on is run that way, so that the page that kills it
 /// is the first one left (see [`give_up_page`]). A stop is honoured between
-/// pages: those started are finished first. Returns the job's end and how
-/// many pages were done.
+/// pages: those started are finished first.
+///
+/// Once the book's last pages are started, the threads left idle take the
+/// next books' pages ([`Catalog::claim_next_copies_job`]): a book's slowest
+/// page (its cover, made in AVIF on one thread) no longer holds up the
+/// rest. Those jobs are finished here as their last page is stored, and
+/// put back in the queue if the run stops or fails first. Returns the
+/// job's end and how many pages were done, those books' included.
 pub fn run_job(
     library: &Path,
     blobs: &BlobStore,
@@ -630,34 +636,30 @@ pub fn run_job(
     one_at_a_time: bool,
 ) -> Result<(JobEnd, usize), ScanError> {
     let limits = Limits::default();
-    let mut done = 0;
-    let mut pages = Vec::new();
-    for task in catalog.pages_needing_copies(rel, VERSION)? {
-        if only_screen_changed(&task) {
-            catalog.set_copies_screen(&task.hash, task.screen)?;
-            done += 1;
-        } else {
-            pages.push(task);
-        }
-    }
+    // The books worked on: this job's (no id: the caller finishes it), then
+    // those taken on, with how many of their pages are not stored yet.
+    let mut books: Vec<(Option<i64>, String, usize)> = Vec::new();
+    let mut pages = std::collections::VecDeque::new();
+    // Every page content taken, so that one in two books is made once.
+    let mut taken = std::collections::HashSet::new();
+    let mut done = take_book(catalog, None, rel, &mut books, &mut pages, &mut taken)?;
     let threads = if one_at_a_time {
         1
     } else {
-        variants::workers()
+        variants::workers().max(1)
     };
-    let threads = threads.clamp(1, pages.len().max(1));
     let budget = variants::memory_budget();
-    let (task_tx, task_rx) = mpsc::channel::<(CopyTask, u64)>();
+    let (task_tx, task_rx) = mpsc::channel::<Started>();
     let task_rx = Mutex::new(task_rx);
-    let (made_tx, made_rx) = mpsc::channel::<((CopyTask, u64), Made)>();
-    let (done, stopped) = std::thread::scope(|scope| {
+    let (made_tx, made_rx) = mpsc::channel::<(Started, Made)>();
+    let ran = std::thread::scope(|scope| -> Result<(usize, bool), ScanError> {
         for _ in 0..threads {
             let (task_rx, made_tx, limits) = (&task_rx, made_tx.clone(), &limits);
             scope.spawn(move || {
                 loop {
                     let next = task_rx.lock().map(|rx| rx.recv());
                     let Ok(Ok(task)) = next else { return };
-                    let made = make_page(library, blobs, limits, &task.0);
+                    let made = make_page(library, blobs, limits, &task.task);
                     if made_tx.send((task, made)).is_err() {
                         return;
                     }
@@ -665,14 +667,36 @@ pub fn run_job(
             });
         }
         drop(made_tx);
-        let mut pages = pages.into_iter().peekable();
         let (mut in_flight, mut in_flight_cost) = (0usize, 0u64);
         let mut stopped = false;
         let mut failed: Option<ScanError> = None;
         loop {
-            // Start pages while there is a thread and memory for them.
+            // Start pages while there is a thread and memory for them; the
+            // next book's once this one's are all started.
             while failed.is_none() && !stopped && in_flight < threads {
-                let Some(task) = pages.peek() else { break };
+                if pages.is_empty() && !one_at_a_time {
+                    match catalog.claim_next_copies_job() {
+                        Ok(Some((id, next))) => {
+                            match take_book(
+                                catalog,
+                                Some(id),
+                                &next,
+                                &mut books,
+                                &mut pages,
+                                &mut taken,
+                            ) {
+                                Ok(n) => done += n,
+                                Err(e) => failed = Some(e),
+                            }
+                            continue;
+                        }
+                        Ok(None) => {}
+                        Err(e) => failed = Some(e.into()),
+                    }
+                }
+                let Some((_, task)) = pages.front() else {
+                    break;
+                };
                 let cost = match catalog.page_pixels(&task.hash) {
                     Ok(p) => variants::page_cost(p, &limits),
                     Err(e) => {
@@ -687,8 +711,10 @@ pub fn run_job(
                     stopped = true;
                     break;
                 }
-                let Some(task) = pages.next() else { break };
-                if task_tx.send((task, cost)).is_err() {
+                let Some((book, task)) = pages.pop_front() else {
+                    break;
+                };
+                if task_tx.send(Started { task, cost, book }).is_err() {
                     break;
                 }
                 in_flight += 1;
@@ -697,57 +723,32 @@ pub fn run_job(
             if in_flight == 0 {
                 break;
             }
-            let Ok(((task, cost), made)) = made_rx.recv() else {
+            let Ok((started, made)) = made_rx.recv() else {
                 break;
             };
             in_flight -= 1;
-            in_flight_cost -= cost;
+            in_flight_cost -= started.cost;
             if failed.is_some() {
                 continue;
             }
-            let wanted = (task.screen, task.cover);
-            let stored = match made {
-                Made::Unreadable(e) => {
-                    // The book changed or vanished since it was indexed: the
-                    // next scan reads it again, and its new pages get copies.
-                    log::info(
-                        "copies: cannot read a page",
-                        &[("path", &task.place.book_path), ("error", &e)],
-                    );
-                    continue;
-                }
-                Made::Failed(e) => Err(e),
-                Made::Done(Ok(rows)) => remove_replaced(blobs, catalog, &task.hash, &rows)
-                    .and_then(|()| {
-                        catalog
-                            .store_copies(&task.hash, VERSION, wanted, &rows, None)
-                            .map_err(ScanError::from)
-                    }),
-                Made::Done(Err(e)) => {
-                    if matches!(e, Error::Unsupported(_)) {
-                        // Not a failure, but said once: the page is
-                        // served as it is.
-                        log::info(
-                            "copies: page served as it is",
-                            &[("path", &task.place.book_path), ("why", &e.to_string())],
-                        );
-                    } else {
-                        log::error(
-                            "copies: page left as it is",
-                            &[("path", &task.place.book_path), ("error", &e.to_string())],
-                        );
-                    }
-                    catalog
-                        .store_copies(&task.hash, VERSION, wanted, &[], Some(&e.to_string()))
-                        .map_err(ScanError::from)
-                }
-            };
-            match stored {
-                Ok(()) => {
-                    done += 1;
+            let (book, task) = (started.book, started.task);
+            match store_page(blobs, catalog, &task, made) {
+                Ok(stored) => {
+                    done += usize::from(stored);
                     // The worker got past it: earlier deaths were not this
                     // book's last page's doing.
-                    if let Err(e) = catalog.job_progressed(catalog::JobKind::Variants, rel) {
+                    let (id, path, left) = &mut books[book];
+                    if stored
+                        && let Err(e) = catalog.job_progressed(catalog::JobKind::Variants, path)
+                    {
+                        failed = Some(e.into());
+                        continue;
+                    }
+                    *left -= 1;
+                    if *left == 0
+                        && let Some(id) = id.take()
+                        && let Err(e) = catalog.finish_job(id)
+                    {
                         failed = Some(e.into());
                     }
                 }
@@ -759,7 +760,14 @@ pub fn run_job(
             Some(e) => Err(e),
             None => Ok((done, stopped)),
         }
-    })?;
+    });
+    // Books taken on and not done go back in the queue, as they were.
+    for (id, _, _) in &books {
+        if let Some(id) = id {
+            catalog.release_job(*id)?;
+        }
+    }
+    let (done, stopped) = ran?;
     Ok((
         if stopped {
             JobEnd::Stopped
@@ -768,6 +776,92 @@ pub fn run_job(
         },
         done,
     ))
+}
+
+/// A page sent to a thread: which of [`run_job`]'s books it is of, and
+/// what it was counted to cost in memory.
+struct Started {
+    task: CopyTask,
+    cost: u64,
+    book: usize,
+}
+
+/// Adds the book at `rel` to [`run_job`]'s: its pages needing copies go
+/// in `pages`, those with only a screen setting changed are recorded at
+/// once; a page content already in `taken` (in an earlier book of the
+/// run) is left to that book. A job taken on (`id`) with nothing left to
+/// make is finished. Returns how many pages were recorded.
+fn take_book(
+    catalog: &mut Catalog,
+    id: Option<i64>,
+    rel: &str,
+    books: &mut Vec<(Option<i64>, String, usize)>,
+    pages: &mut std::collections::VecDeque<(usize, CopyTask)>,
+    taken: &mut std::collections::HashSet<blake3::Hash>,
+) -> Result<usize, ScanError> {
+    let book = books.len();
+    let (mut done, mut left) = (0, 0);
+    for task in catalog.pages_needing_copies(rel, VERSION)? {
+        if !taken.insert(task.hash) {
+            continue;
+        }
+        if only_screen_changed(&task) {
+            catalog.set_copies_screen(&task.hash, task.screen)?;
+            done += 1;
+        } else {
+            pages.push_back((book, task));
+            left += 1;
+        }
+    }
+    match id {
+        Some(id) if left == 0 => catalog.finish_job(id)?,
+        _ => books.push((id, rel.to_owned(), left)),
+    }
+    Ok(done)
+}
+
+/// Records a page's copies (or why it has none) once made. Returns whether
+/// it was recorded; a page that could not be read (its book changed or
+/// vanished since it was indexed) is not, and is read again at the next
+/// scan.
+fn store_page(
+    blobs: &BlobStore,
+    catalog: &mut Catalog,
+    task: &CopyTask,
+    made: Made,
+) -> Result<bool, ScanError> {
+    let wanted = (task.screen, task.cover);
+    match made {
+        Made::Unreadable(e) => {
+            log::info(
+                "copies: cannot read a page",
+                &[("path", &task.place.book_path), ("error", &e)],
+            );
+            Ok(false)
+        }
+        Made::Failed(e) => Err(e),
+        Made::Done(Ok(rows)) => {
+            remove_replaced(blobs, catalog, &task.hash, &rows)?;
+            catalog.store_copies(&task.hash, VERSION, wanted, &rows, None)?;
+            Ok(true)
+        }
+        Made::Done(Err(e)) => {
+            if matches!(e, Error::Unsupported(_)) {
+                // Not a failure, but said once: the page is served as it is.
+                log::info(
+                    "copies: page served as it is",
+                    &[("path", &task.place.book_path), ("why", &e.to_string())],
+                );
+            } else {
+                log::error(
+                    "copies: page left as it is",
+                    &[("path", &task.place.book_path), ("error", &e.to_string())],
+                );
+            }
+            catalog.store_copies(&task.hash, VERSION, wanted, &[], Some(&e.to_string()))?;
+            Ok(true)
+        }
+    }
 }
 
 /// Old copies removed at a time ([`remove_old`]): one transaction and a
