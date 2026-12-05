@@ -113,17 +113,61 @@ if (root && review) {
     files.push(f);
     items.push({ path, size: f.size });
   };
+  // What the browser could not read (a name it refuses, a path too long,
+  // a file only in the cloud): left out and said, the rest goes on.
+  let unread = [];
+  const title = (text) => {
+    root.querySelector('[data-drop-title]').textContent = text;
+  };
+  const counted = () => {
+    if (items.length % 100 === 0) title('Reading the drop… ' + items.length + ' files');
+  };
   const walk = async (entry, path) => {
     if (entry.isFile) {
-      add(await new Promise((ok, no) => entry.file(ok, no)), path + entry.name);
+      try {
+        add(await new Promise((ok, no) => entry.file(ok, no)), path + entry.name);
+        counted();
+      } catch (_) {
+        unread.push(path + entry.name);
+      }
     } else if (entry.isDirectory) {
       const r = entry.createReader();
       for (;;) {
-        const batch = await new Promise((ok, no) => r.readEntries(ok, no));
+        let batch;
+        try {
+          batch = await new Promise((ok, no) => r.readEntries(ok, no));
+        } catch (_) {
+          unread.push(path + entry.name + '/');
+          break;
+        }
         if (!batch.length) break;
-        for (const e of batch) await walk(e, path + entry.name + '/');
+        // A folder's files are asked for at once, added in their order;
+        // its folders one after another.
+        const here = path + entry.name + '/';
+        const got = await Promise.all(
+          batch.map((e) => (e.isFile ? new Promise((ok, no) => e.file(ok, no)).catch(() => null) : null)),
+        );
+        batch.forEach((e, i) => {
+          if (!e.isFile) return;
+          if (got[i]) {
+            add(got[i], here + e.name);
+            counted();
+          } else unread.push(here + e.name);
+        });
+        for (const e of batch) if (e.isDirectory) await walk(e, here);
       }
     }
+  };
+  // A note over the review: what went wrong, said once.
+  const warn = (kind, text) => {
+    review.querySelector('[data-note="' + kind + '"]')?.remove();
+    const n = el('div', { class: 'note danger', role: 'alert', 'data-note': kind }, el('span', { class: 'grow', text }));
+    review.prepend(n);
+  };
+  const unreadNote = () => {
+    if (!unread.length) return;
+    const some = unread.slice(0, 5).join(', ') + (unread.length > 5 ? '…' : '');
+    warn('unread', 'The browser could not read ' + unread.length + (unread.length === 1 ? ' file or folder' : ' files or folders') + ', left out: ' + some);
   };
   // Rows unticked in the review, by what was dropped: kept when a new drop
   // joins the list.
@@ -131,6 +175,7 @@ if (root && review) {
   const start = () => {
     files = [];
     items = [];
+    unread = [];
     seen = new Set();
     off = new Set();
     plan = null;
@@ -155,6 +200,7 @@ if (root && review) {
     const entries = [...e.dataTransfer.items]
       .map((i) => i.webkitGetAsEntry && i.webkitGetAsEntry())
       .filter(Boolean);
+    title('Reading the drop…');
     if (entries.length) for (const en of entries) await walk(en, '');
     else for (const f of e.dataTransfer.files) add(f, f.name);
     ask();
@@ -174,26 +220,36 @@ if (root && review) {
   // Each drop asks again for the whole list; only the latest answer shows.
   let asked = 0;
   async function ask() {
-    if (!items.length) return;
+    if (!items.length) {
+      title('Drop files or folders here');
+      unreadNote();
+      return;
+    }
     const mine = ++asked;
+    title('Planning ' + items.length + (items.length === 1 ? ' file…' : ' files…'));
     const meta = {};
     for (let i = 0; i < items.length; i++) {
-      if (META.test(items[i].path) && files[i].size < 1 << 20) meta[i] = await files[i].text();
+      if (META.test(items[i].path) && files[i].size < 1 << 20) meta[i] = await files[i].text().catch(() => '');
     }
     const body = { library: ds.library, items, meta, today: today() };
     if (ds.series) body.series = +ds.series;
     if (ds.collection) body.collection = ds.collection;
-    const r = await api('POST', '/up/plan', JSON.stringify(body));
+    let r;
+    try {
+      r = await api('POST', '/up/plan', JSON.stringify(body));
+    } catch (e) {
+      r = { ok: false, status: e.message, j: {} };
+    }
     if (mine !== asked || sending) return;
     if (!r.ok) {
-      review.querySelector('.note.danger')?.remove();
-      review.append(
-        el('div', { class: 'note danger', role: 'alert' }, el('span', { class: 'grow', text: 'The drop could not be planned: ' + (r.j.error || r.status) })),
-      );
+      title('Drop files or folders here');
+      warn('plan', 'The drop could not be planned: ' + (r.j.error || r.status));
+      unreadNote();
       return;
     }
     plan = r.j;
     show();
+    unreadNote();
   }
 
   const where = (j) => {
@@ -579,6 +635,7 @@ if (root && review) {
     // What was sent is done: the next drop starts a new list.
     files = [];
     items = [];
+    unread = [];
     seen = new Set();
     off = new Set();
     plan = null;
