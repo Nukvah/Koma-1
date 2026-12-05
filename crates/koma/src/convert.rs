@@ -847,6 +847,19 @@ impl Catalog {
         Ok(true)
     }
 
+    /// Whether an optimization's originals are gone (freed early, or past
+    /// their keep time) while books it converted still are: it can't be
+    /// undone. One undone already, or that converted nothing, is not.
+    pub fn originals_freed(&self, op: i64) -> Result<bool, Error> {
+        self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM journal j JOIN converted cv ON cv.book_id = j.book
+                            WHERE j.op = ?1 AND j.action = 'convert')
+                AND NOT EXISTS (SELECT 1 FROM kept_originals WHERE op = ?1)",
+            [op],
+            |r| r.get(0),
+        )
+    }
+
     /// Forgets originals kept since before `before` (unix seconds); their
     /// bytes go with [`crate::blobs::free_unused`]. Returns how many.
     pub fn expire_kept(&mut self, before: i64) -> Result<usize, Error> {

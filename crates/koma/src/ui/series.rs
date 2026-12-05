@@ -702,23 +702,27 @@ fn variant_name(v: &Volume) -> String {
 
 /// What a variant holds, in words: "52 photos · 1 video", "2 videos".
 fn holds(v: &Volume) -> String {
-    let photos = v.length - v.videos.0;
-    match (photos, v.videos.0) {
-        (p, 0) => plural(p, ("photo", "photos")),
-        (0, n) => plural(n, ("video", "videos")),
-        (p, n) => format!(
-            "{} · {}",
-            plural(p, ("photo", "photos")),
-            plural(n, ("video", "videos"))
-        ),
-    }
+    super::library::holds(v.length - v.videos.0, v.videos.0)
 }
 
-/// A video's tile (M10): a placeholder with a play mark and its length,
-/// until Koma-1 can take a frame for it.
+/// A video's tile (M10): its first key frame once the worker made its
+/// thumbnail, else a placeholder; a play mark and its length over it.
 fn video_tile(href: &str, v: &crate::catalog::Video) -> Markup {
+    let frame = v.thumb.map(|(width, height, version)| {
+        (
+            crate::copies::Src::of(&v.hash, crate::copies::Kind::Thumb, width, version),
+            width,
+            height,
+        )
+    });
     html! {
-        a class="vid" href=(href) aria-label={ "Video, " (v.name) } {
+        a class={ "vid" @if frame.is_some() { " vid-frame" } } href=(href) aria-label={ "Video, " (v.name) } {
+            @if let Some((src, w, h)) = &frame {
+                picture {
+                    (crate::ui::library::avif_source(src))
+                    img src=(src.url) width=(w) height=(h) alt="" loading="lazy";
+                }
+            }
             span class="vid-play" { (icon(Icon::Play)) }
             @if let Some(ms) = v.duration_ms { span class="vid-len" { (crate::ui::reader::clock(ms)) } }
         }

@@ -142,6 +142,8 @@ if (changes) {
     const add = document.createElement('input');
     add.className = 'fl-chip-add';
     add.placeholder = input.placeholder;
+    // Names offered as they are typed (a cosplay library's cosplayers).
+    if (input.dataset.list) add.setAttribute('list', input.dataset.list);
     add.setAttribute('aria-label', 'Add to ' + (input.closest('.field')?.querySelector('.fl-label')?.firstChild?.textContent || 'the list'));
     input.hidden = true;
     input.after(box);
@@ -191,6 +193,10 @@ if (changes) {
       }
     });
     add.addEventListener('blur', take);
+    // A name picked from the offered ones is taken at once.
+    add.addEventListener('input', (e) => {
+      if (input.dataset.list && (!e.inputType || e.inputType === 'insertReplacementText')) take();
+    });
     box.addEventListener('click', (e) => {
       if (e.target === box) add.focus();
     });

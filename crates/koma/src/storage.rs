@@ -174,7 +174,7 @@ impl Catalog {
 
     /// The originals each conversion kept: op, preset, books, their bytes
     /// before and after, when first kept. The newest first.
-    fn kept_by_op(&self) -> Result<Vec<KeptRow>, Error> {
+    pub(crate) fn kept_by_op(&self) -> Result<Vec<KeptRow>, Error> {
         let mut stmt = self.conn.prepare(
             "SELECT k.op, MAX(k.preset), count(*), SUM(k.size), SUM(b.size), MIN(k.at)
              FROM kept_originals k JOIN books b ON b.id = k.book_id
@@ -346,8 +346,17 @@ async fn storage(state: &AppState, me: &Viewer, all: bool) -> Result<Storage, Fa
             })
         })
         .await?;
-    // The changes that kept them: their titles and who made them.
-    let ops: Vec<i64> = s.kept_lines.iter().map(|k| k.op).collect();
+    titled(state, &mut s.kept_lines).await?;
+    s.days = days;
+    s.trash_days = trash_days;
+    s.disk = disk(state.data());
+    s.catalogue = catalogue_bytes(state.data());
+    Ok(s)
+}
+
+/// The changes that kept the originals: their titles and who made them.
+async fn titled(state: &AppState, lines: &mut [KeptLine]) -> Result<(), Failure> {
+    let ops: Vec<i64> = lines.iter().map(|k| k.op).collect();
     let titles = state
         .accounts(move |a| {
             let mut out = Vec::new();
@@ -357,17 +366,43 @@ async fn storage(state: &AppState, me: &Viewer, all: bool) -> Result<Storage, Fa
             Ok(out)
         })
         .await?;
-    for (k, t) in s.kept_lines.iter_mut().zip(titles) {
+    for (k, t) in lines.iter_mut().zip(titles) {
         if let Some((title, by)) = t {
             k.title = title;
             k.by = by;
         }
     }
-    s.days = days;
-    s.trash_days = trash_days;
-    s.disk = disk(state.data());
-    s.catalogue = catalogue_bytes(state.data());
-    Ok(s)
+    Ok(())
+}
+
+/// The originals optimizations kept for Undo, one line per optimization
+/// (the newest first), and how many days they are kept (0: until freed):
+/// what the trash lists with its own items.
+pub async fn kept_lines(state: &AppState) -> Result<(Vec<KeptLine>, i64), Failure> {
+    let days = state.accounts(|a| Ok(convert::kept_days(a))).await?;
+    let mut lines = match state
+        .query(|c| {
+            Ok(c.kept_by_op()?
+                .into_iter()
+                .map(|(op, preset, books, before, after, at)| KeptLine {
+                    op,
+                    title: String::new(),
+                    by: String::new(),
+                    preset,
+                    books,
+                    before,
+                    after,
+                    at,
+                })
+                .collect::<Vec<_>>())
+        })
+        .await
+    {
+        Err(Failure::NotScanned) => Vec::new(),
+        other => other?,
+    };
+    titled(state, &mut lines).await?;
+    Ok((lines, days))
 }
 
 /// `GET /storage[?all][&done=<op>]` (the admin).
@@ -420,7 +455,13 @@ pub async fn free(
         Err(_) => return Err(Failure::NotFound),
     };
     let (op, _) = crate::curate::queue(&state, &me, "free-kept", payload, title.to_owned()).await?;
-    Ok(crate::curate::back_to("/storage", op))
+    // Freed from the trash, back to it.
+    let back = if field(&f, "back") == "trash" {
+        "/trash"
+    } else {
+        "/storage"
+    };
+    Ok(crate::curate::back_to(back, op))
 }
 
 /// `POST /storage/keep` (the admin): `days` kept originals are kept.

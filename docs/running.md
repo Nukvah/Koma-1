@@ -200,7 +200,9 @@ Every page needs an account; only page images, stylesheets and scripts, and
   keep time, after the admin is shown how many and how big (never what is in
   them; nobody sees them in the trash, the admin included). The guest is told
   on its next visit, until when they are kept; made a user again before
-  then, it has them back.
+  then, it has them back. The trash page gives the admin how many and how
+  big, never their names; what removed accounts left, the admin may delete
+  for good there before the keep time is up, unseen.
 - **Passkeys** can be added on `/account` and used to sign in, where the site
   is on HTTPS (or `localhost`): browsers allow them nowhere else. Over plain
   HTTP on a home network, passwords work and the passkey buttons are hidden.

@@ -73,7 +73,10 @@ for AVIF. AVIF pages are read with rav1d, Copyright (c) 2018-2024,
 VideoLAN, the dav1d authors and the Internet Security Research Group, under
 the BSD 2-Clause licence, and avif-decode, Copyright (c) 2021 its authors,
 under the BSD 3-Clause licence; avif-parse, which reads their boxes, is under
-the Mozilla Public License 2.0, its source unmodified on crates.io. PDF pages
+the Mozilla Public License 2.0, its source unmodified on crates.io. Video
+thumbnails are decoded with rav1d (AV1) and with threers' H.264 and HEVC
+decoders, from threers-codec 0.1.2, under the MIT licence, vendored in
+`crates/koma-h26x` with their notice. PDF pages
 are drawn with hayro, which includes the standard PDF fonts from PDFium,
 Copyright 2014 PDFium Authors (original code Copyright 2014 Foxit Software
 Inc.), and Adobe's CMap resources, Copyright 1990-2023 Adobe, both under the

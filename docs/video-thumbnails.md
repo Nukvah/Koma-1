@@ -1,10 +1,28 @@
 # Video thumbnails: Koma-1's own frame extractor
 
-A plan, not built yet. Videos in cosplay sets (M10) show a placeholder tile
-today, because nothing in the image decodes video and ffmpeg stays out
-(owner's choice, [prototype/m10-progress.md](prototype/m10-progress.md)).
-This page says how Koma-1 will take one frame from a video for its tile, what
-was tried before deciding, and what stays a placeholder.
+Being built. Videos in cosplay sets (M10) showed a placeholder tile,
+because nothing in the image decoded video and ffmpeg stays out (owner's
+choice, [prototype/m10-progress.md](prototype/m10-progress.md)). This page
+says how Koma-1 takes one frame from a video for its tile, what was tried
+before deciding, and what stays a placeholder.
+
+## Progress
+
+| Step | What | Status |
+|---|---|---|
+| 1 | The container reader finds the codec, its configuration and the first key frame (`video::key_frame`): MP4, MOV, M4V (not fragmented), WebM, MKV; with the MP4 track's quarter turn (phones' upright videos), applied to the frame | done |
+| 2 | AV1 frames decoded through rav1d on one thread (`crates/koma-av1`, safe behind one function), converted to RGB by `video_frame::to_rgb` (BT.601/709/2020, SMPTE 240, FCC, identity; limited or full range; 8 to 12 bits) | done |
+| 3 | The worker makes a video's thumbnail with the page copies' job (`copies::make_video`), kept by the video's hash in `copies` / `copy_pages`; served at the copies' URLs; kept by the blob sweep | done |
+| 4 | Shown: the set's tile (`ui::series::video_tile`), the reader's `poster`, its thumbnails and scrubber preview | done |
+| 5 | The decode in the sandbox (`koma decode video-frame`, `video_frame::in_sandbox`): the child finds the frame again, decodes, turns and brings it down to the thumbnail's size, and sends a PNG. A frame with any byte changed is a picture or an error, never the worker's end (tests/videos.rs). A 4K 10-bit frame: 0.23 s, 62 MiB in the child (optimised build) | done |
+| 6 | H.264 and HEVC: threers' decoders vendored (`crates/koma-h26x`, safe Rust, no threads), run in the sandbox like AV1 (unspecified colours as players take them: BT.709 from 720 lines up). Videos left as unsupported before are tried again (`VIDEOS_NEEDING` matches their error). A 4K frame, H.264 8-bit or HEVC 10-bit: about 2 s, under 80 MiB with the child | done |
+| 7 | A frame from about 10 % in instead of the first | later |
+
+Test clips: `crates/koma/tests/clips/`, a few KB each, made with ffmpeg
+from a made-up picture of four flat colours (96 x 64, 1 s, no metadata;
+`geq` source, x264, x265, libaom, libvpx-vp9). In the MP4 of H.264 and the
+MKV of HEVC the sound track comes first; `av1-turned.mp4` is turned a quarter
+turn (`ffmpeg -display_rotation 90`).
 
 ## What gets a thumbnail
 
@@ -114,7 +132,7 @@ Not tried: arm64, and the musl build in the Dockerfile.
 
 ## Picking it up: where the code is
 
-For whoever builds this. Nothing here is started; the decision above
+For whoever builds this. Steps 1 to 6 are done (see Progress); the decision above
 (threers' H.264 and HEVC vendored, AV1 through rav1d, no VP8/VP9, MOV a
 placeholder) is the plan to follow.
 
@@ -154,9 +172,10 @@ placeholder) is the plan to follow.
   `variants::url(hash, width, format)` when the copy exists and keep the
   placeholder otherwise. No new screen: the tile's design is in
   `docs/UI/video/`.
-- **Toolchain.** threers needed Rust 1.99; the workspace is on 1.98
-  (`rust-version` in `Cargo.toml`, `FROM rust:1.98-alpine` in the
-  Dockerfile). Raise both together if the vendored code needs it.
+- **Toolchain.** threers asks for Rust 1.99; the part vendored builds on
+  the workspace's 1.98 (`rust-version` in `Cargo.toml`, `FROM
+  rust:1.98-alpine` in the Dockerfile). Raise both together if a later
+  version of it needs more.
 - **Checks to pass.** `cargo test -p koma`, clippy, `cargo deny check`, the
   image budgets (`budgets.toml`: image 40 MiB, idle RAM 64 MiB), and a
   test with made-up clips (generate them in the test with an encoder crate,

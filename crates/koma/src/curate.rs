@@ -1605,6 +1605,8 @@ struct DetailsData {
     cosplay: bool,
     /// The books' names, as the cosplay fields were read from them.
     names: Vec<String>,
+    /// The cosplay library's cosplayers (its collections).
+    cosplayers: Vec<String>,
 }
 
 async fn details_data(
@@ -1620,6 +1622,7 @@ async fn details_data(
             let mut series = None;
             let mut cosplay = false;
             let mut names = Vec::new();
+            let mut found_path = String::new();
             let libs = libraries(c, &viewer)?;
             for (i, id) in books.iter().enumerate() {
                 let book = c.book(*id)?.ok_or(Failure::NotFound)?;
@@ -1639,6 +1642,8 @@ async fn details_data(
                 }
                 if cosplay {
                     cosplay_values(&mut shown, &book.name, &s.path, &c.edits(book.id)?);
+                    // The set is its series, named after its folder.
+                    shown.insert("set", s.name.clone());
                 }
                 names.push(book.name.clone());
                 for (k, v) in shown {
@@ -1661,6 +1666,9 @@ async fn details_data(
                         .map_or(String::new(), |(_, e)| format!(".{}", e.to_lowercase()))
                 };
                 series.get_or_insert((s.id, s.name.clone()));
+                if found_path.is_empty() {
+                    found_path = s.path.clone();
+                }
                 found.push(crate::ui::organise::DetailBook {
                     id: book.id,
                     label,
@@ -1683,6 +1691,14 @@ async fn details_data(
                     pages.push((p.number + 1, url));
                 }
             }
+            let cosplayers = if cosplay {
+                c.collections(library_of(&found_path))?
+                    .into_iter()
+                    .map(|x| x.0)
+                    .collect()
+            } else {
+                Vec::new()
+            };
             Ok(DetailsData {
                 books: found,
                 series,
@@ -1690,6 +1706,7 @@ async fn details_data(
                 pages,
                 cosplay,
                 names,
+                cosplayers,
             })
         })
         .await
@@ -1734,6 +1751,7 @@ fn details_html(me: &Viewer, d: &DetailsData) -> String {
     let cosplay_fields = [
         field("authors", "Cosplayer"),
         field("publishers", "Photographer / Publisher"),
+        field("set", "Set"),
         field("title", "Variant"),
         field("characters", "Characters"),
         field("works", "Original work"),
@@ -1782,6 +1800,7 @@ fn details_html(me: &Viewer, d: &DetailsData) -> String {
         fields: if d.cosplay { &cosplay_fields } else { &fields },
         cosplay: d.cosplay,
         names: &d.names,
+        cosplayers: &d.cosplayers,
         pages: &d.pages,
         cover,
     })
@@ -1858,7 +1877,14 @@ pub async fn details_save(
         }
     }
     let back = format!("/s/{}", d.series.0);
-    if set.is_empty() {
+    // A cosplay set's names: its variants renamed to the standard, which
+    // the tidy then files under the cosplayer and set they name.
+    let renames = if d.cosplay {
+        cosplay_renames(&d, &changed)?
+    } else {
+        Vec::new()
+    };
+    if set.is_empty() && renames.is_empty() {
         return Ok(see_other(&back));
     }
     let what = if d.books.len() == 1 {
@@ -1866,10 +1892,120 @@ pub async fn details_save(
     } else {
         format!("{} books", d.books.len())
     };
-    let title = format!("Details of {what}");
-    let payload = json!({ "books": books, "set": set });
-    let (op, _) = queue(&state, &me, "details", payload, title).await?;
-    Ok(back_to(&back, op))
+    let mut op = None;
+    if !set.is_empty() {
+        let title = format!("Details of {what}");
+        let payload = json!({ "books": books, "set": set });
+        op = Some(queue(&state, &me, "details", payload, title).await?.0);
+    }
+    if renames.is_empty() {
+        return Ok(back_to(&back, op.unwrap_or_default()));
+    }
+    let files: Vec<&str> = renames.iter().map(|r| r.1.as_str()).collect();
+    let title = format!("Rename {}", list_names(&files));
+    let payload = json!({
+        "books": renames.iter().map(|(id, to)| json!({ "id": id, "to": to })).collect::<Vec<_>>()
+    });
+    let (op, done) = queue(&state, &me, "rename", payload, title).await?;
+    if done.as_ref().is_none_or(|s| s.state != "done") {
+        return Ok(back_to("/jobs", op));
+    }
+    // Back to the set where the tidy put it, once it has (it runs right
+    // after the rename); else to the cosplayer.
+    let first = books.first().copied().unwrap_or_default();
+    let (who, name) = (renames_who(&changed), changed("set"));
+    for _ in 0..60 {
+        let at = state
+            .query(move |c| {
+                let Some(b) = c.book(first)? else {
+                    return Ok(None);
+                };
+                Ok(c.series_by_id(b.series_id)?.map(|s| (s.id, s.path)))
+            })
+            .await?;
+        if let Some((id, path)) = at {
+            let (_, coll, set_name) = split_series_path(&path);
+            let placed = who
+                .as_deref()
+                .is_none_or(|w| coll.rsplit('/').next() == Some(w))
+                && name.as_deref().is_none_or(|n| set_name == n);
+            if placed {
+                return Ok(back_to(&format!("/s/{id}"), op));
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    Ok(back_to("/jobs", op))
+}
+
+/// The cosplayer a cosplay set's details name, if changed: the first of
+/// them.
+fn renames_who(changed: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    changed("authors").and_then(|v| {
+        v.split(',')
+            .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+            .find(|s| !s.is_empty())
+    })
+}
+
+/// A cosplay set's variants renamed after its details: `(book, new file
+/// name)` for each whose standard name, `[Photographer] Cosplayer - Set -
+/// Variant`, changes with the cosplayer, photographer, set or variant
+/// changed. A field left mixed keeps each variant's own.
+fn cosplay_renames(
+    d: &DetailsData,
+    changed: &dyn Fn(&str) -> Option<String>,
+) -> Result<Vec<(i64, String)>, Failure> {
+    let clean = |v: &str| v.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (who, circle, set, variant) = (
+        changed("authors").map(|v| {
+            v.split(',')
+                .map(clean)
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(", ")
+        }),
+        changed("publishers").map(|v| clean(&v)),
+        changed("set").map(|v| clean(&v)),
+        changed("title").map(|v| clean(&v)),
+    );
+    if who.is_none() && circle.is_none() && set.is_none() && variant.is_none() {
+        return Ok(Vec::new());
+    }
+    if who.as_deref() == Some("") || set.as_deref() == Some("") {
+        return Err(Failure::Forbidden("A cosplayer and a set, please.".into()));
+    }
+    let each = |k: &str, i: usize| -> String {
+        d.values
+            .get(k)
+            .and_then(|v| v.1.get(i))
+            .map(|v| clean(v))
+            .unwrap_or_default()
+    };
+    let mut out = Vec::new();
+    for (i, (b, name)) in d.books.iter().zip(&d.names).enumerate() {
+        let who = who.clone().unwrap_or_else(|| each("authors", i));
+        let set = set.clone().unwrap_or_else(|| each("set", i));
+        let circle = circle.clone().unwrap_or_else(|| each("publishers", i));
+        let variant = variant.clone().unwrap_or_else(|| each("title", i));
+        if who.is_empty() || set.is_empty() {
+            continue;
+        }
+        let stem = crate::names::cosplay_stem(&circle, &who, &set, &variant);
+        // The name is the file's without its extension.
+        if stem == *name {
+            continue;
+        }
+        let to = match b.format.strip_prefix('.') {
+            Some(ext) => format!("{stem}.{ext}"),
+            None => stem,
+        };
+        if !organise::safe_name(&to) {
+            return Err(Failure::Forbidden(format!("“{to}” can't be a file name.")));
+        }
+        out.push((b.id, to));
+    }
+    Ok(out)
 }
 
 // The trash.
@@ -1880,6 +2016,24 @@ fn trash_for(c: &Catalog, me: &Viewer) -> Result<Vec<crate::journal::TrashItem>,
         .into_iter()
         .filter(|t| me.sees(&t.from) && may_organise(me, library_of(&t.from)))
         .collect())
+}
+
+/// Whether a trash item that was at `from` is of a private library whose
+/// account was removed: no one is left to empty it, so the admin may
+/// delete it for good, unseen (`living`: the ids of the accounts there
+/// are). A guest's are not: made a user again, it has them back.
+pub(crate) fn of_the_removed(me: &Viewer, living: &[i64], from: &str) -> bool {
+    me.is_admin()
+        && me
+            .owner_of(library_of(from))
+            .is_some_and(|o| o != me.id && !living.contains(&o))
+}
+
+/// The ids of the accounts there are.
+async fn living(state: &AppState) -> Result<Vec<i64>, Failure> {
+    state
+        .accounts(|a| Ok(a.all()?.into_iter().map(|a| a.id).collect()))
+        .await
 }
 
 /// How many things in the trash `me` may act on (the settings menu's count).
@@ -1898,14 +2052,30 @@ pub async fn trash_page(
     Extension(me): Extension<Viewer>,
     RawQuery(q): RawQuery,
 ) -> Result<Response, Failure> {
-    use crate::ui::admin::{TRASH_PAGE, TrashPage, TrashRow};
+    use crate::ui::admin::{Others, TRASH_PAGE, TrashPage, TrashRow};
     let all = q
         .as_deref()
         .is_some_and(|q| q.split('&').any(|p| p == "all"));
     let viewer = me.clone();
-    let (libraries, items, about) = match state
+    let living = living(&state).await?;
+    let (libraries, items, about, others) = match state
         .query(move |c| {
             let items = trash_for(c, &viewer)?;
+            // What is in someone else's own library: counted, never named;
+            // and of that, what removed accounts left.
+            let mut others = Others::default();
+            for t in c.trash_items()? {
+                if items.iter().any(|i| i.id == t.id) {
+                    continue;
+                }
+                let size = t.size.max(0) as u64;
+                others.items += 1;
+                others.bytes += size;
+                if of_the_removed(&viewer, &living, &t.from) {
+                    others.removed += 1;
+                    others.removed_bytes += size;
+                }
+            }
             let mut about = Vec::new();
             for t in items.iter().take(if all { usize::MAX } else { TRASH_PAGE }) {
                 let books = c.trash_books(t.id)?;
@@ -1918,11 +2088,11 @@ pub async fn trash_page(
                     crate::ui::library::tint(cover.as_ref(), t.series),
                 ));
             }
-            Ok((libraries(c, &viewer)?, items, about))
+            Ok((libraries(c, &viewer)?, items, about, others))
         })
         .await
     {
-        Err(Failure::NotScanned) => (Vec::new(), Vec::new(), Vec::new()),
+        Err(Failure::NotScanned) => (Vec::new(), Vec::new(), Vec::new(), Others::default()),
         other => other?,
     };
     let days = state.accounts(|a| Ok(a.trash_days()?)).await?;
@@ -1949,12 +2119,26 @@ pub async fn trash_page(
             colour: colour.clone(),
         })
         .collect();
+    // The originals optimizations kept: deleted early here too (the
+    // admin's, as on the storage page), which ends their Undo.
+    let (kept, kept_days) = if me.is_admin() {
+        crate::storage::kept_lines(&state).await?
+    } else {
+        (Vec::new(), 0)
+    };
     let main = crate::ui::admin::trash(&TrashPage {
+        kept: &kept,
+        kept_days,
         admin: me.is_admin(),
         days,
         rows: &rows,
         total: items.len(),
         bytes: items.iter().map(|t| t.size.max(0) as u64).sum(),
+        others: if me.is_admin() {
+            others
+        } else {
+            Others::default()
+        },
         all,
         done,
     });
@@ -1998,6 +2182,32 @@ pub async fn trash_action(
         Some((_, id)) => vec![id],
         None => all_ids(&f, "t"),
     };
+    // What removed accounts left: the admin deletes it for good, unseen.
+    if action == "removed" {
+        if !me.is_admin() {
+            return Err(refuse(&me));
+        }
+        let viewer = me.clone();
+        let living = living(&state).await?;
+        let ids: Vec<i64> = state
+            .query(move |c| {
+                Ok(c.trash_items()?
+                    .into_iter()
+                    .filter(|t| of_the_removed(&viewer, &living, &t.from))
+                    .map(|t| t.id)
+                    .collect())
+            })
+            .await?;
+        if ids.is_empty() {
+            return Ok(see_other("/trash"));
+        }
+        let title = match ids.len() {
+            1 => "Delete what a removed account left for good".to_owned(),
+            n => format!("Delete {n} items removed accounts left for good"),
+        };
+        let (op, _) = queue(&state, &me, "erase", json!({ "items": ids }), title).await?;
+        return Ok(back_to("/trash", op));
+    }
     let viewer = me.clone();
     let items = state.query(move |c| trash_for(c, &viewer)).await?;
     // Anything picked the viewer may not touch: refused.
@@ -2127,17 +2337,40 @@ pub async fn jobs_page(
     };
     // The admin undoes anything; a user its own changes; a guest nothing.
     let may_undo = |o: &Op| me.is_admin() || (me.role >= Role::User && op_in_own_folder(o, &me));
-    fn row<'a>(x: &'a (Op, Option<OpState>), may: bool) -> JobRow<'a> {
+    // Optimizations whose originals are gone (freed early, or past their
+    // keep time): nothing left to undo.
+    let converts: Vec<i64> = ops
+        .iter()
+        .filter(|(o, _)| o.kind == "convert")
+        .map(|(o, _)| o.id)
+        .collect();
+    let freed: std::collections::HashSet<i64> = match state
+        .query(move |c| {
+            let mut out = std::collections::HashSet::new();
+            for op in converts {
+                if c.originals_freed(op)? {
+                    out.insert(op);
+                }
+            }
+            Ok(out)
+        })
+        .await
+    {
+        Err(Failure::NotScanned) => Default::default(),
+        other => other?,
+    };
+    fn row<'a>(x: &'a (Op, Option<OpState>), may: bool, freed: bool) -> JobRow<'a> {
         JobRow {
             op: &x.0,
             state: x.1.as_ref(),
             may_undo: may,
+            freed,
         }
     }
     let now_running: Vec<JobRow> = ops
         .iter()
         .filter(|(_, s)| going_state(s.as_ref()))
-        .map(|x| row(x, may_undo(&x.0)))
+        .map(|x| row(x, may_undo(&x.0), freed.contains(&x.0.id)))
         .collect();
     let journal: Vec<JobRow> = ops
         .iter()
@@ -2147,7 +2380,7 @@ pub async fn jobs_page(
             Who::Mine => o.account == Some(me.id),
             Who::Worker => o.id < 0,
         })
-        .map(|x| row(x, may_undo(&x.0)))
+        .map(|x| row(x, may_undo(&x.0), freed.contains(&x.0.id)))
         .collect();
     let converter = if me.is_admin() {
         Some(crate::optimise::converter(&state).await?)
@@ -2427,5 +2660,25 @@ mod tests {
         assert!(!may_organise(&ines, "~ines/old") && !ines.sees("~ines/old/Starfall"));
         assert!(!may_organise(&ines, "~ines/new") && !ines.sees("~ines/new/Starfall"));
         assert!(ines.sees("manga/Starfall") && ines.sees("Starfall"));
+    }
+
+    #[test]
+    fn the_admin_deletes_what_removed_accounts_left() {
+        let admin = viewer(1, "mirelle", Role::Admin);
+        let user = viewer(2, "tamsin", Role::User);
+        // bram (3) removed: mirelle and tamsin are left.
+        let living = [1, 2];
+        assert!(of_the_removed(&admin, &living, "~bram/notes/Starfall"));
+        assert!(of_the_removed(&admin, &living, "~ines/old/Starfall"));
+        // Shared, the admin's own, a living account's: not.
+        assert!(!of_the_removed(&admin, &living, "manga/Starfall"));
+        assert!(!of_the_removed(&admin, &living, "~mirelle/Starfall"));
+        assert!(!of_the_removed(
+            &admin,
+            &living,
+            "~tamsin/sketchbooks/Starfall"
+        ));
+        // Only the admin.
+        assert!(!of_the_removed(&user, &living, "~bram/notes/Starfall"));
     }
 }

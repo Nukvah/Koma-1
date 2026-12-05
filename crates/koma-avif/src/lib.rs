@@ -5,10 +5,10 @@
 //! rav1e, which Koma-1 used before, does not trade quality for time the
 //! same way at its speeds. libavif wraps the AV1 stream in its container.
 //!
-//! With koma-webp, the only crates of the workspace that use `unsafe`: the
-//! calls into libavif in [`encode`]. The checks before them are what make
-//! them sound; every object libavif makes is freed by a guard, whatever
-//! happens.
+//! With koma-webp and koma-av1, the only crates of the workspace that use
+//! `unsafe`: the calls into libavif in [`encode`]. The checks before them
+//! are what make them sound; every object libavif makes is freed by a guard,
+//! whatever happens.
 
 use std::ffi::CStr;
 use std::fmt;

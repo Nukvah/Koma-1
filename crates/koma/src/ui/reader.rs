@@ -272,8 +272,14 @@ pub fn clock(ms: u64) -> String {
 /// A video on the stage: the browser's own controls until the script takes
 /// over with the dock's.
 fn video(v: &crate::catalog::Video, number: usize) -> Markup {
+    // Its first key frame while it loads, once the worker made it: the
+    // thumbnail's JPEG, which every browser shows.
+    let poster = v
+        .thumb
+        .map(|(width, _, version)| copies::url(&v.hash, Kind::Thumb, width, version, "jpg"));
     html! {
         video id="vd" src={ "/v/" (v.hash.to_hex()) "." (v.format) } controls playsinline preload="metadata"
+            poster=[poster]
             width=[v.size.map(|s| s.width)] height=[v.size.map(|s| s.height)] aria-label={ "Video " (number) ", " (v.name) } {}
     }
 }
@@ -911,7 +917,8 @@ pub fn finished(f: &Finished<'_>) -> String {
 /// The book's pages for the reader's script: `{"p": [{"h", "f", "w", "ht",
 /// "s": [screen copy width, height] or null, "t": thumbnail width or null,
 /// "c": the copies' version}],
-/// "vid": [{"h", "f", "at", "n", "d", "w", "ht"}]}`.
+/// "vid": [{"h", "f", "at", "n", "d", "w", "ht", "t", "c"}]}`: a video's
+/// "t" and "c" are its thumbnail's, as a page's, once it has one.
 pub fn pages_json(pages: &[PageImage], videos: &[crate::catalog::Video]) -> String {
     let p: Vec<serde_json::Value> = pages
         .iter()
@@ -940,6 +947,8 @@ pub fn pages_json(pages: &[PageImage], videos: &[crate::catalog::Video]) -> Stri
                 "d": v.duration_ms,
                 "w": v.size.map(|s| s.width),
                 "ht": v.size.map(|s| s.height),
+                "t": v.thumb.map(|t| t.0),
+                "c": v.thumb.map(|t| t.2),
             })
         })
         .collect();

@@ -410,6 +410,34 @@ pub fn tidy_rows_named(
             file,
         });
     }
+    // Variant words at the end of a set's name (`#1 Normal`, `#1 S
+    // version`) when another of the cosplayer's files has the same set
+    // without them, or with others: one set, these its variants.
+    let bases: Vec<(String, String)> = found
+        .iter()
+        .map(|f| {
+            let base = names::set_variant(&f.set).map_or_else(|| f.set.clone(), |(b, _)| b);
+            (f.who.to_lowercase(), base.to_lowercase())
+        })
+        .collect();
+    for (i, f) in found.iter_mut().enumerate() {
+        let Some((base, words)) = names::set_variant(&f.set) else {
+            continue;
+        };
+        let who = f.who.to_lowercase();
+        let shared = bases
+            .iter()
+            .enumerate()
+            .any(|(j, (w, b))| j != i && *w == who && *b == base.to_lowercase());
+        if shared {
+            f.variant = if f.variant.is_empty() {
+                words
+            } else {
+                format!("{words} {}", f.variant)
+            };
+            f.set = base;
+        }
+    }
     // Variants from the names: a set whose name is another's (same
     // cosplayer) and more words is that set, the words its variant.
     let sets: Vec<(String, String)> = found
@@ -442,14 +470,7 @@ pub fn tidy_rows_named(
     // The standard names; one another file of the set would also get is
     // left as it is.
     let standard = |f: &Found| -> String {
-        let mut n = String::new();
-        if !f.circle.is_empty() {
-            n.push_str(&format!("[{}] ", f.circle));
-        }
-        n.push_str(&format!("{} - {}", f.who, f.set));
-        if !f.variant.is_empty() {
-            n.push_str(&format!(" - {}", f.variant));
-        }
+        let n = names::cosplay_stem(&f.circle, &f.who, &f.set, &f.variant);
         match &f.ext {
             Some(e) => format!("{n}.{e}"),
             None => n,

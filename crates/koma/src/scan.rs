@@ -1128,6 +1128,7 @@ fn index_photos(library: &Path, listing: &Listing) -> Result<Indexed, String> {
                 file: Some(rel.clone()),
                 duration_ms: probe.duration_ms,
                 size: probe.size,
+                thumb: None,
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -1296,6 +1297,7 @@ pub(crate) fn video_of(
         file: None,
         duration_ms: probe.duration_ms,
         size: probe.size,
+        thumb: None,
     })
 }
 
@@ -1567,6 +1569,7 @@ fn index_sandboxed(
                 file: None,
                 duration_ms: probe.duration_ms,
                 size: probe.size,
+                thumb: None,
             }
         })
         .collect();

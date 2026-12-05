@@ -293,9 +293,15 @@ pub fn plan(c: &Catalog, kind: &str, p: &Value) -> Result<Plan, String> {
                 None => vec![p.clone()],
             };
             let all = c.series().map_err(err)?;
+            let cosplay = crate::naming::cosplay_libraries(c).map_err(err)?;
             for item in &list {
                 if let Some(step) = series_step(c, &all, item, &mut taken)? {
-                    out.steps.push(step);
+                    let library = crate::libraries::library_of(&step.to);
+                    if cosplay.iter().any(|l| l == library) {
+                        cosplay_set_steps(c, &step, &mut out, &mut taken)?;
+                    } else {
+                        out.steps.push(step);
+                    }
                 }
             }
         }
@@ -446,6 +452,60 @@ fn respelt(
         }
         None => path.to_owned(),
     }
+}
+
+/// A cosplay set moved (to another cosplayer, or renamed): each variant
+/// into the set's new folder, named after it, `[Photographer] Cosplayer -
+/// Set - Variant`, with the cosplayer and set it is under now. The worker's
+/// tidy files sets by their names: named as before, the set would be put
+/// back. A set moved out of every cosplayer's folder moves as a folder.
+fn cosplay_set_steps(
+    c: &Catalog,
+    step: &Step,
+    out: &mut Plan,
+    taken: &mut Vec<String>,
+) -> Result<(), String> {
+    let err = |e: crate::catalog::Error| e.to_string();
+    let library = crate::libraries::library_of(&step.to);
+    let rest = step.to[library.len()..].trim_start_matches('/');
+    let Some((who, set)) = rest.rsplit_once('/') else {
+        out.steps.push(step.clone());
+        return Ok(());
+    };
+    let who = who.rsplit('/').next().unwrap_or(who);
+    let series = step.series.unwrap_or_default();
+    for book in c.books(series).map_err(err)? {
+        let file = book.path.rsplit('/').next().unwrap_or(&book.path);
+        let (stem, ext) = match file.rsplit_once('.') {
+            Some((s, e)) if !book.photos => (s, Some(e)),
+            _ => (file, None),
+        };
+        let n = crate::names::cosplay_name(stem);
+        let mut name = crate::names::cosplay_stem(n.circle.trim(), who, set, n.variant.trim());
+        if let Some(e) = ext {
+            name = format!("{name}.{e}");
+        }
+        if !safe_name(&name) {
+            name = file.to_owned();
+        }
+        let wanted = join(&[&step.to, &name]);
+        if wanted == book.path {
+            continue;
+        }
+        let (dest, clash) = free(c, &wanted, book.photos, taken);
+        taken.push(dest.clone());
+        out.steps.push(Step {
+            book: Some(book.id),
+            series: Some(series),
+            from: book.path,
+            to: dest,
+            photos: book.photos,
+            folder: false,
+            clash,
+            skip: false,
+        });
+    }
+    Ok(())
 }
 
 /// The step of a series folder moved to `library/collection/name` (from
@@ -1567,6 +1627,9 @@ pub fn tidy(library: &Path, data: &Path, catalog: &mut Catalog) {
         kept.extend(a.kept_names().unwrap_or_default());
     }
     for folder in folders {
+        // Variants are not chapters or volumes, whatever `#1` their names
+        // have: shown by their names.
+        let _ = catalog.clear_numbers_under(&folder);
         let Ok(rows) = crate::naming::tidy_rows(catalog, &folder, &kept) else {
             continue;
         };

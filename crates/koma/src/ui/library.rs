@@ -83,7 +83,9 @@ pub struct Entry {
     /// The collection it is in, if any.
     pub collection: Option<String>,
     pub books: i64,
+    /// Its books' pages, and a photo set's videos among them.
     pub pages: i64,
+    pub videos: i64,
     /// Unix seconds: its first book came in.
     pub added: i64,
     /// Its first two authors and first three genres (the table only).
@@ -486,6 +488,7 @@ pub struct Person {
     pub sets: i64,
     pub variants: i64,
     pub photos: i64,
+    pub videos: i64,
     /// Their latest sets' covers (up to three), newest first.
     pub covers: Vec<(i64, Option<Cover>)>,
     /// Their newest set, and its variants.
@@ -1020,11 +1023,24 @@ fn set_tile(e: &Entry, words: crate::libraries::Words, flat: bool, eager: bool) 
             span class="tile-text" {
                 b { (e.name) }
                 span class="dim" {
-                    @if flat { @if let Some(c) = &e.collection { (c) } @else { (plural(e.pages, ("photo", "photos"))) } }
-                    @else { (plural(e.pages, ("photo", "photos"))) }
+                    @if flat { @if let Some(c) = &e.collection { (c) } @else { (holds(e.pages - e.videos, e.videos)) } }
+                    @else { (holds(e.pages - e.videos, e.videos)) }
                 }
             }
         }
+    }
+}
+
+/// What sets hold, in words: "52 photos · 1 video", "2 videos".
+pub(crate) fn holds(photos: i64, videos: i64) -> String {
+    match (photos, videos) {
+        (p, 0) => plural(p, ("photo", "photos")),
+        (0, v) => plural(v, ("video", "videos")),
+        (p, v) => format!(
+            "{} · {}",
+            plural(p, ("photo", "photos")),
+            plural(v, ("video", "videos"))
+        ),
     }
 }
 
@@ -1046,7 +1062,7 @@ fn people(s: &Shelf<'_>) -> Markup {
                         }
                     }
                     b { (p.name) }
-                    span class="dim" { (plural(p.sets, ("set", "sets"))) " · " (plural(p.photos, ("photo", "photos"))) }
+                    span class="dim" { (plural(p.sets, ("set", "sets"))) " · " (holds(p.photos, p.videos)) }
                     span class="small" {
                         "Latest: " b { (p.latest.0) }
                         @if p.latest.1 > 1 { " · " (plural(p.latest.1, ("variant", "variants"))) }
@@ -1640,6 +1656,7 @@ mod tests {
             collection: None,
             books: 3,
             pages: 1200 + id,
+            videos: 0,
             added: NOW - id * 86_400,
             authors: String::new(),
             genres: String::new(),

@@ -1074,5 +1074,7 @@
   background: var(--raised) repeating-linear-gradient(135deg, transparent 0 8px, color-mix(in srgb, var(--text) 4%, transparent) 8px 16px);
   opacity: .55;
 }
+/* With its first key frame (a thumbnail), the play mark over it. */
+.rd-vthumb i[style] { background-size: cover; background-position: center; text-shadow: 0 1px 4px #000; }
 .rd-thumbs a.ahead i { opacity: 1; }
 .rd-thumbs a[aria-current] i { opacity: 1; box-shadow: 0 0 0 3px var(--accent); }

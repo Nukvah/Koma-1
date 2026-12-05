@@ -257,6 +257,27 @@ fn filling(width: u32, height: u32, (bw, bh): (u32, u32), shown: bool) -> Option
     }
 }
 
+/// The copies a video's frame of `width` x `height` gets: its thumbnail
+/// alone, filling [`THUMB_BOX`], or at its own size if smaller (no
+/// original can serve in its place).
+pub fn wanted_video(width: u32, height: u32) -> Vec<Wanted> {
+    match filling(width, height, THUMB_BOX, false) {
+        Some((w, h))
+            if w > 0
+                && h > 0
+                && w <= koma_jpegli::MAX_DIMENSION
+                && h <= koma_jpegli::MAX_DIMENSION =>
+        {
+            vec![Wanted {
+                kind: Kind::Thumb,
+                width: w,
+                height: h,
+            }]
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// `width` x `height` scaled by `to / of`, each side rounded, at least 1.
 fn scaled(width: u32, height: u32, to: u32, of: u32) -> (u32, u32) {
     let side = |s: u32| {
@@ -496,6 +517,32 @@ fn from_pixels(pixels: Pixels, wanted: &[Wanted], original_len: usize) -> Result
     Ok(out)
 }
 
+/// `pixels` brought down (or up) to `width` x `height`, as copies are.
+pub fn resized(pixels: Pixels, width: u32, height: u32) -> Result<Pixels, Error> {
+    if (width, height) == (pixels.width, pixels.height) {
+        return Ok(pixels);
+    }
+    let pixel_type = if pixels.gray {
+        PixelType::U8
+    } else {
+        PixelType::U8x3
+    };
+    let gray = pixels.gray;
+    let src = Image::from_vec_u8(pixels.width, pixels.height, pixels.data, pixel_type)
+        .map_err(|e| Error::Encode(e.to_string()))?;
+    let mut dst = Image::new(width, height, pixel_type);
+    let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3));
+    Resizer::new()
+        .resize(&src, &mut dst, &options)
+        .map_err(|e| Error::Encode(e.to_string()))?;
+    Ok(Pixels {
+        width,
+        height,
+        gray,
+        data: dst.into_vec(),
+    })
+}
+
 /// What a thread made of a page.
 enum Made {
     /// Its file could not be read (changed or gone since it was indexed).
@@ -511,6 +558,9 @@ enum Made {
 /// the catalogue, so that it can run on any thread. A panic in a decoder or
 /// an encoder is the page's error, not the worker's end.
 fn make_page(library: &Path, blobs: &BlobStore, limits: &Limits, task: &CopyTask) -> Made {
+    if task.video {
+        return make_video(library, blobs, limits, task);
+    }
     // A page known to need none (no bigger than a thumbnail, shown by
     // browsers) is not read at all.
     if let Some((w, h)) = task.size
@@ -527,15 +577,67 @@ fn make_page(library: &Path, blobs: &BlobStore, limits: &Limits, task: &CopyTask
     }))
     .unwrap_or_else(|_| Err(Error::Encode("the encoder failed".into())));
     drop(bytes);
-    let copies = match made {
-        Ok(c) => c,
-        Err(e) => return Made::Done(Err(e)),
+    match made {
+        Ok(copies) => write_copies(blobs, &task.hash, &copies),
+        Err(e) => Made::Done(Err(e)),
+    }
+}
+
+/// A video's thumbnail ([`wanted_video`]), from its first key frame
+/// ([`crate::video::key_frame`]): only the container's header and that
+/// frame are read, never the whole video, and the frame is decoded in the
+/// sandbox ([`crate::video_frame::in_sandbox`]). A video whose frame cannot
+/// be found or whose codec is not decoded keeps its placeholder
+/// ([`Error::Unsupported`]).
+///
+/// Unlike a page, the bytes read are not checked against the video's hash
+/// (that would read it all): a video in the blob store never changes, and
+/// one still in a photo folder is indexed again when its file does.
+fn make_video(library: &Path, blobs: &BlobStore, limits: &Limits, task: &CopyTask) -> Made {
+    let place = &task.place;
+    let (path, base) = match (place.offset, &place.original) {
+        (Some(offset), Some((book, ext))) => (blobs.path(book, ext), offset),
+        (Some(offset), None) => {
+            let rel = Path::new(&place.book_path);
+            if !rel
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)))
+            {
+                return Made::Unreadable("unsafe path in catalogue".into());
+            }
+            (library.join(rel), offset)
+        }
+        (None, _) => (blobs.path(&task.hash, &place.format), 0),
     };
+    let file = match fs::File::open(&path) {
+        Ok(f) => f,
+        Err(e) => return Made::Unreadable(e.to_string()),
+    };
+    // Found here (safe Rust, bounded): a codec not decoded starts no child.
+    let Some(frame) = crate::video::key_frame(&file, base, place.length) else {
+        return Made::Done(Err(Error::Unsupported("this kind of video")));
+    };
+    drop(file);
+    if let Err(e) = crate::video_frame::decodes(&frame.codec) {
+        return Made::Done(Err(e));
+    }
+    let made = crate::video_frame::in_sandbox(&path, base, place.length, limits).and_then(|p| {
+        let wanted = wanted_video(p.width, p.height);
+        from_pixels(p, &wanted, usize::MAX)
+    });
+    match made {
+        Ok(copies) => write_copies(blobs, &task.hash, &copies),
+        Err(e) => Made::Done(Err(e)),
+    }
+}
+
+/// Writes the blobs of `copies` of `hash`: what to record of them.
+fn write_copies(blobs: &BlobStore, hash: &blake3::Hash, copies: &[Copy]) -> Made {
     let mut rows = Vec::with_capacity(copies.len());
-    for c in &copies {
+    for c in copies {
         for (format, bytes) in c.files() {
-            if let Err(e) = write_blob(blobs, &task.hash, c, format, bytes) {
-                let path = blobs.copy_path(&task.hash, c.kind, c.width, format);
+            if let Err(e) = write_blob(blobs, hash, c, format, bytes) {
+                let path = blobs.copy_path(hash, c.kind, c.width, format);
                 return Made::Failed(ScanError::Io(path, e));
             }
         }

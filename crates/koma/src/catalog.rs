@@ -431,7 +431,8 @@ const META: &str = "CREATE TABLE IF NOT EXISTS meta (
 ) WITHOUT ROWID;";
 
 /// Schema 25 to 26: the videos of photo sets (M10), between their photos.
-/// Not pages: nothing is made of them, they are served as they are.
+/// Not pages: served as they are; only a thumbnail is made from a video's
+/// first key frame, kept in `copies` by its hash like a page's.
 const VIDEOS: &str = "CREATE TABLE IF NOT EXISTS videos (
     book_id  INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
     number   INTEGER NOT NULL,       -- 0-based, in the set's order
@@ -595,6 +596,10 @@ pub struct Video {
     pub file: Option<String>,
     pub duration_ms: Option<u64>,
     pub size: Option<Size>,
+    /// Its thumbnail, once the worker made one from its first key frame
+    /// (`copies`, by its hash): the copy's width and height, and the copies
+    /// version it was made with. Read with it, never stored with it.
+    pub thumb: Option<(u32, u32, i64)>,
 }
 
 /// A book's number and kind, as [`Catalog::book_numbers`] reads them.
@@ -613,7 +618,9 @@ pub struct SeriesAbout {
 pub struct SeriesRow {
     pub series: Series,
     pub books: i64,
+    /// Its books' pages, and a photo set's videos among them.
     pub pages: i64,
+    pub videos: i64,
     /// Unix seconds: when its first book was first seen.
     pub added: i64,
     /// Unix seconds: when its newest book was first seen.
@@ -733,11 +740,22 @@ fn video_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Video> {
         file: r.get(7)?,
         duration_ms: r.get::<_, Option<i64>>(8)?.map(|d| d as u64),
         size,
+        thumb: match (
+            r.get::<_, Option<u32>>(11)?,
+            r.get::<_, Option<u32>>(12)?,
+            r.get::<_, Option<i64>>(13)?,
+        ) {
+            (Some(width), Some(height), Some(version)) => Some((width, height, version)),
+            _ => None,
+        },
     })
 }
 
 const VIDEO_COLUMNS: &str =
-    "number, at, name, hash, format, length, offset, file, duration, width, height";
+    "number, at, name, hash, format, length, offset, file, duration, width, height,
+     (SELECT width FROM copies WHERE copies.hash = videos.hash AND kind = 'thumb'),
+     (SELECT height FROM copies WHERE copies.hash = videos.hash AND kind = 'thumb'),
+     (SELECT version FROM copy_pages WHERE copy_pages.hash = videos.hash)";
 
 fn original_from_row(
     r: &rusqlite::Row<'_>,
@@ -2022,6 +2040,36 @@ impl Catalog {
                     colour: r.get(2)?,
                 })
             })
+            .optional()?
+            .map_or_else(|| self.video_cover(book_id), |c| Ok(Some(c)))
+    }
+
+    /// The cover of a set of videos alone: its first video with a
+    /// thumbnail, shown by that thumbnail (never the video itself).
+    fn video_cover(&self, book_id: i64) -> Result<Option<Cover>, Error> {
+        use crate::copies::{CopyRef, Kind};
+        self.conn
+            .prepare_cached(
+                "SELECT v.hash, v.format, k.width, cp.version,
+                        (SELECT colour FROM cover_colours c WHERE c.hash = v.hash)
+                 FROM videos v
+                 JOIN copies k ON k.hash = v.hash AND k.kind = 'thumb'
+                 JOIN copy_pages cp ON cp.hash = v.hash
+                 WHERE v.book_id = ?1 AND NOT EXISTS (SELECT 1 FROM pages WHERE book_id = ?1)
+                 ORDER BY v.number LIMIT 1",
+            )?
+            .query_row([book_id], |r| {
+                Ok(Cover {
+                    hash: hash_from_row(r, 0)?,
+                    format: r.get(1)?,
+                    copy: Some(CopyRef::New {
+                        kind: Kind::Thumb,
+                        width: r.get(2)?,
+                        version: r.get(3)?,
+                    }),
+                    colour: r.get(4)?,
+                })
+            })
             .optional()
     }
 
@@ -2267,9 +2315,10 @@ impl Catalog {
             // natsort collation on each request.
             "WITH b AS MATERIALIZED (
                  SELECT series_id, COUNT(*) AS n, SUM(page_count) AS pages, MIN(added) AS added,
-                        MAX(added) AS latest
+                        MAX(added) AS latest,
+                        SUM((SELECT COUNT(*) FROM videos v WHERE v.book_id = books.id)) AS videos
                  FROM books WHERE gone IS NULL GROUP BY series_id)
-             SELECT s.id, s.path, s.name, b.n, b.pages, b.added, b.latest
+             SELECT s.id, s.path, s.name, b.n, b.pages, b.added, b.latest, b.videos
              FROM series s JOIN b ON b.series_id = s.id
              WHERE s.library = ?1 AND (?2 IS NULL OR s.collection = ?2)
              ORDER BY s.name COLLATE natsort, s.path COLLATE natsort",
@@ -2283,6 +2332,7 @@ impl Catalog {
                 },
                 books: r.get(3)?,
                 pages: r.get(4)?,
+                videos: r.get(7)?,
                 added: r.get(5)?,
                 latest: r.get(6)?,
                 authors: String::new(),
@@ -2707,6 +2757,24 @@ impl Catalog {
         Ok(out)
     }
 
+    /// Up to `limit` videos standing as covers ([`Catalog::book_cover`]:
+    /// their set has no photos) whose colour is not taken yet: taken from
+    /// their thumbnail.
+    pub fn video_covers_lacking_colour(&self, limit: usize) -> Result<Vec<blake3::Hash>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT DISTINCT v.hash FROM books JOIN videos v ON v.book_id = books.id
+             WHERE books.gone IS NULL
+               AND v.number = (SELECT MIN(w.number) FROM videos w
+                               JOIN copies k ON k.hash = w.hash AND k.kind = 'thumb'
+                               WHERE w.book_id = books.id)
+               AND NOT EXISTS (SELECT 1 FROM pages WHERE pages.book_id = books.id)
+               AND NOT EXISTS (SELECT 1 FROM cover_colours c WHERE c.hash = v.hash)
+             LIMIT ?1",
+        )?;
+        stmt.query_map([limit as i64], |r| hash_from_row(r, 0))?
+            .collect()
+    }
+
     /// Keeps a cover page's colour (`None`: it could not be taken; not
     /// tried again).
     pub fn set_cover_colour(&self, hash: &blake3::Hash, colour: Option<&str>) -> Result<(), Error> {
@@ -2732,7 +2800,8 @@ impl Catalog {
     /// library or the trash: `(own, made)`. `own`: hashes whose blob itself
     /// is needed (originals, EPUB chapters, pages read from the blob store
     /// rather than from inside their book's file). `made`: every page's
-    /// hash, whose variants (`<hash>.<width>.v<n>.<format>`) are needed.
+    /// hash, whose variants (`<hash>.<width>.v<n>.<format>`) are needed,
+    /// and every video's, for its thumbnail.
     pub fn used_hashes(&self) -> Result<(Hashes, Hashes), Error> {
         let set = |sql: &str| -> Result<Hashes, Error> {
             let mut stmt = self.conn.prepare(sql)?;
@@ -2753,7 +2822,7 @@ impl Catalog {
                  UNION SELECT original FROM kept_originals
                  UNION SELECT hash FROM kept_pages WHERE offset IS NULL OR file IS NOT NULL
                  UNION SELECT hash FROM convert_pages WHERE hash IS NOT NULL")?,
-            set("SELECT hash FROM pages")?,
+            set("SELECT hash FROM pages UNION SELECT hash FROM videos")?,
         ))
     }
 
@@ -2933,7 +3002,10 @@ impl Catalog {
     /// decoding it will take (`variants::run_job`).
     pub fn page_pixels(&self, hash: &blake3::Hash) -> Result<Option<u64>, Error> {
         self.conn
-            .prepare_cached("SELECT MAX(width * height) FROM pages WHERE hash = ?1")?
+            .prepare_cached(
+                "SELECT MAX(p) FROM (SELECT width * height AS p FROM pages WHERE hash = ?1
+                                     UNION ALL SELECT width * height FROM videos WHERE hash = ?1)",
+            )?
             .query_row([hash.as_bytes()], |r| r.get::<_, Option<i64>>(0))
             .map(|p| p.map(|p| p.max(0) as u64))
     }

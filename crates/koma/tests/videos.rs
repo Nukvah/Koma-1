@@ -4,7 +4,7 @@
 //! too), and their length and picture size read from the header.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use koma::blobs::BlobStore;
 use koma::catalog::{Catalog, Size, Video};
@@ -186,5 +186,194 @@ fn a_sets_videos_are_kept_between_its_photos() {
     let only = book(&c, "Clips.zip");
     let v = c.videos_of(only).unwrap();
     assert_eq!(bytes_at(&data, &c, only, &v[0]), other);
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Video thumbnails (docs/video-thumbnails.md): the worker makes a video's
+/// thumbnail from its first key frame, kept by the video's hash like a
+/// page's copies, in a set's ZIP or in a photo folder. A codec not decoded
+/// yet or a header without frames keeps its placeholder, and is
+/// not a failure.
+#[test]
+fn a_videos_thumbnail_is_made_from_its_first_key_frame() {
+    let root = temp_root("thumbs");
+    let data = root.join("data");
+    let lib = data.join("library");
+    // Made-up clips: 96 × 64, four flat colours.
+    let av1 = include_bytes!("clips/av1.mp4");
+    let av1_webm = include_bytes!("clips/av1.webm");
+    let h264 = include_bytes!("clips/h264.mp4");
+    let header_only = mp4(2_000, 640, 360, 9);
+    let mut z = ZipWriter::new();
+    z.add("01.png", &png::page(60, 90, 1), Compression::Stored);
+    z.add("02 clip.mp4", av1, Compression::Stored);
+    z.add("03 clip.mp4", h264, Compression::Stored);
+    z.add("04 clip.mp4", &header_only, Compression::Stored);
+    fs::create_dir_all(lib.join("Cosplay/Mirelle/Starfall")).unwrap();
+    fs::write(
+        lib.join("Cosplay/Mirelle/Starfall/Moonforge.zip"),
+        z.finish(),
+    )
+    .unwrap();
+    let folder = lib.join("Cosplay/Mirelle/Starfall/Duskward");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("01.png"), png::page(60, 90, 2)).unwrap();
+    fs::write(folder.join("02.webm"), av1_webm).unwrap();
+
+    let mut c = Catalog::open(&data.join("koma.db")).unwrap();
+    koma::scan::scan(&lib, &data, &mut c).unwrap();
+
+    let blobs = BlobStore::new(&data);
+    let set = book(&c, "Moonforge.zip");
+    let v = c.videos_of(set).unwrap();
+    assert_eq!(v.len(), 3);
+    // AV1: a thumbnail at the frame's own size (smaller than the box).
+    let (width, height, version) = v[0].thumb.expect("the AV1 video's thumbnail");
+    assert_eq!((width, height, version), (96, 64, koma::copies::VERSION));
+    for format in ["avif", "jpg"] {
+        let path = blobs.copy_path_of(&v[0].hash, koma::copies::Kind::Thumb, 96, version, format);
+        assert!(path.exists(), "{}", path.display());
+    }
+    // H.264 too; a header without frames keeps its placeholder.
+    assert_eq!(v[1].thumb, Some((96, 64, koma::copies::VERSION)));
+    assert_eq!(v[2].thumb, None);
+    // A photo folder's video too, wherever it is read from by then.
+    let duskward = c
+        .series()
+        .unwrap()
+        .iter()
+        .flat_map(|s| c.books(s.id).unwrap())
+        .find(|b| b.path.contains("Duskward"))
+        .unwrap()
+        .id;
+    let w = c.videos_of(duskward).unwrap();
+    assert_eq!(w.len(), 1);
+    assert_eq!(w[0].thumb.map(|t| t.0), Some(96));
+
+    // Nothing left to make: a second pass queues nothing.
+    assert_eq!(c.queue_copies(koma::copies::VERSION).unwrap(), 0);
+    // An H.264 video left as unsupported before its decoder came in is
+    // tried again; another codec left so is not.
+    let unsupported = |c: &mut Catalog, hash, what| {
+        c.store_copies(
+            hash,
+            koma::copies::VERSION,
+            (koma::copies::Screen::default(), false),
+            &[],
+            Some(&format!("no copies for {what} pages")),
+        )
+        .unwrap();
+    };
+    unsupported(&mut c, &v[2].hash, "this kind of video");
+    assert_eq!(c.queue_copies(koma::copies::VERSION).unwrap(), 0);
+    unsupported(&mut c, &v[1].hash, "H.264 video");
+    assert_eq!(c.queue_copies(koma::copies::VERSION).unwrap(), 1);
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Hostile frames are decoded in the sandbox's child (rav1d can abort the
+/// process it runs in; AV1, H.264 and HEVC alike): a frame with bytes changed is a picture or an
+/// error, never the end of the caller. Turned videos come out turned.
+#[test]
+fn frames_are_decoded_in_the_sandbox() {
+    use koma::variants::Limits;
+    use koma::video_frame::in_sandbox;
+    let root = temp_root("frames");
+    fs::create_dir_all(&root).unwrap();
+    let clip = include_bytes!("clips/av1.webm");
+    let path = root.join("clip.webm");
+    fs::write(&path, clip).unwrap();
+    let p = in_sandbox(&path, 0, clip.len() as u64, &Limits::default()).unwrap();
+    assert_eq!((p.width, p.height, p.gray), (96, 64, false));
+    // At an offset in a bigger file, as in a set's ZIP.
+    let mut padded = vec![0u8; 100];
+    padded.extend_from_slice(include_bytes!("clips/av1-turned.mp4"));
+    let turned = root.join("turned.bin");
+    fs::write(&turned, &padded).unwrap();
+    let p = in_sandbox(&turned, 100, padded.len() as u64 - 100, &Limits::default()).unwrap();
+    assert_eq!((p.width, p.height), (64, 96));
+
+    for clip in [
+        &clip[..],
+        &include_bytes!("clips/h264.mp4")[..],
+        &include_bytes!("clips/hevc.mkv")[..],
+    ] {
+        let f = koma::video::key_frame(clip, 0, clip.len() as u64).unwrap();
+        let p = in_sandbox(
+            &path_of(&root, clip),
+            0,
+            clip.len() as u64,
+            &Limits::default(),
+        );
+        assert_eq!(p.map(|p| (p.width, p.height)).ok(), Some((96, 64)));
+        let (mut pictures, mut errors) = (0, 0);
+        for i in f.offset..f.offset + f.length {
+            let mut m = clip.to_vec();
+            m[i as usize] ^= 0x5A;
+            fs::write(&path, &m).unwrap();
+            match in_sandbox(&path, 0, m.len() as u64, &Limits::default()) {
+                Ok(p) => {
+                    assert!(p.width > 0 && p.height > 0);
+                    pictures += 1;
+                }
+                Err(_) => errors += 1,
+            }
+        }
+        // Every byte of the frame tried; some changes still decode.
+        assert_eq!(pictures + errors, f.length as usize);
+        assert!(errors > 0, "{:?}: {pictures} {errors}", f.codec);
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// A clip written whole to a file of its own in `root`.
+fn path_of(root: &Path, clip: &[u8]) -> PathBuf {
+    let path = root.join(format!("whole-{}.bin", clip.len()));
+    fs::write(&path, clip).unwrap();
+    path
+}
+
+/// A set of videos alone takes its cover from its first video with a
+/// thumbnail (the thumbnail, never the video), with that picture's colour,
+/// and is said to hold videos, not photos.
+#[test]
+fn a_set_of_videos_alone_has_its_first_thumbnail_as_cover() {
+    let root = temp_root("video-cover");
+    let data = root.join("data");
+    let lib = data.join("library");
+    let folder = lib.join("Cosplay/Mirelle/Starfall/Emberline");
+    fs::create_dir_all(&folder).unwrap();
+    // The first has no frame to show: the second stands as the cover.
+    fs::write(folder.join("01.mp4"), mp4(2_000, 640, 360, 9)).unwrap();
+    fs::write(folder.join("02.mkv"), include_bytes!("clips/hevc.mkv")).unwrap();
+    fs::write(folder.join("03.mp4"), include_bytes!("clips/h264.mp4")).unwrap();
+
+    let mut c = Catalog::open(&data.join("koma.db")).unwrap();
+    koma::scan::scan(&lib, &data, &mut c).unwrap();
+
+    let set = book(&c, "Emberline");
+    let v = c.videos_of(set).unwrap();
+    assert_eq!(v.len(), 3);
+    let cover = c.book_cover(set).unwrap().expect("a cover from a video");
+    assert_eq!(cover.hash, v[1].hash);
+    assert_eq!(
+        cover.copy,
+        Some(koma::copies::CopyRef::New {
+            kind: koma::copies::Kind::Thumb,
+            width: 96,
+            version: koma::copies::VERSION,
+        })
+    );
+    // Its colour, taken from the thumbnail: the clips' four colours mixed.
+    let colour = cover.colour.expect("the cover's colour");
+    assert!(colour.starts_with('#') && colour.len() == 7, "{colour}");
+
+    let row = c
+        .series_rows("Cosplay", None)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.series.name == "Starfall")
+        .unwrap();
+    assert_eq!((row.pages, row.videos), (3, 3));
     let _ = fs::remove_dir_all(&root);
 }

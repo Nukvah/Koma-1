@@ -10,7 +10,8 @@ publish.workspace = true
 # libwebp 1.6, built from its vendored C source with `cc`: nothing at runtime.
 libwebp-sys = { version = "0.14.4", default-features = false, features = ["std"] }
 
-# The only crate in the workspace allowed `unsafe`: the calls into libwebp.
+# One of the three crates in the workspace allowed `unsafe` (with koma-avif
+# and koma-av1): the calls into libwebp.
 # Every other lint of the workspace applies.
 [lints.rust]
 unsafe_code = "deny"

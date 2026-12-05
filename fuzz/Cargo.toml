@@ -113,3 +113,10 @@ path = "fuzz_targets/sandbox_frames.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "video_frame"
+path = "fuzz_targets/video_frame.rs"
+test = false
+doc = false
+bench = false

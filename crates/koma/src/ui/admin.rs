@@ -498,6 +498,8 @@ pub struct JobRow<'a> {
     pub state: Option<&'a OpState>,
     /// Whether the viewer may undo it.
     pub may_undo: bool,
+    /// An optimization whose originals are gone: nothing to undo.
+    pub freed: bool,
 }
 
 /// Who the journal shows.
@@ -620,7 +622,7 @@ fn journal_row(j: &JobRow<'_>, now: i64) -> Markup {
                 b { (o.title) }
                 span class="dim" { (o.by) " · " (ago(when, now)) }
             }
-            @if j.may_undo && matches!(state, "done" | "cancelled") && crate::organise::undoable(&o.kind) {
+            @if j.may_undo && !j.freed && matches!(state, "done" | "cancelled") && crate::organise::undoable(&o.kind) {
                 form method="post" action={ "/jobs/" (o.id) "/undo" } {
                     button class="btn" type="submit" aria-label={ "Undo: " (o.title) } { "Undo" }
                 }
@@ -629,6 +631,7 @@ fn journal_row(j: &JobRow<'_>, now: i64) -> Markup {
                     @match state {
                         "failed" => { "Failed: " (j.state.map(|s| s.message.as_str()).unwrap_or_default()) },
                         "cancelled" => { "Cancelled" },
+                        _ if j.freed => { "Originals deleted: can't be undone" },
                         _ if o.kind == "undo" => { "An undo" },
                         _ if !crate::organise::undoable(&o.kind) => { "Can't be undone" },
                         _ => {},
@@ -791,7 +794,21 @@ pub struct TrashRow<'a> {
 }
 
 /// What `/trash` shows.
+/// The trash items of other accounts' own libraries, and of them those
+/// that removed accounts left, which the admin may delete unseen.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Others {
+    pub items: usize,
+    pub bytes: u64,
+    pub removed: usize,
+    pub removed_bytes: u64,
+}
+
 pub struct TrashPage<'a> {
+    /// The originals optimizations kept for Undo (the admin's), and how
+    /// many days they are kept (0: until freed).
+    pub kept: &'a [crate::storage::KeptLine],
+    pub kept_days: i64,
     pub admin: bool,
     /// The keep time in days; 0: until emptied.
     pub days: i64,
@@ -799,6 +816,9 @@ pub struct TrashPage<'a> {
     /// Every item, and their bytes.
     pub total: usize,
     pub bytes: u64,
+    /// What is in other accounts' own libraries (the admin's): counted
+    /// on the storage page, never named here.
+    pub others: Others,
     /// Whether every item is shown.
     pub all: bool,
     pub done: Option<Markup>,
@@ -815,6 +835,37 @@ fn was_in(row: &TrashRow<'_>) -> String {
         row.library.clone()
     } else {
         format!("{} / {}", row.library, inner.replace('/', " / "))
+    }
+}
+
+/// What other accounts' own libraries put in the trash: how much, never
+/// what. What removed accounts left, the admin may delete now.
+fn others_in_trash(o: &Others) -> Markup {
+    html! {
+        section class="st-card st-line" {
+            div class="grow" {
+                h2 { "From people's own libraries" }
+                p class="dim small" {
+                    (plural(o.items as i64, ("item", "items"))) " · " (human_size(o.bytes)) ", not listed: what is in them is theirs to restore or delete. A guest's come back if it is made a user again."
+                    @if o.removed > 0 {
+                        " " (plural(o.removed as i64, ("item", "items"))) " (" (human_size(o.removed_bytes)) ") are what removed accounts left."
+                    }
+                }
+            }
+            @if o.removed > 0 {
+                button class="btn danger" type="button" popovertarget="removed" { "Delete those for good…" }
+                div id="removed" class="st-pop" popover {
+                    form class="st-form" method="post" action="/trash" {
+                        h2 { "Delete what removed accounts left?" }
+                        p class="dim small" { "The " (plural(o.removed as i64, ("item", "items"))) " (" (human_size(o.removed_bytes)) ") are deleted for good, unseen. This can't be undone." }
+                        div class="st-foot" {
+                            button class="btn danger-fill" type="submit" name="action" value="removed" { "Delete for good" }
+                            button class="btn" type="button" popovertarget="removed" popovertargetaction="hide" { "Cancel" }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -858,12 +909,14 @@ pub fn trash(p: &TrashPage<'_>) -> Markup {
                 b { @if p.days > 0 { (p.days) " days" } @else { "Until emptied" } }
             }
         }
+        @if p.others.items > 0 { (others_in_trash(&p.others)) }
+        @if !p.kept.is_empty() { (kept_in_trash(p)) }
         @if p.rows.is_empty() {
             (super::parts::state(super::parts::State {
                 tone: super::parts::Tone::Done,
                 place: "Trash · empty",
                 icon: Icon::Trash,
-                title: "The trash is empty",
+                title: if p.others.items > 0 { "Nothing here you can see" } else { "The trash is empty" },
                 text: html! { "A delete moves things here first: they stay for the keep time, then go for good. Restore puts them back where they were." },
                 next: html! { a class="btn" href="/" { "Back to library" } },
             }))
@@ -907,6 +960,52 @@ pub fn trash(p: &TrashPage<'_>) -> Markup {
                     button class="btn" type="submit" name="action" value="restore" { "Restore selected" }
                     button class="btn danger" type="submit" name="action" value="erase" { "Delete selected" }
                     @if !p.all && p.rows.len() < p.total { a class="st-more" href="/trash?all" { "Show all" } }
+                }
+            }
+        }
+    }
+}
+
+/// The originals optimizations kept for Undo, in the trash too: each
+/// deleted early from here, which ends that optimization's Undo.
+fn kept_in_trash(p: &TrashPage<'_>) -> Markup {
+    let now = crate::accounts::now();
+    let left = |at: i64| (at + p.kept_days * 86_400 - now).div_euclid(86_400).max(0);
+    let bytes: u64 = p.kept.iter().map(|k| k.before).sum();
+    html! {
+        section class="st-card" aria-label="Originals kept for Undo" {
+            div class="st-card-head" {
+                h2 { "Originals kept for Undo" }
+                span class="dim small" {
+                    (human_size(bytes)) " · the books' files before an optimization. "
+                    @if p.kept_days > 0 { "Deleted by themselves after " (p.kept_days) " days" } @else { "Kept until deleted" }
+                    "; deleting one now ends its Undo in Jobs."
+                }
+            }
+            div class="st-rows" {
+                @for k in p.kept {
+                    @let id = format!("kept-{}", k.op);
+                    div class="st-row" {
+                        span class="grow" {
+                            b { @if k.title.is_empty() { "An optimization" } @else { (k.title) } " (" (plural(k.books, ("book", "books"))) ")" }
+                            span class="dim" { "by " (if k.by.is_empty() { "the worker" } else { k.by.as_str() }) " · " (human_size(k.before)) " → " (human_size(k.after)) }
+                        }
+                        span class="st-size dim small" { (human_size(k.before)) }
+                        span class="dim small sg-left" { @if p.kept_days > 0 { (plural(left(k.at), ("day left", "days left"))) } @else { "until deleted" } }
+                        button class="btn danger" type="button" popovertarget=(id) { "Delete now…" }
+                        div id=(id) class="st-pop" popover {
+                            form class="st-form" method="post" action="/storage/free" {
+                                input type="hidden" name="op" value=(k.op);
+                                input type="hidden" name="back" value="trash";
+                                h2 { "Delete these originals?" }
+                                p class="dim small" { (human_size(k.before)) " are deleted for good, and this optimization can't be undone after. The optimized books stay." }
+                                div class="st-foot" {
+                                    button class="btn danger-fill" type="submit" { "Delete " (human_size(k.before)) }
+                                    button class="btn" type="button" popovertarget=(id) popovertargetaction="hide" { "Cancel" }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1333,6 +1432,81 @@ pub fn storage(s: &crate::storage::Storage, all: bool, done: Option<Markup>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_trash_lists_kept_originals_to_delete_early() {
+        let kept = [crate::storage::KeptLine {
+            op: 42,
+            title: "Optimize Starfall".into(),
+            by: "mirelle".into(),
+            preset: "default".into(),
+            books: 3,
+            before: 5_100_000_000,
+            after: 1_200_000_000,
+            at: crate::accounts::now(),
+        }];
+        let page = |kept: &[crate::storage::KeptLine]| {
+            trash(&TrashPage {
+                kept,
+                kept_days: 30,
+                admin: true,
+                days: 30,
+                rows: &[],
+                total: 0,
+                bytes: 0,
+                others: Others::default(),
+                all: false,
+                done: None,
+            })
+            .into_string()
+        };
+        let p = page(&kept);
+        assert!(p.contains("Originals kept for Undo"), "{p}");
+        assert!(p.contains("Optimize Starfall"), "{p}");
+        assert!(p.contains("name=\"op\" value=\"42\""), "{p}");
+        assert!(p.contains("name=\"back\" value=\"trash\""), "{p}");
+        assert!(!page(&[]).contains("Originals kept for Undo"));
+    }
+
+    #[test]
+    fn the_trash_counts_what_others_own_without_naming_it() {
+        let page = |others: Others| {
+            trash(&TrashPage {
+                kept: &[],
+                kept_days: 0,
+                admin: true,
+                days: 30,
+                rows: &[],
+                total: 0,
+                bytes: 0,
+                others,
+                all: false,
+                done: None,
+            })
+            .into_string()
+        };
+        let p = page(Others {
+            items: 3,
+            bytes: 25_000_000_000,
+            removed: 2,
+            removed_bytes: 24_000_000_000,
+        });
+        assert!(p.contains("3 items · 25 GB, not listed"), "{p}");
+        assert!(
+            p.contains("2 items (24 GB) are what removed accounts left"),
+            "{p}"
+        );
+        assert!(p.contains("value=\"removed\""), "{p}");
+        // A guest's only: counted, nothing to delete.
+        let p = page(Others {
+            items: 1,
+            bytes: 1_000,
+            ..Others::default()
+        });
+        assert!(p.contains("1 item · "), "{p}");
+        assert!(!p.contains("value=\"removed\""), "{p}");
+        assert!(!page(Others::default()).contains("people's own libraries"));
+    }
 
     #[test]
     fn an_upload_logs_head_reads_short() {

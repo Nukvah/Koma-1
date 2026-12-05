@@ -98,6 +98,16 @@ fn needing(screen_changed: bool) -> String {
     )
 }
 
+/// A video of a present book with no thumbnail made with version ?1
+/// (video thumbnails, docs/video-thumbnails.md): its copies are kept by
+/// its hash like a page's.
+/// H.264 and HEVC videos were left as unsupported until their decoders came
+/// in: their thumbnails are tried again, by the error they were left with.
+const VIDEOS_NEEDING: &str = "FROM books JOIN videos ON videos.book_id = books.id
+     LEFT JOIN copy_pages c ON c.hash = videos.hash
+     WHERE books.gone IS NULL AND (c.hash IS NULL OR c.version <> ?1
+           OR c.error IN ('no copies for H.264 video pages', 'no copies for HEVC video pages'))";
+
 /// A copy of the chain before schema 27 (`old_copies`), named
 /// `<hash>.<width>.v<version>.<format>`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -120,6 +130,9 @@ pub struct CopyTask {
     /// The screen edge and cover it was made for, with this version and
     /// without an error, if it was.
     pub made: Option<(Screen, bool)>,
+    /// A video of a photo set, not a page: its thumbnail is made from its
+    /// first key frame.
+    pub video: bool,
 }
 
 impl Catalog {
@@ -138,7 +151,7 @@ impl Catalog {
     /// need making (see [`CopyTask`]). Returns how many were queued.
     pub fn queue_copies(&self, version: i64) -> Result<usize, Error> {
         let changed = self.screen_changed()?;
-        self.conn.execute(
+        let pages = self.conn.execute(
             &format!(
                 "INSERT INTO jobs (kind, path)
                  SELECT 'variants', books.path {}
@@ -147,12 +160,23 @@ impl Catalog {
                 needing(changed)
             ),
             [version],
-        )
+        )?;
+        let videos = self.conn.execute(
+            &format!(
+                "INSERT INTO jobs (kind, path)
+                 SELECT 'variants', books.path {VIDEOS_NEEDING}
+                 GROUP BY books.id ORDER BY books.id
+                 ON CONFLICT (kind, path) DO NOTHING"
+            ),
+            [version],
+        )?;
+        Ok(pages + videos)
     }
 
     /// The pages of the present book at `path` whose copies need making,
     /// each content once: its cover first (the slowest to make, with its
-    /// AVIF cover copy), then in reading order.
+    /// AVIF cover copy), then in reading order; then its videos lacking a
+    /// thumbnail, in order.
     pub fn pages_needing_copies(&self, path: &str, version: i64) -> Result<Vec<CopyTask>, Error> {
         let changed = self.screen_changed()?;
         let mut stmt = self.conn.prepare_cached(&format!(
@@ -188,9 +212,40 @@ impl Catalog {
                 } else {
                     None
                 },
+                video: false,
             })
         })?;
-        rows.collect()
+        let mut tasks = rows.collect::<Result<Vec<_>, _>>()?;
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT videos.hash, COALESCE(videos.file, books.path), videos.format, videos.length,
+                    videos.offset, books.original, books.original_ext, videos.width, videos.height
+             {VIDEOS_NEEDING} AND books.path = ?2
+             GROUP BY videos.hash ORDER BY MIN(videos.number)"
+        ))?;
+        let rows = stmt.query_map(params![version, path], |r| {
+            Ok(CopyTask {
+                hash: hash_from_row(r, 0)?,
+                place: PageLocation {
+                    book_path: r.get(1)?,
+                    format: r.get(2)?,
+                    length: r.get::<_, i64>(3)? as u64,
+                    offset: r.get::<_, Option<i64>>(4)?.map(|o| o as u64),
+                    original: original_from_row(r, 5)?,
+                },
+                size: match (r.get::<_, Option<u32>>(7)?, r.get::<_, Option<u32>>(8)?) {
+                    (Some(w), Some(h)) => Some((w, h)),
+                    _ => None,
+                },
+                screen: Screen::default(),
+                cover: false,
+                made: None,
+                video: true,
+            })
+        })?;
+        for task in rows {
+            tasks.push(task?);
+        }
+        Ok(tasks)
     }
 
     /// A page's copies, as `(kind, width, height)`.
@@ -387,7 +442,8 @@ impl Catalog {
         Ok(out)
     }
 
-    /// Whether a page of a present book has this copy, made with `version`.
+    /// Whether a page or a video of a present book has this copy, made with
+    /// `version`.
     pub fn has_copy(
         &self,
         hash: &blake3::Hash,
@@ -400,8 +456,10 @@ impl Catalog {
                 "SELECT 1 FROM copies
                  JOIN copy_pages c ON c.hash = copies.hash AND c.version = ?4
                  WHERE copies.hash = ?1 AND copies.kind = ?2 AND copies.width = ?3
-                   AND EXISTS (SELECT 1 FROM pages JOIN books ON books.id = pages.book_id
-                               WHERE pages.hash = ?1 AND books.gone IS NULL)",
+                   AND (EXISTS (SELECT 1 FROM pages JOIN books ON books.id = pages.book_id
+                                WHERE pages.hash = ?1 AND books.gone IS NULL)
+                        OR EXISTS (SELECT 1 FROM videos JOIN books ON books.id = videos.book_id
+                                   WHERE videos.hash = ?1 AND books.gone IS NULL))",
             )?
             .query_row(
                 params![hash.as_bytes(), kind.name(), width, version],
@@ -447,14 +505,17 @@ impl Catalog {
         Ok(Some(t.place.book_path))
     }
 
-    /// Forgets the copies of pages no book has any more (their files go
+    /// Forgets the copies of pages and videos no book has any more (their files go
     /// with [`crate::blobs::free_unused`]).
     pub fn forget_unused_copies(&self) -> Result<(), Error> {
         self.conn.execute_batch(
-            "DELETE FROM copies WHERE hash NOT IN (SELECT hash FROM pages);
-             DELETE FROM copy_pages WHERE hash NOT IN (SELECT hash FROM pages);
+            "DELETE FROM copies
+               WHERE hash NOT IN (SELECT hash FROM pages UNION SELECT hash FROM videos);
+             DELETE FROM copy_pages
+               WHERE hash NOT IN (SELECT hash FROM pages UNION SELECT hash FROM videos);
              DELETE FROM old_copies WHERE hash NOT IN (SELECT hash FROM pages);
-             DELETE FROM variant_failures WHERE hash NOT IN (SELECT hash FROM pages);",
+             DELETE FROM variant_failures
+               WHERE hash NOT IN (SELECT hash FROM pages UNION SELECT hash FROM videos);",
         )
     }
 

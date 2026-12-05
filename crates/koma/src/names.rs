@@ -72,15 +72,91 @@ pub struct CosplayName {
     pub variant: String,
 }
 
+/// A cosplay set's name split before the variant words it ends with, if
+/// any: `Moon Pier #1 Normal` → (`Moon Pier #1`, `Normal`), `Moon Pier #1
+/// S_version` → (`Moon Pier #1`, `S version`). Variant words: `Normal`,
+/// `Nude`, `Bonus`, `Extra`, `Special`, `SFW`, `NSFW`, `+ver`, and a short
+/// mark before `ver` or `version` (`S ver`, `B_version`, `ver2`).
+pub fn set_variant(set: &str) -> Option<(String, String)> {
+    let words: Vec<&str> = set
+        .split(|c: char| c.is_whitespace() || c == '_')
+        .filter(|w| !w.is_empty())
+        .collect();
+    let lower = |w: &str| w.to_lowercase();
+    let single = |w: &str| {
+        let w = lower(w);
+        matches!(
+            w.as_str(),
+            "normal" | "nude" | "bonus" | "extra" | "special" | "sfw" | "nsfw" | "+ver"
+        ) || (w.starts_with("ver")
+            && w[3..]
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '.')
+            && w.len() <= 6)
+    };
+    let n = words.len();
+    let take = if n >= 3
+        && matches!(lower(words[n - 1]).as_str(), "ver" | "ver." | "version")
+        && words[n - 2].chars().count() <= 3
+    {
+        2
+    } else if n >= 2 && single(words[n - 1]) {
+        1
+    } else {
+        return None;
+    };
+    // The base as written (its own spaces and marks), up to the end of
+    // its last word.
+    let mut end = 0;
+    for w in &words[..n - take] {
+        end += set[end..].find(w)? + w.len();
+    }
+    Some((set[..end].trim().to_owned(), words[n - take..].join(" ")))
+}
+
+/// The standard name of a cosplay variant (without its extension):
+/// `[Photographer] Cosplayer - Set - Variant`, the photographer and the
+/// variant if any. A cosplayer whose name holds a ` - ` (which would read
+/// as the set's start) goes in the brackets, `[Photographer (Cosplayer)]
+/// Set - Variant`, or `[(Cosplayer)] Set` without a photographer:
+/// [`cosplay_name`] reads each back as written.
+pub fn cosplay_stem(circle: &str, cosplayer: &str, set: &str, variant: &str) -> String {
+    let mut s = String::new();
+    if cosplayer.contains(" - ") {
+        s.push_str(&format!("[{circle} ({cosplayer})] {set}"));
+        if circle.is_empty() {
+            s = format!("[({cosplayer})] {set}");
+        }
+    } else {
+        if !circle.is_empty() {
+            s.push_str(&format!("[{circle}] "));
+        }
+        s.push_str(&format!("{cosplayer} - {set}"));
+    }
+    if !variant.is_empty() {
+        s.push_str(&format!(" - {variant}"));
+    }
+    s
+}
+
 pub fn cosplay_name(stem: &str) -> CosplayName {
     let stem = cut(stem);
     let mut circle = String::new();
     let mut cosplayer = String::new();
     let mut rest = stem;
     if let Some((inner, end)) = leading_credit(stem) {
-        match circle_and_artist(&inner) {
-            Some((c, a)) => (circle, cosplayer) = (c, a),
-            None => circle = inner,
+        // `[(Cosplayer)]`: a cosplayer whose name holds a ` - `, with no
+        // photographer.
+        let alone = inner
+            .trim()
+            .strip_prefix('(')
+            .and_then(|i| i.strip_suffix(')'))
+            .map(str::trim)
+            .filter(|a| !a.is_empty() && !a.contains(['(', ')']));
+        match (alone, circle_and_artist(&inner)) {
+            (Some(a), _) => cosplayer = a.to_owned(),
+            (None, Some((c, a))) => (circle, cosplayer) = (c, a),
+            (None, None) => circle = inner,
         }
         rest = &stem[end..];
     }
@@ -551,6 +627,57 @@ mod tests {
         assert_eq!(
             (c.circle.as_str(), c.cosplayer.as_str(), c.set.as_str()),
             ("", "Mirelle", "Bunny")
+        );
+    }
+
+    #[test]
+    fn sets_end_with_their_variant_words() {
+        let v = set_variant;
+        assert_eq!(
+            v("Moon Pier #1 Normal"),
+            Some(("Moon Pier #1".into(), "Normal".into()))
+        );
+        assert_eq!(
+            v("Moon Pier #1 S_version"),
+            Some(("Moon Pier #1".into(), "S version".into()))
+        );
+        assert_eq!(
+            v("Moon Pier B ver"),
+            Some(("Moon Pier".into(), "B ver".into()))
+        );
+        assert_eq!(
+            v("Moon Pier ver2"),
+            Some(("Moon Pier".into(), "ver2".into()))
+        );
+        assert_eq!(v("Harbor Night"), None);
+        assert_eq!(v("Normal"), None);
+        assert_eq!(v("Version"), None);
+    }
+
+    #[test]
+    fn cosplay_stems_read_back_as_written() {
+        for (circle, who, set, variant) in [
+            ("Seabird", "Mirelle", "Glass Garden", "Red"),
+            ("", "Mirelle", "Glass Garden", ""),
+            ("Seabird", "Orrin - 鏡", "Moon Pier", "Blue"),
+            ("", "Orrin - 鏡", "Moon Pier", ""),
+        ] {
+            let stem = cosplay_stem(circle, who, set, variant);
+            let c = cosplay_name(&stem);
+            assert_eq!(
+                (
+                    c.circle.as_str(),
+                    c.cosplayer.as_str(),
+                    c.set.as_str(),
+                    c.variant.as_str()
+                ),
+                (circle, who, set, variant),
+                "{stem}"
+            );
+        }
+        assert_eq!(
+            cosplay_stem("", "Orrin - 鏡", "Moon Pier", "Blue"),
+            "[(Orrin - 鏡)] Moon Pier - Blue"
         );
     }
 

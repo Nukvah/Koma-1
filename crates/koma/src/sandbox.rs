@@ -85,6 +85,10 @@ pub enum Format {
     /// A PDF read through, nothing drawn: each page sent empty (an
     /// upload's check).
     PdfCheck,
+    /// A video's first key frame (`video_frame::child_frame`), at a
+    /// thumbnail's size, as one PNG. Two more arguments: the video's
+    /// offset in the file and its length.
+    VideoFrame,
     /// Checks of the sandbox itself (`koma decode check-…`): what the child
     /// may do, sent back as a `ComicInfo.xml`; a decoder that never ends;
     /// one that asks for too much memory.
@@ -100,6 +104,7 @@ impl Format {
             Format::Rar => "rar",
             Format::Pdf => "pdf",
             Format::PdfCheck => "pdf-check",
+            Format::VideoFrame => "video-frame",
             Format::CheckWalls => "check-walls",
             Format::CheckHang => "check-hang",
             Format::CheckMemory => "check-memory",
@@ -112,6 +117,7 @@ impl Format {
             "rar" => Some(Format::Rar),
             "pdf" => Some(Format::Pdf),
             "pdf-check" => Some(Format::PdfCheck),
+            "video-frame" => Some(Format::VideoFrame),
             "check-walls" => Some(Format::CheckWalls),
             "check-hang" => Some(Format::CheckHang),
             "check-memory" => Some(Format::CheckMemory),
@@ -193,6 +199,19 @@ pub fn read(
     file: &Path,
     videos: bool,
     limits: &Limits,
+    each: impl FnMut(&str, u64, &mut dyn Read) -> io::Result<()>,
+) -> Result<(), Error> {
+    read_with(format, file, &[], videos, limits, each)
+}
+
+/// As [`read`], with `extra` arguments for the format after the limits
+/// (instead of `videos`, which is then false).
+pub fn read_with(
+    format: Format,
+    file: &Path,
+    extra: &[String],
+    videos: bool,
+    limits: &Limits,
     mut each: impl FnMut(&str, u64, &mut dyn Read) -> io::Result<()>,
 ) -> Result<(), Error> {
     let mut args: Vec<OsString> = vec![
@@ -205,6 +224,7 @@ pub fn read(
     if videos {
         args.push("videos".into());
     }
+    args.extend(extra.iter().map(OsString::from));
     let mut child = Command::new(program().map_err(Error::Io)?)
         .args(&args)
         .env_clear()
@@ -338,7 +358,7 @@ fn frames(
 
 // ---- the child
 
-/// `koma decode <format> <file> <memory> <cpu seconds> [videos]`: run by
+/// `koma decode <format> <file> <memory> <cpu seconds> [videos | <format's arguments>]`: run by
 /// [`read`], never by hand. Exit 0 when every frame and the end were sent.
 pub fn child(args: &[OsString]) -> ExitCode {
     match child_run(args) {
@@ -392,6 +412,16 @@ fn child_run(args: &[OsString]) -> Result<(), String> {
             crate::pdf::pages(bytes, format == Format::PdfCheck, |name, data| {
                 send(&mut out, name, data.len() as u64, &mut &data[..])
             })?;
+        }
+        Format::VideoFrame => {
+            let number = |i: usize| -> Result<u64, String> {
+                arg(i)
+                    .and_then(|a| a.parse().ok())
+                    .ok_or_else(|| "no video offset or length".to_owned())
+            };
+            let png = crate::video_frame::child_frame(&file, number(4)?, number(5)?)?;
+            send(&mut out, "frame.png", png.len() as u64, &mut &png[..])
+                .map_err(|e| e.to_string())?;
         }
         Format::CheckWalls => {
             let opens = File::open(path).is_ok();
