@@ -556,7 +556,8 @@
   .rd-cover,
   .rd-turn-word,
   .rd-keys,
-  .rd-top [data-full] { display: none; }
+  .rd-thumbs-top { display: none; }
+  .rd .rd-thumbs-dock:not([hidden]) { display: grid; flex: none; }
   .rd-turn { padding: 0 10px; }
   .rd-dock { padding: 12px; gap: 10px; }
   .rd-scrub { gap: 8px; }
@@ -569,6 +570,56 @@
 @media (hover: none) {
   .rd-keys { display: none; }
 }
+
+/* Fullscreen (docs/UI/reader/Fullscreen.html): the button lit and its
+ * sign "exit" while in it; on a phone it takes Thumbnails' place in the
+ * top bar, and Thumbnails goes to the dock. */
+.rd-thumbs-dock { display: none; }
+.rd-full .when-in,
+.rd-full[aria-pressed="true"] .when-out { display: none; }
+.rd-full[aria-pressed="true"] .when-in { display: contents; }
+.rd-full-how .dim { margin: 0; font-size: 13px; line-height: 1.45; }
+
+/* The bars and the page keep clear of a notch, a camera and rounded
+ * corners (the reader reaches the screen's edges: viewport-fit=cover). */
+@supports (padding: env(safe-area-inset-top)) {
+  .rd {
+    --sa-t: env(safe-area-inset-top, 0px);
+    --sa-r: env(safe-area-inset-right, 0px);
+    --sa-b: env(safe-area-inset-bottom, 0px);
+    --sa-l: env(safe-area-inset-left, 0px);
+    --top: var(--sa-t);
+    --bot: var(--sa-b);
+  }
+  .rd.open {
+    --top: calc(var(--sa-t) + var(--gap) + var(--top-h) + 8px);
+    --bot: calc(var(--sa-b) + var(--gap) + var(--dock-h) + var(--extra) + 8px);
+  }
+  .rd .rd-stage { left: var(--sa-l); right: var(--sa-r); }
+  .rd .rd-top { top: calc(var(--sa-t) + var(--gap)); left: calc(var(--sa-l) + var(--gap)); right: calc(var(--sa-r) + var(--gap)); }
+  .rd .rd-dock { bottom: calc(var(--sa-b) + var(--gap)); width: min(980px, calc(100% - 2 * var(--gap) - var(--sa-l) - var(--sa-r))); }
+  .rd .rd-sheet { right: calc(var(--sa-r) + var(--gap)); bottom: calc(var(--sa-b) + var(--gap) + var(--dock-h) + var(--extra) + 8px); }
+  .rd .rd-pill { bottom: calc(var(--sa-b) + 20px); }
+}
+
+/* Said once, the first time fullscreen hides the bars. */
+.rd-fullhint {
+  position: fixed;
+  z-index: 3;
+  left: 50%;
+  bottom: calc(var(--sa-b, 0px) + 24px);
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 8px 14px;
+  border-radius: var(--r-pill);
+  background: rgba(21, 23, 29, .88);
+  color: #C9CDD6;
+  font-size: 13px;
+  white-space: nowrap;
+  pointer-events: none;
+  transition: opacity .4s;
+}
+.rd-fullhint.gone { opacity: 0; }
 
 /* The end of a volume (docs/UI/reader/End.html). */
 .rd-end {

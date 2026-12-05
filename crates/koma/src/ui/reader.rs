@@ -458,9 +458,12 @@ fn top_bar(r: &Reader<'_>) -> Markup {
                     value=(r.number) aria-label={ "Page, of " (r.total) } size="4";
                 span class="dim" { span data-also {} " / " (r.total) }
             }
-            button class="rd-btn" type="button" data-thumbs aria-label="Thumbnails" aria-pressed="false" title="Thumbnails (t)" { (icon(Icon::LayoutGrid)) }
+            button class="rd-btn rd-thumbs-top" type="button" data-thumbs aria-label="Thumbnails" aria-pressed="false" title="Thumbnails (t)" { (icon(Icon::LayoutGrid)) }
             button class="rd-btn" type="button" data-settings aria-label="Reading settings" aria-expanded="false" aria-controls="rd-settings" { (icon(Icon::SlidersHorizontal)) }
-            button class="rd-btn" type="button" data-full aria-label="Fullscreen" title="Fullscreen (f)" { (icon(Icon::Maximize)) }
+            button class="rd-btn rd-full" type="button" data-full aria-label="Fullscreen" aria-pressed="false" title="Fullscreen (f)" {
+                span class="when-out" { (icon(Icon::Maximize)) }
+                span class="when-in" { (icon(Icon::Minimize2)) }
+            }
         }
     }
 }
@@ -490,6 +493,9 @@ fn dock(r: &Reader<'_>) -> Markup {
             div class="rd-thumbs" hidden {}
             div class="rd-thumbs-track" hidden { span {} }
             div class="rd-row" {
+                // On a phone, Thumbnails is here, by the scrubber: the top
+                // bar has Fullscreen instead.
+                button class="rd-btn rd-thumbs-dock" type="button" data-thumbs aria-label="Thumbnails" aria-pressed="false" { (icon(Icon::LayoutGrid)) }
                 (turn(&left, Icon::ChevronLeft, false))
                 div class="rd-scrub" dir=(dir) {
                     span class="dim" { "1" }
@@ -608,6 +614,15 @@ fn settings_sheet(r: &Reader<'_>) -> Markup {
                     }
                 }
             }
+            // Where a page cannot go fullscreen (an iPhone's Safari), how to
+            // read without the browser's bars; shown by the script.
+            div class="rd-field rd-full-how" hidden {
+                p class="eyebrow" { "Fullscreen" }
+                p class="dim" {
+                    "Safari on an iPhone can't hide its bars for a page. Add Koma-1 to the Home Screen (Share, then "
+                    b { "Add to Home Screen" } "): opened from there, it reads without them."
+                }
+            }
             p class="rd-saved" { "Saved for " b { (r.series) } " on every device." }
         }
     }
@@ -667,6 +682,7 @@ pub fn reader(r: &Reader<'_>) -> String {
             follow: false,
             head,
             kept: Some(r.kept),
+            edge: true,
             prefetch: true,
         },
         body,
@@ -884,6 +900,7 @@ pub fn finished(f: &Finished<'_>) -> String {
                 @if let Some(n) = &f.next { link rel="prefetch" href=(n.url()); }
             },
             kept: None,
+            edge: false,
             prefetch: true,
         },
         body,

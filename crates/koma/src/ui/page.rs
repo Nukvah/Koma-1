@@ -37,6 +37,7 @@ pub fn document(doc: Doc<'_>) -> Markup {
             follow: doc.follow,
             head: doc.head,
             kept: None,
+            edge: false,
             prefetch: true,
         },
         html! { body { (doc.body) } },
@@ -53,6 +54,10 @@ pub struct Frame<'a> {
     /// What the account keeps for the page's script ([`crate::kept`]), a
     /// JSON object, as `data-kept` on `<html>`.
     pub kept: Option<&'a str>,
+    /// The page reaches the screen's edges (`viewport-fit=cover`), under a
+    /// notch and rounded corners, and keeps its own parts clear of them
+    /// (the picture reader, edge to edge in fullscreen).
+    pub edge: bool,
     /// The rules that fetch a page when the pointer rests on a link to it.
     /// A page whose security policy allows no inline script (an EPUB
     /// chapter) goes without.
@@ -66,8 +71,19 @@ pub fn frame(f: Frame<'_>, body: Markup) -> Markup {
         html lang="en" data-theme=(f.theme.name()) data-follow[f.follow] data-kept=[f.kept] {
             head {
                 meta charset="utf-8";
-                meta name="viewport" content="width=device-width,initial-scale=1";
+                @if f.edge {
+                    meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover";
+                } @else {
+                    meta name="viewport" content="width=device-width,initial-scale=1";
+                }
                 meta name="color-scheme" content="dark light";
+                // Added to a Home Screen: an app of its own, no browser bars.
+                link rel="manifest" href=(assets::manifest_url());
+                link rel="apple-touch-icon" href=(assets::touch_icon_url());
+                meta name="mobile-web-app-capable" content="yes";
+                meta name="apple-mobile-web-app-capable" content="yes";
+                meta name="apple-mobile-web-app-title" content="Koma-1";
+                meta name="theme-color" content="#0B0C10";
                 title { (f.title) }
                 @for url in assets::preloads() {
                     link rel="preload" href=(url) as="font" type="font/woff2" crossorigin;
