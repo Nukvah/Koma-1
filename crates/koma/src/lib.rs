@@ -29,6 +29,7 @@ pub mod kept;
 pub mod libraries;
 pub mod log;
 pub mod meta;
+pub mod motion;
 pub mod names;
 pub mod naming;
 pub mod natsort;
@@ -590,6 +591,8 @@ fn tick(
     // Parts of pages encoded for Convert pages' preview: asked for by a
     // page someone has open.
     preview::run(&paths.library, &paths.data, catalog);
+    // Which pages move, for Optimize: read once, after they are scanned.
+    motion::run(&paths.library, &paths.data, catalog);
     if expired.get().elapsed() >= EXPIRE_EVERY {
         expired.set(std::time::Instant::now());
         organise::expire_trash(&paths.data, catalog);

@@ -315,9 +315,10 @@ pub async fn convert_page(
         .filter(|b| b.left.is_none())
         .map(|b| b.id)
         .collect();
-    let (weights, presets, pages) = state
+    let (weights, presets, pages, moving) = state
         .query(move |c| {
             let weights = c.book_weights(&going)?;
+            let moving = c.moving_pages(&going)?;
             let mut presets = Vec::new();
             for p in Preset::ALL {
                 presets.push((p, c.preset_pages(&going, p)?));
@@ -351,7 +352,7 @@ pub async fn convert_page(
                     bpp: h.bpp(),
                 });
             }
-            Ok((weights, presets, pages))
+            Ok((weights, presets, pages, moving))
         })
         .await?;
     // The heaviest for their pixels first: the most to take off.
@@ -393,6 +394,7 @@ pub async fn convert_page(
         picked_page: picked.min(pages.len().saturating_sub(1)),
         heavy: heavy.as_ref(),
         unaccepted: crate::serve::query_value(q.as_deref(), "heavy").is_some(),
+        moving,
     });
     Ok(Html(html.into_string()).into_response())
 }

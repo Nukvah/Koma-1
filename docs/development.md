@@ -362,6 +362,12 @@ cannot be shown (`koma::copies`; the plan and the measurements are in
   its bits per pixel and preview, and the Storage page (wave 4, `preview.rs`,
   `storage.rs`, catalogue schemas 25 and 31) in
   [Estimates and storage as built](prototype/m9-progress.md#estimates-and-storage-as-built).
+- Animated pages (a GIF of more than one frame, an animated WebP, an APNG;
+  `motion.rs`, catalogue schema 32, `page_motion` by page content) are left
+  as they are by the converter, whose still AVIF would keep only their
+  first frame, and left out of its bits per pixel. The worker reads each
+  page of those formats once after it is scanned: the start of a PNG or
+  WebP, a GIF whole.
 - Pages in parallel (DIRECTION.md, "Use the whole machine"): `copies::run_job` makes
   `--concurrency` pages at once (by default one per CPU the process may
   use), as many as fit in half its memory, counting twice a page's decoded

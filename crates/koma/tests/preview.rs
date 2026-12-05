@@ -124,3 +124,69 @@ fn books_are_weighed_and_the_part_asked_for_is_encoded_while_the_ask_stands() {
     assert_eq!(made.format.as_deref(), Some("webp"));
     let _ = fs::remove_dir_all(&root);
 }
+
+/// An animated WebP's header (`VP8X` with its animation flag, `ANIM`) and a
+/// frame's worth of bytes: `w` by `h`, `len` bytes or so.
+fn animated_webp(w: u32, h: u32, len: usize) -> Vec<u8> {
+    let mut body = b"WEBP".to_vec();
+    body.extend_from_slice(b"VP8X");
+    body.extend_from_slice(&10u32.to_le_bytes());
+    body.extend_from_slice(&[0x02, 0, 0, 0]);
+    body.extend_from_slice(&(w - 1).to_le_bytes()[..3]);
+    body.extend_from_slice(&(h - 1).to_le_bytes()[..3]);
+    body.extend_from_slice(b"ANIM");
+    body.extend_from_slice(&6u32.to_le_bytes());
+    body.extend_from_slice(&[0; 6]);
+    body.extend_from_slice(b"ANMF");
+    body.extend_from_slice(&(len as u32).to_le_bytes());
+    body.extend((0..len).map(|i| (i * 7 % 251) as u8));
+    let mut out = b"RIFF".to_vec();
+    out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    out.extend(body);
+    out
+}
+
+#[test]
+fn animated_pages_are_left_out_of_bits_per_pixel_and_left_as_they_are() {
+    let root = temp_root("motion");
+    let data = root.join("data");
+    let lib = data.join("library");
+    let moving = animated_webp(800, 600, 1_500_000);
+    let mut z = ZipWriter::new();
+    z.add("000.png", &png::page(500, 600, 3), Compression::Stored);
+    z.add("001.webp", &moving, Compression::Stored);
+    fs::create_dir_all(lib.join("Manga/Moonforge")).unwrap();
+    fs::write(lib.join("Manga/Moonforge/Moonforge v01.cbz"), z.finish()).unwrap();
+    let mut c = Catalog::open(&data.join("koma.db")).unwrap();
+    koma::scan::scan(&lib, &data, &mut c).unwrap();
+    let ids: Vec<i64> = {
+        let s = &c.series().unwrap()[0];
+        c.books(s.id).unwrap().iter().map(|b| b.id).collect()
+    };
+
+    // Not known yet: it weighs, the heaviest by far.
+    let heavy = c.heaviest_pages(&ids, Preset::Default, 4).unwrap();
+    assert_eq!(heavy[0].format, "webp");
+    assert_eq!(c.moving_pages(&ids).unwrap(), (0, 0));
+
+    // The worker reads it once (the PNG too: it could be an APNG).
+    assert!(koma::motion::run(&lib, &data, &c));
+    assert!(c.motion_unknown(10).unwrap().is_empty());
+    assert_eq!(c.moving_pages(&ids).unwrap(), (1, moving.len() as u64));
+    let heavy = c.heaviest_pages(&ids, Preset::Default, 4).unwrap();
+    assert_eq!(heavy.len(), 1);
+    assert_eq!(heavy[0].format, "png");
+    let w = &c.book_weights(&ids).unwrap()[0];
+    assert_eq!((w.pages, w.pixels), (1, 500 * 600));
+    let (pages, _, pixels) = c.preset_pages(&ids, Preset::Default).unwrap();
+    assert_eq!((pages, pixels), (1, 500 * 600));
+
+    // Converted, it would keep one frame: it stays as it is.
+    let limits = koma::variants::Limits::default();
+    assert!(
+        koma::convert::convert_page(&moving, "webp", Preset::Default, &limits)
+            .unwrap()
+            .is_none()
+    );
+    let _ = fs::remove_dir_all(&root);
+}

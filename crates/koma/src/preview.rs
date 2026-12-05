@@ -172,13 +172,17 @@ impl Catalog {
 
     /// Each book's pages weighed: those whose size is known.
     pub fn book_weights(&self, books: &[i64]) -> Result<Vec<BookWeight>, Error> {
-        let mut stmt = self.conn.prepare(
+        // Animated pages are left out: one frame's pixels for every
+        // frame's bytes.
+        let mut stmt = self.conn.prepare(&format!(
             "SELECT b.value, COALESCE(SUM(p.length), 0),
                     COALESCE(SUM(CAST(p.width AS INTEGER) * p.height), 0), count(p.hash)
              FROM json_each(?1) b
              LEFT JOIN pages p ON p.book_id = b.value AND p.width > 0 AND p.height > 0
+                AND NOT {}
              GROUP BY b.value",
-        )?;
+            crate::motion::moving("p")
+        ))?;
         stmt.query_map([ids(books)], |r| {
             Ok(BookWeight {
                 id: r.get(0)?,
@@ -199,8 +203,9 @@ impl Catalog {
                         COALESCE(SUM(CASE WHEN width > 0 AND height > 0
                                      THEN CAST(width AS INTEGER) * height END), 0)
                  FROM pages WHERE book_id IN (SELECT value FROM json_each(?1))
-                   AND format IN ({})",
-                format_list(preset)
+                   AND format IN ({}) AND NOT {}",
+                format_list(preset),
+                crate::motion::moving("pages")
             ),
             [ids(books)],
             |r| {
@@ -224,10 +229,11 @@ impl Catalog {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT book_id, number, hash, format, length, width, height FROM pages
              WHERE book_id IN (SELECT value FROM json_each(?1))
-               AND format IN ({}) AND CAST(width AS INTEGER) * height >= ?3
+               AND format IN ({}) AND CAST(width AS INTEGER) * height >= ?3 AND NOT {}
              ORDER BY CAST(length AS REAL) / (CAST(width AS REAL) * height) DESC, book_id, number
              LIMIT ?2",
-            format_list(preset)
+            format_list(preset),
+            crate::motion::moving("pages")
         ))?;
         stmt.query_map(params![ids(books), n as i64, LEAST_PIXELS], |r| {
             Ok(HeavyPage {

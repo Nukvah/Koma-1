@@ -1478,6 +1478,9 @@ pub struct ConvertPage<'a> {
     pub heavy: Option<&'a crate::optimise::Heavy>,
     /// Optimize was sent without accepting that: the warning is marked.
     pub unaccepted: bool,
+    /// Animated pages of these books (crate::motion): how many, their
+    /// bytes. Left as they are, and out of the bits per pixel.
+    pub moving: (i64, u64),
 }
 
 /// `2.4 bpp`.
@@ -1601,6 +1604,13 @@ pub fn convert_page(p: &ConvertPage<'_>) -> Markup {
                                 "Kept "
                                 @if p.days > 0 { "for " (p.days) " days" } @else { "until removed" }
                                 ". Undo on Jobs puts the books back exactly as they were."
+                            }
+                            @if p.moving.0 > 0 {
+                                dt { "Animated" }
+                                dd {
+                                    (plural(p.moving.0, ("page", "pages"))) " (" (human_size(p.moving.1)) ") that move, GIF, WebP or APNG: "
+                                    "left as they are, and not counted in bits per pixel. A still page would keep only their first frame."
+                                }
                             }
                             @if !left.is_empty() {
                                 dt { "Left as they are" }

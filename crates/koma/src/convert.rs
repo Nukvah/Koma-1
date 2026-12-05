@@ -161,8 +161,9 @@ fn default_page(
     format: &str,
     limits: &Limits,
 ) -> Result<Option<(Vec<u8>, &'static str)>, variants::Error> {
-    // AVIF already: encoding it again only loses.
-    if format == "avif" {
+    // AVIF already: encoding it again only loses. Animated: a still AVIF
+    // would keep only its first frame.
+    if format == "avif" || crate::motion::moves(bytes, format) {
         return Ok(None);
     }
     let pixels = match variants::decode(bytes, limits) {
@@ -207,7 +208,7 @@ pub fn preview_part(
         Preset::Default => format == "avif",
         Preset::Lossless => !matches!(format, "png" | "bmp"),
     };
-    if leaves {
+    if leaves || crate::motion::moves(bytes, format) {
         return Ok(None);
     }
     let pixels = match variants::decode(bytes, limits) {
@@ -320,6 +321,10 @@ fn lossless_page(
         // Lossy already, or animated (GIF): left as they are.
         _ => return Ok(None),
     };
+    // An APNG: a still WebP would keep only its first frame.
+    if crate::motion::moves(bytes, format) {
+        return Ok(None);
+    }
     let mut reader = ImageReader::with_format(Cursor::new(bytes), fmt);
     let mut image_limits = image::Limits::default();
     image_limits.max_alloc = Some(limits.max_alloc);
