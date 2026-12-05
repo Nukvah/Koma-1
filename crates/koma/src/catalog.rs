@@ -895,10 +895,28 @@ impl Catalog {
         Ok(Self { conn })
     }
 
+    fn has_table(&self, name: &str) -> Result<bool, Error> {
+        self.conn.query_row(
+            "SELECT count(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = ?1",
+            [name],
+            |r| r.get(0),
+        )
+    }
+
     fn migrate(&self) -> Result<(), Error> {
-        let version: i64 = self
+        let mut version: i64 = self
             .conn
             .pragma_query_value(None, "user_version", |r| r.get(0))?;
+        // A catalogue a build of the Optimize redesign made before it met
+        // the page copies rework says 27 or 28 for its own steps (the
+        // female:/male: tags, the samples dropped), not the copies' ones,
+        // and the first build after says 31 for it, its copies' steps
+        // skipped: it has no copy_pages, which every catalogue from 27 on
+        // has. It is upgraded from 26; the redesign's own steps run again
+        // in 30 to 31 and change nothing twice.
+        if (27..=SCHEMA_VERSION).contains(&version) && !self.has_table("copy_pages")? {
+            version = 26;
+        }
         match version {
             // From 7 on the catalogue is upgraded in place, one step at a
             // time: remaking page variants is too costly to start over.

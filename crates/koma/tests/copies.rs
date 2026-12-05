@@ -1082,3 +1082,46 @@ fn an_idle_worker_makes_what_a_change_calls_for_at_once() {
     worker.wait().unwrap();
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_catalogue_of_the_optimize_redesign_before_page_copies_is_upgraded_from_26() {
+    // That build said 28 after main's 26 (its tags and its samples
+    // dropped), so it has none of the copies' tables.
+    let root = temp_root("redesign-28");
+    let lib = library(&root);
+    let data = root.join("data");
+    let mut catalog = Catalog::open(&db(&data)).unwrap();
+    scan(&lib, &data, &mut catalog).unwrap();
+    let covers: Vec<_> = catalog
+        .series()
+        .unwrap()
+        .iter()
+        .flat_map(|s| catalog.books(s.id).unwrap())
+        .map(|b| catalog.book_cover(b.id).unwrap().unwrap().hash)
+        .collect();
+    drop(catalog);
+    // 28, and 31 as the first build after the merge left it.
+    for said in [28, 31] {
+        upgrade_said(&data, &covers, said);
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+fn upgrade_said(data: &Path, covers: &[blake3::Hash], said: i64) {
+    back_to_schema_26(data, covers);
+    rusqlite::Connection::open(db(data))
+        .unwrap()
+        .execute_batch(&format!("PRAGMA user_version = {said};"))
+        .unwrap();
+
+    let catalog = Catalog::open(&db(data)).unwrap();
+    assert!(has_table(data, "copy_pages"), "said {said}");
+    assert!(!has_table(data, "variant_pages"), "said {said}");
+    assert_eq!(catalog.old_copies_left().unwrap().0, covers.len() as i64);
+    drop(catalog);
+    let version: i64 = rusqlite::Connection::open(db(data))
+        .unwrap()
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 31);
+}
