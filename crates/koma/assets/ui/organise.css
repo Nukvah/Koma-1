@@ -457,6 +457,12 @@ label.pill .dot { width: 7px; height: 7px; border-radius: 50%; background: var(-
 .cv-est { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-top: 6px; }
 .cv-est b { font-size: 20px; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .cv-down { color: var(--ok); }
+.cv-heavy { margin-top: 12px; align-items: flex-start; }
+.cv-heavy .grow { display: flex; flex-direction: column; gap: 6px; }
+.cv-heavy.cv-ask { outline: 2px solid var(--warn); outline-offset: 2px; }
+.cv-accept { display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--text); cursor: pointer; }
+/* Only Default needs the memory: with Lossless the warning goes. */
+.cv-two:has(input[name="preset"][value="lossless"]:checked) .cv-heavy { display: none; }
 /* The left column: the presets, then the books to pick. */
 .cv-side { flex: 1 1 380px; display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 .cv-side .fl-where { flex: none; }

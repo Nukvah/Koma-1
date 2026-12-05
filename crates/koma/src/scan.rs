@@ -70,7 +70,7 @@ pub struct ScanReport {
     pub unstored: Option<String>,
     /// Folders not read because their modification time is unchanged.
     pub folders_skipped: usize,
-    /// Pages whose variants were made (or found impossible to make).
+    /// Pages whose copies were made (or found impossible to make).
     pub variant_pages: usize,
 }
 
@@ -488,32 +488,22 @@ pub fn run_jobs(
     blobs
         .clean_temp()
         .map_err(|e| ScanError::Io(data.join("blobs"), e))?;
-    // Once the queue is empty, pages still lacking variants are looked for
-    // once: new books, and any left by an older version of the variants.
+    // Once the queue is empty, pages still needing copies are looked for
+    // once: new books, new covers, changed settings, older versions.
     let mut looked_for_variants = false;
     while !should_stop() {
         let Some(job) = catalog.claim_job()? else {
             if !looked_for_variants {
                 looked_for_variants = true;
                 // Indexing is done: bring search up to date before the
-                // (long) variants work starts.
+                // (long) copies work starts.
                 if report.indexed + report.removed + report.moved > 0
                     || catalog.search_needs_filling()?
                 {
                     catalog.rebuild_search()?;
                 }
-                let (version, min_width) = (variants::VERSION, variants::WIDTHS[0]);
-                variants::retry_failed(data, catalog)?;
-                if catalog.queue_missing_variants(version, min_width)?
-                    + catalog.queue_missing_width(version, min_width, variants::THUMB)?
-                    + catalog.queue_missing_format(
-                        version,
-                        min_width,
-                        variants::Format::Avif.bit(),
-                    )?
-                    + catalog.queue_other_widths(version, min_width)?
-                    > 0
-                {
+                crate::copies::retry_failed(data, catalog)?;
+                if catalog.queue_copies(crate::copies::VERSION)? > 0 {
                     continue;
                 }
             }
@@ -521,6 +511,9 @@ pub fn run_jobs(
             // that have none yet (new books, and every cover the first time
             // after schema 22).
             crate::colour::fill(library, &blobs, catalog, should_stop)?;
+            // The old chain's copies of pages that have their new ones
+            // (catalogue schema 27), in batches.
+            crate::copies::remove_old(&blobs, catalog, should_stop)?;
             // Then books waiting to be converted, one at a time: each one's
             // page copies are made before the next.
             match crate::convert::step(library, data, catalog, should_stop)? {
@@ -529,7 +522,7 @@ pub fn run_jobs(
             }
         };
         if job.attempts > MAX_ATTEMPTS && job.kind == JobKind::Variants {
-            variants::give_up_page(catalog, &job.path)?;
+            crate::copies::give_up_page(catalog, &job.path)?;
             catalog.finish_job(job.id)?;
             catalog.enqueue(JobKind::Variants, &job.path)?;
             continue;
@@ -555,9 +548,9 @@ pub fn run_jobs(
             }
             JobKind::Variants => {
                 // A job the worker died on runs one page at a time, so that
-                // the page that kills it is found (`variants::give_up_page`).
+                // the page that kills it is found (`copies::give_up_page`).
                 let one_at_a_time = job.attempts > 1;
-                variants::run_job(
+                crate::copies::run_job(
                     library,
                     &blobs,
                     catalog,
@@ -663,28 +656,41 @@ fn index_from(
         return Ok(());
     }
     let plain = |r: Result<Indexed, String>| r.map(|(p, v, m)| (p, v, m, Epub::default()));
-    let read = match &source {
-        Source::Archive if is_epub(rel) => {
-            index_epub(&path, blobs).map(|(p, m, e)| (p, Vec::new(), m, e))
-        }
-        Source::Archive if let Some(format) = sandboxed(rel) => {
-            plain(index_sandboxed(&path, format, blobs))
-        }
-        Source::Archive => plain(index_book(&path, blobs)),
-        Source::Photos(listing) => {
-            plain(index_photos(src_root, listing)).map(|(mut p, mut v, m, e)| {
-                // Its files are named under `rel`, where it is in the library.
-                let under = |f: &mut Option<String>| {
-                    if let Some(rest) = f.as_deref().and_then(|f| f.strip_prefix(src_rel)) {
-                        *f = Some(format!("{rel}{rest}"));
-                    }
-                };
-                p.iter_mut().for_each(|page| under(&mut page.file));
-                v.iter_mut().for_each(|video| under(&mut video.file));
-                (p, v, m, e)
-            })
-        }
-    };
+    // An archive's own hash and CRC-32 (to store it under) are worked out
+    // while its pages are read, on a thread of their own: both are mostly
+    // hashing, and the book's copies wait for them.
+    let (read, sums) = std::thread::scope(|scope| {
+        let sums =
+            matches!(source, Source::Archive).then(|| scope.spawn(|| crate::blobs::sums_of(&path)));
+        let read = match &source {
+            Source::Archive if is_epub(rel) => {
+                index_epub(&path, blobs).map(|(p, m, e)| (p, Vec::new(), m, e))
+            }
+            Source::Archive if let Some(format) = sandboxed(rel) => {
+                plain(index_sandboxed(&path, format, blobs))
+            }
+            Source::Archive => plain(index_book(&path, blobs)),
+            Source::Photos(listing) => {
+                plain(index_photos(src_root, listing)).map(|(mut p, mut v, m, e)| {
+                    // Its files are named under `rel`, where it is in the library.
+                    let under = |f: &mut Option<String>| {
+                        if let Some(rest) = f.as_deref().and_then(|f| f.strip_prefix(src_rel)) {
+                            *f = Some(format!("{rel}{rest}"));
+                        }
+                    };
+                    p.iter_mut().for_each(|page| under(&mut page.file));
+                    v.iter_mut().for_each(|video| under(&mut video.file));
+                    (p, v, m, e)
+                })
+            }
+        };
+        let sums = sums.and_then(|t| {
+            t.join()
+                .unwrap_or_else(|p| std::panic::resume_unwind(p))
+                .ok()
+        });
+        (read, sums)
+    });
     match read {
         Ok((pages, videos, mut meta_files, epub)) => {
             // Written next to an archive by Koma-1: over what is inside it.
@@ -714,7 +720,7 @@ fn index_from(
                 unix_now(),
             )?;
             // Its bytes in the blob store, where pages are read from.
-            report.unstored = store_blobs(src_root, src_rel, blobs, catalog, book).err();
+            report.unstored = store_blobs(src_root, src_rel, blobs, catalog, book, sums).err();
             report.indexed += 1;
         }
         Err(e) => {
@@ -732,21 +738,26 @@ fn index_from(
 /// photo folder's images each as its page's blob. A hard link where it can
 /// be, so the book takes no more space. A failure is logged: the book is
 /// read from the library meanwhile, and stored at the next scan.
+/// `sums`: an archive's hash and CRC-32 ([`crate::blobs::sums_of`]), if
+/// they were worked out already.
 pub fn store_blobs(
     src_root: &Path,
     rel: &str,
     blobs: &BlobStore,
     catalog: &Catalog,
     book: i64,
+    sums: Option<(blake3::Hash, u32)>,
 ) -> Result<(), String> {
     let stored = (|| -> Result<(), String> {
         let path = src_root.join(rel);
         let meta = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
         if meta.is_file() {
             let ext = rel.rsplit_once('.').map_or("", |(_, e)| e).to_lowercase();
-            let (hash, crc) = blobs
-                .store_original(&path, &ext)
-                .map_err(|e| e.to_string())?;
+            let (hash, crc) = match sums {
+                Some(sums) => blobs.store_file_as(&path, &sums.0, &ext).map(|()| sums),
+                None => blobs.store_original(&path, &ext),
+            }
+            .map_err(|e| e.to_string())?;
             catalog
                 .set_original(book, &hash, &ext, crc)
                 .map_err(|e| e.to_string())?;
@@ -812,7 +823,7 @@ pub fn store_missing_blobs(
         {
             continue;
         }
-        let _ = store_blobs(library, &rel, &blobs, catalog, book);
+        let _ = store_blobs(library, &rel, &blobs, catalog, book, None);
         n += 1;
     }
     Ok(n)
@@ -1178,12 +1189,7 @@ fn index_book(path: &Path, blobs: &BlobStore) -> Result<Indexed, String> {
     let file = File::open(path).map_err(|e| e.to_string())?;
     let meta_files = archive_meta_files(&file, &entries);
     let limits = PageLimits::default();
-    let pages = pages
-        .iter()
-        .enumerate()
-        .map(|(number, entry)| page_of(&file, entry, number as i64, &limits, blobs))
-        .collect::<Result<Vec<_>, PageError>>()
-        .map_err(|e| e.to_string())?;
+    let pages = pages_of(&file, &pages, &limits, blobs).map_err(|e| e.to_string())?;
     let names: Vec<&str> = archive::pages(&entries)
         .iter()
         .map(|e| e.name.as_str())
@@ -1195,6 +1201,57 @@ fn index_book(path: &Path, blobs: &BlobStore) -> Result<Indexed, String> {
         .collect::<Result<Vec<_>, PageError>>()
         .map_err(|e| e.to_string())?;
     Ok((pages, videos, meta_files))
+}
+
+/// A zip's pages, read (hashed and checked, inflated into the blob store if
+/// compressed) on the worker's threads, as many at once as it makes copies
+/// ([`variants::workers`]): reading a book is mostly hashing, and the copies
+/// of the book wait for it. The first error, in page order, is the book's.
+fn pages_of(
+    file: &File,
+    entries: &[&zip::Entry],
+    limits: &PageLimits,
+    blobs: &BlobStore,
+) -> Result<Vec<Page>, PageError> {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let threads = variants::workers().clamp(1, entries.len().max(1));
+    if threads == 1 {
+        return entries
+            .iter()
+            .enumerate()
+            .map(|(number, entry)| page_of(file, entry, number as i64, limits, blobs))
+            .collect();
+    }
+    let (next, failed) = (AtomicUsize::new(0), AtomicBool::new(false));
+    let mut read: Vec<(usize, Result<Page, PageError>)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut got = Vec::new();
+                    while !failed.load(Ordering::Relaxed) {
+                        let number = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(entry) = entries.get(number) else {
+                            break;
+                        };
+                        let page = page_of(file, entry, number as i64, limits, blobs);
+                        if page.is_err() {
+                            failed.store(true, Ordering::Relaxed);
+                        }
+                        got.push((number, page));
+                    }
+                    got
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))
+            .collect()
+    });
+    // Every page claimed was read, so the numbers have no gaps up to the
+    // first error.
+    read.sort_by_key(|(number, _)| *number);
+    read.into_iter().map(|(_, page)| page).collect()
 }
 
 /// One video of a zip set: read in place if stored (as Koma-1 packs sets),

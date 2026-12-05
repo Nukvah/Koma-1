@@ -1,146 +1,37 @@
-//! Page variants: smaller copies of a page in JPEG, WebP and AVIF, made once by the
-//! worker so that serving never resizes or transcodes anything.
+//! Reading pages' pixels, for their copies (crate::copies), their cover
+//! colour (crate::colour) and the converter (crate::convert); and how many
+//! pages the worker decodes at once.
 //!
-//! - Widths [`WIDTHS`], only those narrower than the page. The original is
-//!   always served as it is, so a page no wider than 720 pixels has none.
-//! - A page that gets those also gets a thumbnail, [`THUMB`] wide, for the
-//!   reader's thumbnails and scrubber. Pages made before thumbnails get
-//!   theirs from their 720 WebP ([`run_job`]), not from the original again.
-//! - A variant no smaller than the original is dropped: the original serves.
-//! - Each width in JPEG (quality [`JPEG_QUALITY`]), WebP (quality
-//!   [`WEBP_QUALITY`]) and AVIF (quality [`AVIF_QUALITY`], speed
-//!   [`AVIF_SPEED`]). Pages made before AVIF get their AVIF ones on the
-//!   worker's next pass, from the original ([`run_job`]).
 //! - Sizes are as displayed: a JPEG's EXIF orientation is applied first, so
-//!   variants need none.
+//!   copies need none.
 //! - A page whose pixels are all neutral gray, within [`GRAY_TOLERANCE`], is
-//!   encoded as 8-bit gray. A tinted page (sepia, yellowed paper) keeps its
+//!   decoded as 8-bit gray. A tinted page (sepia, yellowed paper) keeps its
 //!   colour.
 //! - Transparency is flattened onto white, like paper.
 //!
 //! Pages are hostile input: the size is checked against [`Limits`] before
 //! the pixels are decoded, and the decoder's allocations are capped too.
-//! JPEG, PNG, WebP, GIF (first frame), BMP and AVIF pages are decoded
-//! (AVIF through rav1d, [`decode_avif`]); others (JPEG XL) get no variants
-//! for now and are served as they are.
+//! JPEG, PNG, WebP, GIF (first frame), BMP, AVIF (through rav1d,
+//! [`decode_avif`]) and JPEG XL (through jxl-oxide) pages are decoded.
+//!
+//! (The module is named for the page variants it made before schema 27:
+//! JPEG, WebP and AVIF copies at three widths, replaced by crate::copies.)
 
 use std::fmt;
 use std::fs::{self, File};
-use std::io::{self, Cursor, Write};
+use std::io::{self, Cursor};
 use std::os::unix::fs::FileExt;
 use std::path::{Component, Path};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, mpsc};
 
-use fast_image_resize::images::Image;
-use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
 
 use crate::blobs::BlobStore;
-use crate::catalog::{self, Catalog, PageLocation};
-use crate::log;
-use crate::scan::ScanError;
-
-/// Widths of the variants; a page gets those narrower than itself.
-pub const WIDTHS: [u32; 3] = [720, 1080, 1440];
-
-/// Width of the thumbnail, made for every page that gets variants: enough
-/// for a 72-pixel-high thumbnail or the scrubber's preview on a sharp
-/// phone screen, a few KB where the 720 copy of a photo is a hundred.
-pub const THUMB: u32 = 240;
-
-/// JPEG variants through jpegli, progressive: at 85 every made-up page of
-/// docs/prototype/m9-progress.md looked as good as `jpeg-encoder`'s at 82 or better,
-/// gray ones 6% smaller and photos a quarter to a third.
-pub const JPEG_QUALITY: f32 = 85.0;
-pub const WEBP_QUALITY: f32 = 80.0;
-
-/// AVIF variants through rav1e: the optimize presets' quality, at rav1e's
-/// fastest speed. On a made-up line-art page 1440 wide, speed 10 took a
-/// fifth of speed 6's time for a file 13% bigger, still smaller than the
-/// WebP one; variants are made for every page, so time wins here. One
-/// thread per encode: ravif would make as many tiles as threads, so the
-/// bytes would depend on the machine. Pages run in parallel instead
-/// ([`run_job`]).
-pub const AVIF_QUALITY: f32 = 70.0;
-pub const AVIF_SPEED: u8 = 10;
+use crate::catalog::PageLocation;
 
 /// Largest difference between a pixel's channels for it to count as gray:
 /// scans and JPEG chroma leave a little noise on black-and-white pages.
 pub const GRAY_TOLERANCE: u8 = 8;
-
-/// Changes whenever what [`make`] produces changes (widths, formats,
-/// qualities): pages made under an older version are made again, with new
-/// file names and URLs (see [`url`]).
-pub const VERSION: i64 = 2;
-
-/// A variant's format.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Format {
-    Jpeg,
-    Webp,
-    Avif,
-}
-
-/// Every format's bit: what a page's variants are made in now.
-pub const FORMATS: u8 = 1 | 2 | 4;
-
-impl Format {
-    pub const ALL: [Format; 3] = [Format::Jpeg, Format::Webp, Format::Avif];
-
-    /// The file extension, as in the page URL.
-    pub fn ext(self) -> &'static str {
-        match self {
-            Format::Jpeg => "jpg",
-            Format::Webp => "webp",
-            Format::Avif => "avif",
-        }
-    }
-
-    /// Its bit, as the reader's script and `variant_pages.formats` have it.
-    pub fn bit(self) -> u8 {
-        match self {
-            Format::Jpeg => 1,
-            Format::Webp => 2,
-            Format::Avif => 4,
-        }
-    }
-
-    /// The MIME type, as in a `<source type>`.
-    pub fn mime(self) -> &'static str {
-        match self {
-            Format::Jpeg => "image/jpeg",
-            Format::Webp => "image/webp",
-            Format::Avif => "image/avif",
-        }
-    }
-
-    pub fn from_ext(ext: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|f| f.ext() == ext)
-    }
-}
-
-/// One encoded variant.
-#[derive(Clone)]
-pub struct Variant {
-    pub width: u32,
-    pub height: u32,
-    pub format: Format,
-    pub bytes: Vec<u8>,
-}
-
-impl fmt::Debug for Variant {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{}x{} {} ({} bytes)",
-            self.width,
-            self.height,
-            self.format.ext(),
-            self.bytes.len()
-        )
-    }
-}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
@@ -163,60 +54,30 @@ impl Default for Limits {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
-    /// A format whose pixels Koma-1 does not decode (yet): no variants.
+    /// A format whose pixels Koma-1 does not decode: no copies.
     Unsupported(&'static str),
     /// Bigger than [`Limits`] allows.
     Limit(&'static str),
     /// The page could not be decoded.
     Decode(String),
-    /// A variant could not be encoded.
+    /// A copy could not be encoded.
     Encode(String),
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::Unsupported(what) => write!(f, "no variants for {what} pages"),
+            Error::Unsupported(what) => write!(f, "no copies for {what} pages"),
             Error::Limit(why) => write!(f, "page over limit: {why}"),
             Error::Decode(e) => write!(f, "cannot decode page: {e}"),
-            Error::Encode(e) => write!(f, "cannot encode variant: {e}"),
+            Error::Encode(e) => write!(f, "cannot encode copy: {e}"),
         }
     }
 }
 
 impl std::error::Error for Error {}
 
-/// The widths of the variants a page of `width` pixels gets: the
-/// thumbnail, then those of [`WIDTHS`] narrower than the page.
-pub fn widths_for(width: u32) -> impl Iterator<Item = u32> {
-    widths_in(width, ALL_WIDTHS)
-}
-
-/// [`widths_for`] with only the widths of [`WIDTHS`] whose bit
-/// ([`width_bit`]) is in `mask`, as a library's setting chooses them. The
-/// thumbnail is always made.
-pub fn widths_in(width: u32, mask: u8) -> impl Iterator<Item = u32> {
-    let thumb = (width > WIDTHS[0]).then_some(THUMB);
-    thumb.into_iter().chain(
-        WIDTHS
-            .into_iter()
-            .filter(move |&w| w < width && mask & width_bit(w) != 0),
-    )
-}
-
-/// Every width of [`WIDTHS`]: what a library has until its setting is changed.
-pub const ALL_WIDTHS: u8 = 1 | 2 | 4;
-
-/// A width's bit in a library's setting and `variant_pages.widths`: 1 for
-/// 720, 2 for 1080, 4 for 1440; 0 for any other (the thumbnail).
-pub fn width_bit(width: u32) -> u8 {
-    WIDTHS
-        .iter()
-        .position(|&w| w == width)
-        .map_or(0, |i| 1 << i)
-}
-
-/// The height of a variant `width` pixels wide of a page `page_width` by
+/// The height of a copy `width` pixels wide of a page `page_width` by
 /// `page_height` (rounded, at least 1).
 pub fn height_for(page_width: u32, page_height: u32, width: u32) -> u32 {
     let h = (u64::from(page_height) * u64::from(width) * 2 + u64::from(page_width))
@@ -473,144 +334,7 @@ fn luma(r: u8, g: u8, b: u8) -> u8 {
     ((77 * u32::from(r) + 150 * u32::from(g) + 29 * u32::from(b) + 128) >> 8) as u8
 }
 
-/// Every variant of a page: each width in [`widths_for`], in each format,
-/// except those that come out no smaller than the page itself. Empty for a
-/// page no wider than the smallest width.
-pub fn make(bytes: &[u8], limits: &Limits) -> Result<Vec<Variant>, Error> {
-    make_some(bytes, limits, ALL_WIDTHS, true, &Format::ALL)
-}
-
-/// The variants of a page at the widths of `mask` ([`widths_in`]; the
-/// thumbnail too if `thumb`), in `formats`. [`make`] makes them all; a page
-/// made before AVIF gets its AVIF ones, and one whose library wants more
-/// widths now gets those, this way.
-pub fn make_some(
-    bytes: &[u8],
-    limits: &Limits,
-    mask: u8,
-    thumb: bool,
-    formats: &[Format],
-) -> Result<Vec<Variant>, Error> {
-    let pixels = decode(bytes, limits)?;
-    let widths: Vec<u32> = widths_in(pixels.width, mask)
-        .filter(|&w| thumb || w != THUMB)
-        .collect();
-    resized(pixels, &widths, formats, bytes.len())
-}
-
-/// The thumbnail of a page whose variants were made before thumbnails
-/// were, from `bytes`, its narrowest WebP variant: a small picture to
-/// decode, where the original may be a 50-megapixel photo.
-pub fn thumb_from(bytes: &[u8], limits: &Limits) -> Result<Vec<Variant>, Error> {
-    let pixels = decode(bytes, limits)?;
-    if pixels.width <= THUMB {
-        return Ok(Vec::new());
-    }
-    // No size limit: without a thumbnail the reader loads a 720 copy, which
-    // is bigger, and the WebP decoded here can be smaller than a JPEG
-    // thumbnail.
-    resized(pixels, &[THUMB], &[Format::Jpeg, Format::Webp], usize::MAX)
-}
-
-/// `pixels` at each of `widths`, in each of `formats`, but for those no
-/// smaller than `original_len` bytes.
-fn resized(
-    pixels: Pixels,
-    widths: &[u32],
-    formats: &[Format],
-    original_len: usize,
-) -> Result<Vec<Variant>, Error> {
-    let mut out = Vec::new();
-    let mut resizer = Resizer::new();
-    let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3));
-    let pixel_type = if pixels.gray {
-        PixelType::U8
-    } else {
-        PixelType::U8x3
-    };
-    let (page_width, page_height, gray) = (pixels.width, pixels.height, pixels.gray);
-    let src = Image::from_vec_u8(page_width, page_height, pixels.data, pixel_type)
-        .map_err(|e| Error::Encode(e.to_string()))?;
-    for &width in widths {
-        let height = height_for(page_width, page_height, width);
-        let mut dst = Image::new(width, height, pixel_type);
-        resizer
-            .resize(&src, &mut dst, &options)
-            .map_err(|e| Error::Encode(e.to_string()))?;
-        let data = dst.into_vec();
-        for &format in formats {
-            let bytes = match format {
-                Format::Avif => encode_avif(&data, width, height, gray)?,
-                Format::Jpeg => encode_jpeg(&data, width, height, gray)?,
-                Format::Webp => match encode_webp(&data, width, height, gray) {
-                    Ok(b) => b,
-                    // WebP stops at 16383 pixels: a very long strip has no
-                    // WebP one.
-                    Err(koma_webp::Error::Dimensions) => continue,
-                    Err(e) => return Err(Error::Encode(e.to_string())),
-                },
-            };
-            // A copy no smaller than the original is no use: clean line art
-            // in PNG can be smaller than any lossy version of it.
-            if bytes.len() >= original_len {
-                continue;
-            }
-            out.push(Variant {
-                width,
-                height,
-                format,
-                bytes,
-            });
-        }
-    }
-    Ok(out)
-}
-
-fn encode_jpeg(data: &[u8], width: u32, height: u32, gray: bool) -> Result<Vec<u8>, Error> {
-    koma_jpegli::encode(data, width, height, gray, JPEG_QUALITY).map_err(|e| match e {
-        koma_jpegli::Error::Dimensions => Error::Limit("too tall for JPEG"),
-        e => Error::Encode(e.to_string()),
-    })
-}
-
-fn encode_avif(data: &[u8], width: u32, height: u32, gray: bool) -> Result<Vec<u8>, Error> {
-    // ravif takes RGB; a gray page's flat chroma costs next to nothing.
-    let rgb: Vec<ravif::RGB8> = if gray {
-        data.iter().map(|&v| ravif::RGB8::new(v, v, v)).collect()
-    } else {
-        data.as_chunks::<3>()
-            .0
-            .iter()
-            .map(|p| ravif::RGB8::new(p[0], p[1], p[2]))
-            .collect()
-    };
-    let (w, h) = (width as usize, height as usize);
-    ravif::Encoder::new()
-        .with_quality(AVIF_QUALITY)
-        .with_speed(AVIF_SPEED)
-        // One thread, so one tile: the same bytes on every machine.
-        .with_num_threads(Some(1))
-        .encode_rgb(ravif::Img::new(&rgb[..], w, h))
-        .map(|e| e.avif_file)
-        .map_err(|e| Error::Encode(e.to_string()))
-}
-
-fn encode_webp(
-    data: &[u8],
-    width: u32,
-    height: u32,
-    gray: bool,
-) -> Result<Vec<u8>, koma_webp::Error> {
-    if gray {
-        // WebP has no gray mode; flat chroma costs next to nothing.
-        let rgb: Vec<u8> = data.iter().flat_map(|&v| [v, v, v]).collect();
-        koma_webp::encode_rgb(&rgb, width, height, WEBP_QUALITY)
-    } else {
-        koma_webp::encode_rgb(data, width, height, WEBP_QUALITY)
-    }
-}
-
-/// How a variants job ended.
+/// How a copies job ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JobEnd {
     Done,
@@ -672,492 +396,8 @@ pub(crate) fn memory_budget() -> u64 {
         / 2
 }
 
-/// A page handed to a thread that makes variants.
-struct Task {
-    hash: blake3::Hash,
-    place: PageLocation,
-    widths: u8,
-    cost: u64,
-}
-
-/// What a thread made of a page.
-enum Made {
-    /// Its file could not be read (changed or gone since it was indexed).
-    Unreadable(String),
-    /// Its variants, written to the blob store: `(width, height, format,
-    /// length)` each, or why it has none.
-    Done(Result<Vec<(u32, u32, &'static str, u64)>, Error>),
-    /// A variant could not be written.
-    Failed(ScanError),
-}
-
-/// Reads one page, makes its variants and writes their blobs: everything
-/// but the catalogue, so that it can run on any thread. A panic in a decoder
-/// or an encoder is the page's error, not the worker's end.
-fn make_page(library: &Path, blobs: &BlobStore, limits: &Limits, task: &Task) -> Made {
-    let bytes = match read_page(library, blobs, &task.hash, &task.place) {
-        Ok(b) => b,
-        Err(e) => return Made::Unreadable(e.to_string()),
-    };
-    let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        make_some(&bytes, limits, task.widths, true, &Format::ALL)
-    }))
-    .unwrap_or_else(|_| Err(Error::Encode("the encoder failed".into())));
-    drop(bytes);
-    let variants = match made {
-        Ok(v) => v,
-        Err(e) => return Made::Done(Err(e)),
-    };
-    let mut rows = Vec::with_capacity(variants.len());
-    for v in &variants {
-        if let Err(e) = write_blob(blobs, &task.hash, v) {
-            let path = blobs.variant_path(&task.hash, v.width, VERSION, v.format.ext());
-            return Made::Failed(ScanError::Io(path, e));
-        }
-        rows.push((v.width, v.height, v.format.ext(), v.bytes.len() as u64));
-    }
-    Made::Done(Ok(rows))
-}
-
-/// Makes the variants of every page of the book at `rel` that lacks them.
-/// Pages are made [`workers`] at a time, as long as their decoded sizes fit
-/// [`memory_budget`]; each page is still made on one thread, so its variants
-/// are the same bytes however many run. The catalogue is written here alone:
-/// each page's variants are recorded as soon as it is done, so a worker
-/// killed mid-book redoes only the pages it was on. `one_at_a_time` makes
-/// them in order, one by one: a job the worker died on is run that way, so
-/// that the page that kills it is the first one left (see
-/// [`give_up_page`]). A stop is honoured between pages: those started are
-/// finished first. Returns the job's end and how many pages were done.
-pub fn run_job(
-    library: &Path,
-    blobs: &BlobStore,
-    catalog: &mut Catalog,
-    rel: &str,
-    should_stop: &dyn Fn() -> bool,
-    one_at_a_time: bool,
-) -> Result<(JobEnd, usize), ScanError> {
-    let limits = Limits::default();
-    let pages = catalog.pages_lacking_variants(rel, VERSION, WIDTHS[0])?;
-    let threads = if one_at_a_time { 1 } else { workers() };
-    let threads = threads.clamp(1, pages.len().max(1));
-    let budget = memory_budget();
-    let (task_tx, task_rx) = mpsc::channel::<Task>();
-    let task_rx = Mutex::new(task_rx);
-    let (made_tx, made_rx) = mpsc::channel::<(Task, Made)>();
-    let (done, stopped) = std::thread::scope(|scope| {
-        for _ in 0..threads {
-            let (task_rx, made_tx, limits) = (&task_rx, made_tx.clone(), &limits);
-            scope.spawn(move || {
-                loop {
-                    let next = task_rx.lock().map(|rx| rx.recv());
-                    let Ok(Ok(task)) = next else { return };
-                    let made = make_page(library, blobs, limits, &task);
-                    if made_tx.send((task, made)).is_err() {
-                        return;
-                    }
-                }
-            });
-        }
-        drop(made_tx);
-        let mut pages = pages.into_iter().peekable();
-        let (mut in_flight, mut in_flight_cost) = (0usize, 0u64);
-        let (mut done, mut stopped) = (0, false);
-        let mut failed: Option<ScanError> = None;
-        loop {
-            // Start pages while there is a thread and memory for them.
-            while failed.is_none() && !stopped && in_flight < threads {
-                let Some((hash, _)) = pages.peek() else { break };
-                let cost = match catalog.page_pixels(hash) {
-                    Ok(p) => page_cost(p, &limits),
-                    Err(e) => {
-                        failed = Some(e.into());
-                        break;
-                    }
-                };
-                if in_flight > 0 && in_flight_cost + cost > budget {
-                    break;
-                }
-                if should_stop() {
-                    stopped = true;
-                    break;
-                }
-                let Some((hash, place)) = pages.next() else {
-                    break;
-                };
-                let widths = match remove_older(blobs, catalog, &hash)
-                    .and_then(|()| catalog.wanted_widths(&hash).map_err(ScanError::from))
-                {
-                    Ok(w) => w,
-                    Err(e) => {
-                        failed = Some(e);
-                        break;
-                    }
-                };
-                let task = Task {
-                    hash,
-                    place,
-                    widths,
-                    cost,
-                };
-                if task_tx.send(task).is_err() {
-                    break;
-                }
-                in_flight += 1;
-                in_flight_cost += cost;
-            }
-            if in_flight == 0 {
-                break;
-            }
-            let Ok((task, made)) = made_rx.recv() else {
-                break;
-            };
-            in_flight -= 1;
-            in_flight_cost -= task.cost;
-            if failed.is_some() {
-                continue;
-            }
-            let (hash, widths) = (&task.hash, task.widths);
-            let stored = match made {
-                Made::Unreadable(e) => {
-                    // The book changed or vanished since it was indexed: the
-                    // next scan reads it again, and its new pages get variants.
-                    log::info(
-                        "variants: cannot read a page",
-                        &[("path", &task.place.book_path), ("error", &e)],
-                    );
-                    continue;
-                }
-                Made::Failed(e) => Err(e),
-                Made::Done(Ok(rows)) => catalog
-                    .store_variants(hash, VERSION, (FORMATS, widths), &rows, None)
-                    .map_err(ScanError::from),
-                Made::Done(Err(e)) => {
-                    if matches!(e, Error::Unsupported(_)) {
-                        // Not a failure, but said once: the page is
-                        // served as it is.
-                        log::info(
-                            "variants: page served as it is",
-                            &[("path", &task.place.book_path), ("why", &e.to_string())],
-                        );
-                    } else {
-                        log::error(
-                            "variants: page left as it is",
-                            &[("path", &task.place.book_path), ("error", &e.to_string())],
-                        );
-                    }
-                    let e = e.to_string();
-                    catalog
-                        .store_variants(hash, VERSION, (FORMATS, widths), &[], Some(&e))
-                        .map_err(ScanError::from)
-                }
-            };
-            match stored {
-                Ok(()) => {
-                    done += 1;
-                    // The worker got past it: earlier deaths were not this
-                    // book's last page's doing.
-                    if let Err(e) = catalog.job_progressed(catalog::JobKind::Variants, rel) {
-                        failed = Some(e.into());
-                    }
-                }
-                Err(e) => failed = Some(e),
-            }
-        }
-        drop(task_tx);
-        match failed {
-            Some(e) => Err(e),
-            None => Ok((done, stopped)),
-        }
-    })?;
-    if stopped {
-        return Ok((JobEnd::Stopped, done));
-    }
-    let mut done = done;
-    let avif = Format::Avif.bit();
-    for (hash, place) in catalog.pages_lacking_format(rel, VERSION, WIDTHS[0], avif)? {
-        if should_stop() {
-            return Ok((JobEnd::Stopped, done));
-        }
-        let widths = catalog.made_widths(&hash)?.unwrap_or(ALL_WIDTHS);
-        let made = read_page(library, blobs, &hash, &place)
-            .map_err(|e| e.to_string())
-            .and_then(|b| {
-                make_some(&b, &limits, widths, true, &[Format::Avif]).map_err(|e| e.to_string())
-            });
-        match made {
-            Ok(variants) => {
-                let mut rows = Vec::with_capacity(variants.len());
-                for v in &variants {
-                    write_blob(blobs, &hash, v).map_err(|e| {
-                        let path = blobs.variant_path(&hash, v.width, VERSION, v.format.ext());
-                        ScanError::Io(path, e)
-                    })?;
-                    rows.push((v.width, v.height, v.format.ext(), v.bytes.len() as u64));
-                }
-                catalog.add_variants(&hash, &rows)?;
-            }
-            // It keeps its JPEG and WebP ones.
-            Err(e) => log::error(
-                "variants: no AVIF ones",
-                &[("path", &place.book_path), ("error", &e)],
-            ),
-        }
-        catalog.add_formats(&hash, avif)?;
-        done += 1;
-    }
-    for (hash, place, formats, made, wanted) in
-        catalog.pages_with_other_widths(rel, VERSION, WIDTHS[0])?
-    {
-        if should_stop() {
-            return Ok((JobEnd::Stopped, done));
-        }
-        other_widths(
-            library,
-            blobs,
-            catalog,
-            (&hash, &place),
-            formats,
-            made,
-            wanted,
-            &limits,
-        )?;
-        done += 1;
-    }
-    for hash in catalog.pages_lacking_width(rel, VERSION, WIDTHS[0], THUMB)? {
-        if should_stop() {
-            return Ok((JobEnd::Stopped, done));
-        }
-        add_thumb(blobs, catalog, &hash, &limits)?;
-        done += 1;
-    }
-    Ok((JobEnd::Done, done))
-}
-
-/// Removes the files of a page's variants made under an older [`VERSION`]:
-/// they are never served again (their URLs name their version), and are
-/// about to be made again. Removed first, so that a worker killed now leaves
-/// nothing behind; the rows go when the new ones are stored.
-fn remove_older(
-    blobs: &BlobStore,
-    catalog: &Catalog,
-    hash: &blake3::Hash,
-) -> Result<(), ScanError> {
-    let Some(old) = catalog.variants_version(hash)?.filter(|&v| v != VERSION) else {
-        return Ok(());
-    };
-    for (width, _, format) in catalog.variants_of(hash)? {
-        let path = blobs.variant_path(hash, width, old, &format);
-        match fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(ScanError::Io(path, e)),
-        }
-    }
-    Ok(())
-}
-
-/// Brings a page made for the widths `made` to those its libraries want
-/// now, `wanted`: the copies at widths no longer wanted are removed, those
-/// newly wanted made from the page itself, in the formats it has (`formats`).
-/// A page that cannot be read or made now keeps what it has, and is taken
-/// as done, to be tried again only if the setting changes again.
-#[allow(clippy::too_many_arguments)]
-fn other_widths(
-    library: &Path,
-    blobs: &BlobStore,
-    catalog: &mut Catalog,
-    (hash, place): (&blake3::Hash, &PageLocation),
-    formats: u8,
-    made: u8,
-    wanted: u8,
-    limits: &Limits,
-) -> Result<(), ScanError> {
-    let mut now = made;
-    for w in WIDTHS {
-        let bit = width_bit(w);
-        if made & bit != 0 && wanted & bit == 0 {
-            catalog.remove_width(hash, w)?;
-            for f in Format::ALL {
-                let path = blobs.variant_path(hash, w, VERSION, f.ext());
-                match fs::remove_file(&path) {
-                    Ok(()) => {}
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                    Err(e) => return Err(ScanError::Io(path, e)),
-                }
-            }
-            now &= !bit;
-        }
-    }
-    let missing = wanted & !made;
-    if missing != 0 {
-        let formats: Vec<Format> = Format::ALL
-            .into_iter()
-            .filter(|f| formats & f.bit() != 0)
-            .collect();
-        let result = read_page(library, blobs, hash, place)
-            .map_err(|e| e.to_string())
-            .and_then(|b| {
-                make_some(&b, limits, missing, false, &formats).map_err(|e| e.to_string())
-            });
-        match result {
-            Ok(variants) => {
-                let mut rows = Vec::with_capacity(variants.len());
-                for v in &variants {
-                    write_blob(blobs, hash, v).map_err(|e| {
-                        ScanError::Io(
-                            blobs.variant_path(hash, v.width, VERSION, v.format.ext()),
-                            e,
-                        )
-                    })?;
-                    rows.push((v.width, v.height, v.format.ext(), v.bytes.len() as u64));
-                }
-                catalog.add_variants(hash, &rows)?;
-                now |= missing;
-            }
-            Err(e) => {
-                log::error(
-                    "variants: no copies at the widths wanted now",
-                    &[("path", &place.book_path), ("error", &e)],
-                );
-                now = wanted;
-            }
-        }
-    }
-    catalog.set_widths(hash, now)?;
-    Ok(())
-}
-
-/// Adds the thumbnail of a page made before thumbnails were, from its 720
-/// WebP. A page whose WebP cannot be read or decoded stays without one (the
-/// reader uses the 720 copy instead) and is tried again on the next pass.
-///
-/// Not from the 720 JPEG: `image`'s JPEG decoder misreads the colour JPEGs
-/// `jpeg-encoder` wrote for version 1 (one scan per component, 4:2:0), where
-/// browsers read them right. Schema 17 dropped the thumbnails made from
-/// them; any thumbnail file found here is such a leftover, and replaced.
-fn add_thumb(
-    blobs: &BlobStore,
-    catalog: &mut Catalog,
-    hash: &blake3::Hash,
-    limits: &Limits,
-) -> Result<(), ScanError> {
-    for f in Format::ALL {
-        let path = blobs.variant_path(hash, THUMB, VERSION, f.ext());
-        match fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(ScanError::Io(path, e)),
-        }
-    }
-    let from = blobs.variant_path(hash, WIDTHS[0], VERSION, Format::Webp.ext());
-    let made = fs::read(&from)
-        .map_err(|e| e.to_string())
-        .and_then(|b| thumb_from(&b, limits).map_err(|e| e.to_string()));
-    let variants = match made {
-        Ok(v) => v,
-        Err(e) => {
-            log::error(
-                "variants: no thumbnail",
-                &[("hash", hash.to_hex().as_ref()), ("error", &e)],
-            );
-            Vec::new()
-        }
-    };
-    let mut rows = Vec::with_capacity(variants.len());
-    for v in &variants {
-        write_blob(blobs, hash, v).map_err(|e| {
-            ScanError::Io(
-                blobs.variant_path(hash, v.width, VERSION, v.format.ext()),
-                e,
-            )
-        })?;
-        rows.push((v.width, v.height, v.format.ext(), v.bytes.len() as u64));
-    }
-    catalog.add_variants(hash, &rows)?;
-    Ok(())
-}
-
-/// Makes pages whose copies failed wanted again: on a schedule (after 1,
-/// 2, 4 and 8 days), and every one when the admin asked (Jobs, “Try failed
-/// pages again”, since the worker last looked). Returns how many.
-pub fn retry_failed(data: &Path, catalog: &Catalog) -> Result<usize, catalog::Error> {
-    const DONE: &str = "variants-retried";
-    let asked: Option<i64> = crate::accounts::Accounts::open_read_only(&data.join("accounts.db"))
-        .ok()
-        .flatten()
-        .and_then(|a| {
-            a.setting(crate::convert::settings::RETRY_COPIES)
-                .ok()
-                .flatten()
-        })
-        .and_then(|v| v.parse().ok());
-    let seen: Option<i64> = catalog.meta_value(DONE)?.and_then(|v| v.parse().ok());
-    let all = asked.is_some_and(|a| seen.is_none_or(|s| a > s));
-    let n = catalog.retry_failed_pages(crate::accounts::now(), all)?;
-    if let (true, Some(a)) = (all, asked) {
-        catalog.set_meta_value(DONE, &a.to_string())?;
-    }
-    if n > 0 {
-        log::info(
-            "variants: trying failed pages again",
-            &[("pages", &n.to_string())],
-        );
-    }
-    Ok(n)
-}
-
-/// After the worker died on a book's variants job each time: the page it
-/// was on (the first one still lacking variants) is given up, so the rest
-/// of the book can go on.
-pub fn give_up_page(catalog: &mut Catalog, rel: &str) -> Result<(), catalog::Error> {
-    if let Some((hash, place)) = catalog
-        .pages_lacking_variants(rel, VERSION, WIDTHS[0])?
-        .into_iter()
-        .next()
-    {
-        let e = "gave up: the worker stopped while making its variants each time";
-        log::error(
-            "variants: page left as it is",
-            &[("path", &place.book_path), ("error", e)],
-        );
-        catalog.store_variants(&hash, VERSION, (FORMATS, ALL_WIDTHS), &[], Some(e))?;
-    } else if let Some((hash, place)) = catalog
-        .pages_lacking_format(rel, VERSION, WIDTHS[0], Format::Avif.bit())?
-        .into_iter()
-        .next()
-    {
-        log::error(
-            "variants: no AVIF ones",
-            &[
-                ("path", &place.book_path),
-                (
-                    "error",
-                    "gave up: the worker stopped while making them each time",
-                ),
-            ],
-        );
-        catalog.add_formats(&hash, Format::Avif.bit())?;
-    } else if let Some((hash, place, _, _, wanted)) = catalog
-        .pages_with_other_widths(rel, VERSION, WIDTHS[0])?
-        .into_iter()
-        .next()
-    {
-        log::error(
-            "variants: no copies at the widths wanted now",
-            &[
-                ("path", &place.book_path),
-                (
-                    "error",
-                    "gave up: the worker stopped while making them each time",
-                ),
-            ],
-        );
-        catalog.set_widths(&hash, wanted)?;
-    }
-    Ok(())
-}
-
+/// A page's bytes, from its book's file or the blob store, checked
+/// against its hash.
 pub(crate) fn read_page(
     library: &Path,
     blobs: &BlobStore,
@@ -1191,27 +431,6 @@ pub(crate) fn read_page(
         return Err(io::Error::other("page changed since it was indexed"));
     }
     Ok(bytes)
-}
-
-fn write_blob(blobs: &BlobStore, hash: &blake3::Hash, v: &Variant) -> io::Result<()> {
-    let (temp, mut file) = blobs.temp()?;
-    file.write_all(&v.bytes)?;
-    file.sync_data()?;
-    drop(file);
-    blobs
-        .commit_variant(&temp, hash, v.width, VERSION, v.format.ext())
-        .map(drop)
-}
-
-/// The URL of a page's variant: `/p/<hash>.<width>.v<version>.<format>`.
-/// The version is in it so that variants made again under new settings get
-/// new URLs: the old ones stay cached, for a year, as they were.
-pub fn url(hash: &blake3::Hash, width: u32, format: Format) -> String {
-    format!(
-        "/p/{}.{}",
-        hash.to_hex(),
-        crate::blobs::variant_suffix(width, VERSION, format.ext())
-    )
 }
 
 #[cfg(test)]
@@ -1267,28 +486,16 @@ mod tests {
         sum.map(|s| s / n)
     }
 
-    /// An AVIF `w` x `h` of `pixel(x, y)` RGBA, through ravif, in `depth`.
-    fn avif(
-        w: usize,
-        h: usize,
-        depth: ravif::BitDepth,
-        pixel: impl Fn(usize, usize) -> [u8; 4],
-    ) -> Vec<u8> {
-        let mut px = Vec::with_capacity(w * h);
+    /// An AVIF `w` x `h` of `pixel(x, y)` RGBA, at `depth` bits, as other
+    /// encoders and shops make them (koma-avif).
+    fn avif(w: usize, h: usize, depth: u32, pixel: impl Fn(usize, usize) -> [u8; 4]) -> Vec<u8> {
+        let mut px = Vec::with_capacity(w * h * 4);
         for y in 0..h {
             for x in 0..w {
-                let [r, g, b, a] = pixel(x, y);
-                px.push(ravif::RGBA8::new(r, g, b, a));
+                px.extend_from_slice(&pixel(x, y));
             }
         }
-        ravif::Encoder::new()
-            .with_quality(90.0)
-            .with_speed(10)
-            .with_bit_depth(depth)
-            .with_num_threads(Some(1))
-            .encode_rgba(ravif::Img::new(&px[..], w, h))
-            .unwrap()
-            .avif_file
+        koma_avif::encode_rgba(&px, w as u32, h as u32, depth, 90, 10).unwrap()
     }
 
     fn components_of_jpeg(j: &[u8]) -> u8 {
@@ -1301,38 +508,16 @@ mod tests {
         j[at + 9]
     }
 
-    fn first_jpeg(vs: &[Variant]) -> &[u8] {
-        &vs.iter()
-            .find(|v| v.format == Format::Jpeg)
-            .expect("a JPEG variant")
-            .bytes
-    }
-
-    /// A JPEG or WebP variant decoded; AVIF ones are not decoded.
-    fn decoded(v: &Variant) -> Option<DynamicImage> {
-        let format = match v.format {
-            Format::Jpeg => ImageFormat::Jpeg,
-            Format::Webp => ImageFormat::WebP,
-            Format::Avif => return None,
-        };
-        Some(image::load_from_memory_with_format(&v.bytes, format).unwrap())
-    }
-
-    /// A variant's size from its header (the only way for AVIF ones).
-    fn header_size(v: &Variant) -> (u32, u32) {
-        let s = crate::archive::size::read_size(&v.bytes[..], 0, v.bytes.len() as u64).unwrap();
-        (s.width, s.height)
-    }
-
-    #[test]
-    fn widths_below_the_page_only() {
-        assert_eq!(widths_for(720).count(), 0);
-        assert_eq!(widths_for(721).collect::<Vec<_>>(), [THUMB, 720]);
-        assert_eq!(widths_for(1440).collect::<Vec<_>>(), [THUMB, 720, 1080]);
-        assert_eq!(
-            widths_for(5000).collect::<Vec<_>>(),
-            [THUMB, 720, 1080, 1440]
-        );
+    /// A page's copies, as the worker makes them for a book's cover.
+    fn copies(bytes: &[u8], format: &str) -> Vec<crate::copies::Copy> {
+        crate::copies::make(
+            bytes,
+            format,
+            &Limits::default(),
+            crate::copies::Screen::Edge2560,
+            true,
+        )
+        .unwrap()
     }
 
     #[test]
@@ -1344,59 +529,37 @@ mod tests {
     }
 
     #[test]
-    fn a_colour_page_in_every_width_and_format() {
+    fn a_colour_page_decodes_in_colour() {
         let page = jpeg(1200, 1800, None, |x, y| {
             [(x % 256) as u8, (y % 256) as u8, 40]
         });
-        let vs = make(&page, &Limits::default()).unwrap();
-        let got: Vec<_> = vs.iter().map(|v| (v.width, v.height, v.format)).collect();
-        assert_eq!(
-            got,
-            [
-                (THUMB, 360, Format::Jpeg),
-                (THUMB, 360, Format::Webp),
-                (THUMB, 360, Format::Avif),
-                (720, 1080, Format::Jpeg),
-                (720, 1080, Format::Webp),
-                (720, 1080, Format::Avif),
-                (1080, 1620, Format::Jpeg),
-                (1080, 1620, Format::Webp),
-                (1080, 1620, Format::Avif),
-            ]
-        );
-        for v in &vs {
-            assert_eq!(header_size(v), (v.width, v.height), "{v:?}");
-            if let Some(img) = decoded(v) {
-                assert_eq!((img.width(), img.height()), (v.width, v.height));
-                assert!(img.color().has_color());
-            }
+        let p = decode(&page, &Limits::default()).unwrap();
+        assert_eq!((p.width, p.height, p.gray), (1200, 1800, false));
+        let cs = copies(&page, "jpg");
+        assert!(!cs.is_empty());
+        for c in &cs {
+            assert_eq!(components_of_jpeg(&c.bytes), 3, "{c:?}");
+            let m = mean_rgb(&c.bytes);
+            assert!((m[2] - 40.0).abs() < 4.0, "{c:?}: {m:?}");
         }
-        assert_eq!(&vs[2].bytes[4..12], b"ftypavif");
-        assert_eq!(components_of_jpeg(first_jpeg(&vs)), 3);
     }
 
     #[test]
-    fn a_neutral_page_is_stored_gray_and_a_tinted_one_is_not() {
+    fn a_neutral_page_is_gray_and_a_tinted_one_is_not() {
         // Black ink on white with a little scanner noise between channels.
         let ink = jpeg(1600, 2400, None, |x, y| {
             let v = if (x / 40 + y / 40) % 2 == 0 { 20 } else { 235 };
             [v, v + 3, v.saturating_sub(2)]
         });
-        let vs = make(&ink, &Limits::default()).unwrap();
-        assert_eq!(components_of_jpeg(first_jpeg(&vs)), 1);
-        assert!(
-            !image::load_from_memory(first_jpeg(&vs))
-                .unwrap()
-                .color()
-                .has_color()
-        );
+        assert!(decode(&ink, &Limits::default()).unwrap().gray);
+        assert_eq!(components_of_jpeg(&copies(&ink, "jpg")[0].bytes), 1);
 
         let sepia = jpeg(1600, 2400, None, |x, _| {
             let v = (x % 200) as u8 + 40;
             [v, v.saturating_sub(20), v.saturating_sub(45)]
         });
-        let vs = make(&sepia, &Limits::default()).unwrap();
-        assert_eq!(components_of_jpeg(first_jpeg(&vs)), 3);
+        assert!(!decode(&sepia, &Limits::default()).unwrap().gray);
+        assert_eq!(components_of_jpeg(&copies(&sepia, "jpg")[0].bytes), 3);
     }
 
     #[test]
@@ -1408,52 +571,24 @@ mod tests {
             Some(6),
             |x, _| if x < 750 { [0; 3] } else { [255; 3] },
         );
-        let vs = make(&page, &Limits::default()).unwrap();
-        assert_eq!(
-            (vs[3].width, vs[3].height, vs[3].format),
-            (720, 1080, Format::Jpeg)
-        );
+        let p = decode(&page, &Limits::default()).unwrap();
+        assert_eq!((p.width, p.height), (1000, 1500));
         // The stored left half (black) is now the top.
-        let img = decoded(&vs[3]).unwrap().into_luma8();
-        assert!(img.get_pixel(360, 100).0[0] < 50);
-        assert!(img.get_pixel(360, 980).0[0] > 200);
+        assert!(p.data[(100 * 1000 + 500) as usize] < 50);
+        assert!(p.data[(1400 * 1000 + 500) as usize] > 200);
     }
 
     #[test]
     fn gray_pngs_and_transparency() {
         let png = koma_fixtures::png::page(900, 1300, 3);
-        let vs = make(&png, &Limits::default()).unwrap();
-        assert_eq!(vs.len(), 6);
-        assert_eq!(components_of_jpeg(first_jpeg(&vs)), 1);
+        let p = decode(&png, &Limits::default()).unwrap();
+        assert!(p.gray);
+        assert_eq!(p.data.len(), 900 * 1300);
 
         // Fully transparent becomes white.
         assert_eq!(over_white(0, 0), 255);
         assert_eq!(over_white(0, 255), 0);
         assert_eq!(over_white(100, 128), 177);
-    }
-
-    #[test]
-    fn a_variant_bigger_than_the_page_is_dropped() {
-        // A page saved at a low quality: a 720 JPEG of it at quality 82
-        // takes more bytes than the whole page.
-        let texture = |x: u32, y: u32| {
-            let v = ((x * 7 + y * 13) ^ (x * y)) as u8;
-            [v, v / 2 + 60, 255 - v]
-        };
-        let page = jpeg_q(20, 1000, 1500, None, texture);
-        let vs = make(&page, &Limits::default()).unwrap();
-        assert!(vs.iter().all(|v| v.bytes.len() < page.len()), "{vs:?}");
-        assert!(
-            vs.iter()
-                .all(|v| v.format != Format::Jpeg || v.width == THUMB),
-            "{vs:?}"
-        );
-    }
-
-    #[test]
-    fn small_pages_have_none() {
-        let png = koma_fixtures::png::page(60, 90, 1);
-        assert!(make(&png, &Limits::default()).unwrap().is_empty());
     }
 
     #[test]
@@ -1464,34 +599,34 @@ mod tests {
             ..Limits::default()
         };
         assert_eq!(
-            make(&page, &tight).unwrap_err(),
-            Error::Limit("too many pixels")
+            decode(&page, &tight).err(),
+            Some(Error::Limit("too many pixels"))
         );
         let tiny_alloc = Limits {
             max_alloc: 1024,
             ..Limits::default()
         };
-        assert!(matches!(make(&page, &tiny_alloc), Err(Error::Limit(_))));
+        assert!(matches!(decode(&page, &tiny_alloc), Err(Error::Limit(_))));
 
         assert!(matches!(
-            make(b"not an image", &Limits::default()),
+            decode(b"not an image", &Limits::default()),
             Err(Error::Unsupported(_))
         ));
         // A cut JPEG decodes with its missing rows filled, as browsers show it;
         // a cut PNG does not.
         let png = koma_fixtures::png::page(900, 1300, 3);
         assert!(matches!(
-            make(&png[..png.len() / 3], &Limits::default()),
+            decode(&png[..png.len() / 3], &Limits::default()),
             Err(Error::Decode(_))
         ));
         let mut avif = b"\0\0\0\x1cftypavif".to_vec();
         avif.resize(64, 0);
         assert!(matches!(
-            make(&avif, &Limits::default()),
+            decode(&avif, &Limits::default()),
             Err(Error::Decode(_))
         ));
         assert!(matches!(
-            make(&[0xff, 0x0a, 0, 0], &Limits::default()),
+            decode(&[0xff, 0x0a, 0, 0], &Limits::default()),
             Err(Error::Decode(_))
         ));
     }
@@ -1521,23 +656,25 @@ mod tests {
     }
 
     #[test]
-    fn jxl_pages_get_variants() {
+    fn jxl_pages_are_decoded_and_get_a_screen_copy() {
         let page = jxl(1000, 1500, false, |x, y| {
             [(x % 256) as u8, (y % 256) as u8, 40]
         });
         assert!(is_jxl(&page), "a made-up JPEG XL page");
-        let vs = make(&page, &Limits::default()).unwrap();
-        let got: Vec<_> = vs.iter().map(|v| (v.width, v.height)).collect();
-        for want in [(THUMB, 360), (720, 1080)] {
-            assert!(got.contains(&want), "{want:?} not in {got:?}");
-        }
-        // Lossless: the very pixels, then each copy close to them.
+        // Lossless: the very pixels.
         let p = decode(&page, &Limits::default()).unwrap();
         assert_eq!((p.width, p.height, p.gray), (1000, 1500, false));
         assert_eq!(&p.data[..6], &[0, 0, 40, 1, 0, 40]);
-        for v in &vs {
-            let m = mean_rgb(&v.bytes);
-            assert!((m[2] - 40.0).abs() < 4.0, "{v:?}: {m:?}");
+        // Browsers cannot show it: a screen copy at its own size.
+        let cs = copies(&page, "jxl");
+        let screen = cs
+            .iter()
+            .find(|c| c.kind == crate::copies::Kind::Screen)
+            .expect("a screen copy");
+        assert_eq!((screen.width, screen.height), (1000, 1500));
+        for c in &cs {
+            let m = mean_rgb(&c.bytes);
+            assert!((m[2] - 40.0).abs() < 4.0, "{c:?}: {m:?}");
         }
         // Gray stays gray.
         let gray = jxl(200, 300, true, |x, _| [(x % 256) as u8; 3]);
@@ -1571,8 +708,8 @@ mod tests {
     }
 
     #[test]
-    fn avif_pages_get_variants() {
-        let page = avif(1000, 1500, ravif::BitDepth::Eight, |x, y| {
+    fn avif_pages_are_decoded() {
+        let page = avif(1000, 1500, 8, |x, y| {
             [(x % 256) as u8, (y % 256) as u8, 40, 255]
         });
         assert_eq!(
@@ -1580,20 +717,17 @@ mod tests {
             ImageFormat::Avif,
             "a made-up AVIF page"
         );
-        let vs = make(&page, &Limits::default()).unwrap();
-        let got: Vec<_> = vs.iter().map(|v| (v.width, v.height)).collect();
-        for want in [(THUMB, 360), (720, 1080)] {
-            assert!(got.contains(&want), "{want:?} not in {got:?}");
-        }
-        // The same picture as the page, in each format.
+        // The same picture as the page, in each copy.
         let page_mean = mean_rgb(&page);
         assert!((page_mean[2] - 40.0).abs() < 4.0, "{page_mean:?}");
-        for v in &vs {
-            let m = mean_rgb(&v.bytes);
-            for c in 0..3 {
+        let cs = copies(&page, "avif");
+        assert!(!cs.is_empty());
+        for c in &cs {
+            let m = mean_rgb(&c.bytes);
+            for i in 0..3 {
                 assert!(
-                    (m[c] - page_mean[c]).abs() < 4.0,
-                    "{v:?}: {m:?} != {page_mean:?}"
+                    (m[i] - page_mean[i]).abs() < 4.0,
+                    "{c:?}: {m:?} != {page_mean:?}"
                 );
             }
         }
@@ -1602,7 +736,7 @@ mod tests {
     #[test]
     fn avif_pages_in_ten_bits_gray_and_with_alpha() {
         // Ten bits a sample: decoded to sixteen, brought back to eight.
-        let ten = avif(200, 300, ravif::BitDepth::Ten, |_, _| [200, 60, 30, 255]);
+        let ten = avif(200, 300, 10, |_, _| [200, 60, 30, 255]);
         let p = decode(&ten, &Limits::default()).unwrap();
         assert!(!p.gray);
         let m = mean_rgb(&ten);
@@ -1610,7 +744,7 @@ mod tests {
             assert!((got - want).abs() < 4.0, "{m:?}");
         }
         // A gray page is gray.
-        let gray = avif(200, 300, ravif::BitDepth::Eight, |x, _| {
+        let gray = avif(200, 300, 8, |x, _| {
             let v = (x % 256) as u8;
             [v, v, v, 255]
         });
@@ -1618,14 +752,14 @@ mod tests {
         assert!(p.gray);
         assert_eq!(p.data.len(), 200 * 300);
         // Transparency on white, like paper.
-        let clear = avif(200, 300, ravif::BitDepth::Eight, |_, _| [0, 0, 0, 0]);
+        let clear = avif(200, 300, 8, |_, _| [0, 0, 0, 0]);
         let p = decode(&clear, &Limits::default()).unwrap();
         assert!(p.data.iter().all(|&v| v > 245), "not white");
     }
 
     #[test]
     fn avif_limits_come_before_decoding() {
-        let page = avif(1000, 1000, ravif::BitDepth::Eight, |_, _| [9, 9, 9, 255]);
+        let page = avif(1000, 1000, 8, |_, _| [9, 9, 9, 255]);
         let tight = Limits {
             max_pixels: 999_999,
             ..Limits::default()
@@ -1647,65 +781,5 @@ mod tests {
             decode(&page[..page.len() / 2], &Limits::default()),
             Err(Error::Decode(_))
         ));
-    }
-
-    #[test]
-    fn very_long_strips_keep_no_webp() {
-        // 721 wide, 16,500 tall at 720: past WebP's 16,383.
-        let strip = koma_fixtures::png::gray(721, 16_523, |_, y| (y % 256) as u8);
-        let vs = make(&strip, &Limits::default()).unwrap();
-        let got: Vec<_> = vs.iter().map(|v| (v.width, v.height, v.format)).collect();
-        assert_eq!(
-            got,
-            [
-                (THUMB, 5500, Format::Jpeg),
-                (THUMB, 5500, Format::Webp),
-                (THUMB, 5500, Format::Avif),
-                (720, 16_500, Format::Jpeg),
-                (720, 16_500, Format::Avif)
-            ]
-        );
-    }
-
-    #[test]
-    fn a_thumbnail_from_the_720_copy() {
-        let page = jpeg(1200, 1800, None, |x, y| {
-            [(x % 256) as u8, (y % 256) as u8, 40]
-        });
-        let vs = make(&page, &Limits::default()).unwrap();
-        let from = vs
-            .iter()
-            .find(|v| v.width == 720 && v.format == Format::Webp)
-            .unwrap();
-        let thumbs = thumb_from(&from.bytes, &Limits::default()).unwrap();
-        let got: Vec<_> = thumbs
-            .iter()
-            .map(|v| (v.width, v.height, v.format))
-            .collect();
-        assert_eq!(
-            got,
-            [(THUMB, 360, Format::Jpeg), (THUMB, 360, Format::Webp)]
-        );
-        // And it is the same picture, in every format `image` decodes: the
-        // 720 JPEG too (those of version 1 it misread, see `add_thumb`).
-        let jpeg_720 = vs
-            .iter()
-            .find(|v| v.width == 720 && v.format == Format::Jpeg)
-            .unwrap();
-        let page_mean = mean_rgb(&page);
-        for t in [
-            &jpeg_720.bytes,
-            &from.bytes,
-            &thumbs[0].bytes,
-            &thumbs[1].bytes,
-        ] {
-            let m = mean_rgb(t);
-            for c in 0..3 {
-                assert!((m[c] - page_mean[c]).abs() < 4.0, "{m:?} != {page_mean:?}");
-            }
-        }
-        // Nothing to make from a picture no wider than a thumbnail.
-        let small = jpeg(200, 300, None, |_, _| [9; 3]);
-        assert!(thumb_from(&small, &Limits::default()).unwrap().is_empty());
     }
 }

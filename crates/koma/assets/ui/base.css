@@ -30,6 +30,10 @@ svg {
   display: block;
 }
 
+/* A <picture> only to offer an AVIF (crate::ui::library::avif_source):
+   laid out as its <img> alone. */
+picture.av { display: contents; }
+
 button,
 input,
 select,

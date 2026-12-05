@@ -396,3 +396,12 @@ if (view) {
   place();
   ask();
 }
+// Pages that need more memory than there is: accepting it is asked only
+// for Default, the preset that needs it.
+const heavy = document.querySelector('[data-heavy]');
+if (heavy) {
+  const form = heavy.form;
+  const look = () => { heavy.disabled = form.elements.preset.value !== 'default'; };
+  form.addEventListener('change', look);
+  look();
+}

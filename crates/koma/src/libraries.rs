@@ -154,22 +154,19 @@ pub struct Settings {
     pub kind: Kind,
     pub direction: Direction,
     pub colour: (&'static str, &'static str),
-    /// The widths of page variants made for it (bits of
-    /// [`crate::variants::width_bit`]).
-    pub widths: u8,
+    /// Its screen copy setting (crate::copies).
+    pub screen: crate::copies::Screen,
     /// The account it belongs to, by id; `None`: shared.
     pub owner: Option<i64>,
 }
 
-/// The choices of variant widths in the settings, as `(bits, label)`:
-/// fewer widths, less disk; the reader then takes the next larger copy, or
-/// the page itself.
-pub const WIDTH_CHOICES: [(u8, &str); 5] = [
-    (7, "720 · 1080 · 1440"),
-    (5, "720 · 1440"),
-    (3, "720 · 1080"),
-    (1, "720"),
-    (0, "none"),
+/// The choices of screen copy in the settings, as `(setting, label)`.
+pub const SCREEN_CHOICES: [(crate::copies::Screen, &str); 2] = [
+    (crate::copies::Screen::Edge2560, "2560, for pages over 3000"),
+    (
+        crate::copies::Screen::Edge3200,
+        "3200, for pages over 3700 (4K screens)",
+    ),
 ];
 
 /// The name of the default library, for series not in a library folder.
@@ -184,8 +181,8 @@ pub struct Library {
     pub direction: Direction,
     /// `(name, CSS colour)` from [`COLOURS`].
     pub colour: (&'static str, &'static str),
-    /// Variant widths, as in [`Settings::widths`].
-    pub widths: u8,
+    /// Its screen copy setting, as in [`Settings::screen`].
+    pub screen: crate::copies::Screen,
     /// The account it belongs to, by id; `None`: shared.
     pub owner: Option<i64>,
     /// Series with a present book.
@@ -219,7 +216,7 @@ impl Library {
             kind,
             direction,
             colour: COLOURS[index % COLOURS.len()],
-            widths: crate::variants::ALL_WIDTHS,
+            screen: crate::copies::Screen::default(),
             owner: unrowed_owner(folder),
             series,
         }
@@ -232,7 +229,7 @@ impl Library {
             self.kind = s.kind;
             self.direction = s.direction;
             self.colour = s.colour;
-            self.widths = s.widths;
+            self.screen = s.screen;
             self.owner = s.owner;
         }
         self
@@ -499,7 +496,7 @@ mod tests {
             kind: l.kind,
             direction: l.direction,
             colour: l.colour,
-            widths: l.widths,
+            screen: l.screen,
             owner: Some(3),
         };
         let l = l.with(Some(&mine));
@@ -516,7 +513,7 @@ mod tests {
             kind: Kind::Comics,
             direction: Direction::LeftToRight,
             colour: colour("rose").unwrap(),
-            widths: 5,
+            screen: crate::copies::Screen::Edge3200,
             owner: None,
         };
         let all = Library::all(vec![("manga".into(), 1), ("webtoons".into(), 2)], &[s]);
@@ -526,8 +523,11 @@ mod tests {
             ("Webtoon", Kind::Comics, "rose")
         );
         assert_eq!(
-            (all[0].widths, all[1].widths),
-            (crate::variants::ALL_WIDTHS, 5)
+            (all[0].screen, all[1].screen),
+            (
+                crate::copies::Screen::Edge2560,
+                crate::copies::Screen::Edge3200
+            )
         );
     }
 

@@ -118,6 +118,9 @@ fn every_page_is_found_again_byte_for_byte() {
         ScanReport {
             indexed: 8,
             folders_read: 4,
+            // Every page content is looked at for copies (these are too
+            // small to get any).
+            variant_pages: 36,
             ..ScanReport::default()
         }
     );
@@ -226,6 +229,7 @@ fn rescans_skip_unchanged_books_and_follow_changes() {
             removed: 1,
             folders_read: 1,
             folders_skipped: 3,
+            variant_pages: 1,
             ..ScanReport::default()
         }
     );

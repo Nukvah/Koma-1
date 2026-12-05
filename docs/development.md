@@ -7,7 +7,8 @@
 | `crates/koma` | The `koma` binary and its library: CLI, server, archives, catalogue, scan |
 | `crates/koma-fixtures` | Made-up test material: PNG pages, zip and 7z writers, a test library |
 | `crates/koma-jpegli` | JPEG encoding: one safe function over jpegli (C++, built with CMake), no `unsafe` of its own |
-| `crates/koma-webp` | WebP encoding, lossy (page copies) and lossless (the Lossless preset): safe functions over libwebp, the only crate allowed `unsafe` |
+| `crates/koma-avif` | AVIF encoding (the converter's Default preset): one safe function over libavif 1.4 and libaom 3.15 (C, built with CMake and nasm; libaom's build also runs Perl, so `perl` must be installed); with koma-webp, the only crates allowed `unsafe` |
+| `crates/koma-webp` | WebP encoding, lossless (the converter's Lossless preset): safe functions over libwebp; with koma-avif, the only crates allowed `unsafe` |
 | `fuzz` | Fuzz targets for every parser of hostile input (nightly, own lock file) |
 | `xtask` | Project tasks: `cargo xtask budgets`, `cargo xtask fixtures`; the browser checks in `xtask/speed` |
 | `budgets.toml` | The budgets: image, memory, latency, worker, and the UI's speed |
@@ -189,7 +190,7 @@ folder, with the extension only breaking ties.
 
 Every parser of hostile input has a fuzz target in `fuzz/` (cargo-fuzz,
 nightly): `zip_index`, `sevenz`, `page_size`, `video_header`, `metadata`, `names`,
-`variants` (decoding, resizing and encoding a page), `epub` (the
+`variants` (decoding, resizing and encoding a page's copies), `epub` (the
 package, the contents, and the chapter cleaner, whose output must keep to
 its allowlist of tags and attributes) and `webauthn` (what a browser sends
 to add or use a passkey: client data, CBOR, COSE keys, DER signatures). The
@@ -221,58 +222,63 @@ gives no size (NULL); the reader falls back to a default shape. A page wider
 than 1.2 times its height is a spread (`Size::is_spread`); one at least three
 times as tall as wide is a tall strip, as in webtoons (`Size::is_tall_strip`).
 
-## Page variants
+## Page copies
 
-The worker makes smaller copies of every page once, after indexing, so that
-serving never resizes or transcodes (`koma::variants`):
+Originals first: the reader, the grids and downloads show a page as it is.
+The worker makes a copy only where the original is too heavy to show, or
+cannot be shown (`koma::copies`; the plan and the measurements are in
+[prototype/page-copies-plan.md](prototype/page-copies-plan.md)):
 
-- Widths 720, 1080 and 1440, only those narrower than the page: the original
-  is always served as it is, and a page no wider than 720 has none. Each width
-  in JPEG (quality 85, progressive, through `koma-jpegli`: jpegli from libjxl
-  0.10.2, C++ built with CMake, so building needs `cmake` and a C++
-  compiler), WebP (quality 80,
-  through `koma-webp`: libwebp 1.6 built from its vendored C source) and AVIF
-  (quality 70, speed 10, through `ravif` on rav1e, pure Rust; the image is
-  built with rav1e's assembly, feature `asm`, which needs `nasm` on x86_64).
-  WebP stops at 16,383 pixels, so a very long strip's
-  720 variant may have no WebP. A variant that comes out no smaller than the
-  original is dropped: clean line art saved as PNG is often smaller than any
-  lossy copy of it, and the original serves instead.
-- A page that gets those also gets a 240-wide thumbnail, for the reader's
-  thumbnails and scrubber preview: a few KB where a photo's 720 copy is a
-  hundred. Pages made before thumbnails existed get theirs from their 720
-  WebP on the worker's next pass, not by decoding the original again. (Not
-  from the 720 JPEG: the JPEGs of variants version 1, from `jpeg-encoder`,
-  had one scan per component, which browsers read but `image`'s decoder
-  misreads in colour. Version 2 makes every page again, thumbnail included.)
-- On made-up scan-like pages (1600 x 2400, JPEG at quality 90, 1.7 MB each)
-  the WebP variants were 7% (720), 23% (1080) and 51% (1440) of the page's
-  size, and all six variants together about 1.7 times the originals' space.
-  On the 2-CPU, 1 GB budget container: about 0.9 s a page, at most 35 MiB of
-  memory, back to 3.4 MiB idle.
-- AVIF speed: on a made-up line-art page 1440 wide, one thread, speed 10
-  took 0.8 s and speed 6 4.1 s, for a file 13% bigger (318 KB) that is
-  still smaller than the WebP one (384 KB). Variants are made for every page, so speed 10;
-  the optimize presets (converting books) use speed 6.
-- `variant_pages.formats` records which formats a page's variants were
-  tried in (bits: 1 JPEG, 2 WebP, 4 AVIF). Pages made before AVIF get their
-  AVIF variants on the worker's next pass, from the original, at the widths
-  they already have; their JPEG and WebP ones stay as they are, at the same
-  URLs.
-- Widths are a library setting (Settings, “page copies”: 720 · 1080 · 1440,
-  720 · 1440, 720 · 1080, 720, or none), stored as bits (1: 720, 2: 1080,
-  4: 1440; `variants::width_bit`) in `libraries.widths`. The
-  thumbnail is always made. A page in books of several libraries is made
-  for every width any of them keeps. `variant_pages.widths` records what a
-  page was made for; once the queue is empty, books with pages made for
-  other widths than wanted get a variants job: copies no longer wanted are
-  removed (rows, then blobs), new ones made from the page itself, the others
-  kept as they are. While no library's setting was ever changed this check
-  costs two lookups.
-- The reader offers AVIF, then WebP, then JPEG through `<picture>`. Covers
-  stay WebP and JPEG: at 240 wide AVIF saves little. Its
-  script turns pages with the format the browser chose for the first page:
-  AVIF if it took AVIF, else WebP where the browser can, else JPEG.
+| Copy | Made for | Size | AVIF (libaom) | jpegli quality (distance) |
+|---|---|---|---|---|
+| cover | a present book's cover page | fills 600 x 900 | quality 91, speed 6, 10-bit, tune IQ | 90 (1.0), for browsers without AVIF |
+| thumbnail | every page | fills 240 x 360 | quality 85, speed 6, 10-bit, tune IQ | 90 (1.0), for browsers without AVIF |
+| screen | a page whose long edge is over the library's threshold, or that browsers cannot show (JPEG XL, BMP) | the library's edge, long side | none | 96 (0.46) |
+
+- Covers and thumbnails (copies version 2) are AVIF through `koma-avif`, at
+  the owner's settings (`copies::COVER_AVIF`, `THUMB_AVIF`), each with a
+  JPEG next to it: pages offer both in a `<picture>` (`<source
+  type="image/avif">`, then the `<img>`), and the reader's script asks for
+  the AVIF once a 1x1 one has decoded. They are kept whatever their bytes
+  (copies version 3): a page already small on disk, a WebP or AVIF, could
+  have an AVIF cover bigger than itself, and grids then decoded whole
+  pages (a 2880 x 2161 WebP is six times a cover's pixels). Both are speed 6: on one core of
+  the dev container (made-up pages with heavy grain) a thumbnail takes
+  0.08 s and a 635 x 900 cover about 0.3 s, against 4.4 s and 11 to 21 s
+  at speed 1, which the owner first asked for (thumbnails then at quality
+  80: 40 KB, where 85 at speed 6 makes 37 KB). Making every
+  page again for version 2 takes the worker a while; meanwhile each page
+  keeps serving its version 1 JPEGs (the catalogue and the reader carry
+  the version each page was made with), and the sweep keeps them.
+
+- JPEGs go through `koma-jpegli` (jpegli from libjxl 0.10.2, C++
+  built with CMake, so building needs `cmake` and a C++ compiler), 4:4:4,
+  progressive. The crate takes a whole quality and turns it into jpegli's
+  distance, `0.1 + (100 - quality) * 0.09`.
+- "Fills" (`copies::wanted`): brought down until both sides are at least
+  the box's, as cards crop to 2:3 (`object-fit: cover`); a landscape
+  photo's cover is 1350 x 900. A page that already does not fill the box
+  gets none, and the original serves.
+- A strip (long edge at least 3 times the short one: webtoons, panoramas)
+  is measured by its short edge for the screen copy.
+- Every copy is made from the original, decoded once. A screen copy no
+  smaller than the original is dropped (clean line art saved as PNG often
+  beats any lossy copy), unless browsers cannot show the original; covers
+  and thumbnails are always kept. A page known from
+  its size to need none is not read at all; it is still recorded as done.
+- Screen copies are a library setting (Settings, "Screen copies of large
+  pages"; `libraries.screen`, `copies::Screen`): 2560 for pages over 3000
+  (the default), or 3200 for pages over 3700 (4K screens). A page in books
+  of several libraries is made for the largest any of them asks for.
+  `copy_pages.screen` records what a page was made for; once the queue is
+  empty, books with pages made for another edge get a copies job. A page
+  whose screen copy would be the same is not decoded again, only marked
+  (`set_copies_screen`); otherwise its copies are made again, the files of
+  those no longer wanted removed (`remove_replaced`), its cover and
+  thumbnail written over with the same bytes. While no library's setting
+  differs from the default this check costs two lookups.
+- A page that becomes a book's cover (a new cover page chosen, a book
+  added) is made again with its cover copy.
 - Pages are decoded in Rust (`image`: JPEG, PNG, WebP, GIF's first frame,
   BMP; `avif-decode` on rav1d, a Rust port of dav1d: AVIF, 8 to 12 bits,
   gray, alpha) and resized with Lanczos3 (`fast_image_resize`). An AVIF
@@ -282,53 +288,84 @@ serving never resizes or transcodes (`koma::variants`):
   needed to build at all there. JPEG XL pages (M11) are decoded with
   `jxl-oxide` (pure Rust): their size from the header first, every
   allocation counted against the decoder's memory limit, a panic the page's
-  error; CMYK ones are left out. Most browsers cannot show JPEG XL, so once
-  a JPEG XL page has copies the reader leaves the page itself out of its
-  sources and shows its largest copy instead (`PageImage::url`, `itself` in
-  `reader.js`); the book converter offers to make such pages AVIF.
-- Page copies that failed are tried again after 1, 2, 4 and 8 days
-  (`variant_failures`, catalogue schema 24), or at once from Jobs' "Try
-  failed pages again"; Jobs shows how many are made, waiting and failed.
-- The book converter (M9 wave 3, `convert.rs`) is described in
-  [prototype/m9-progress.md](prototype/m9-progress.md#the-converter-as-built);
-  its bits per pixel and preview, and the Storage page (wave 4, `preview.rs`,
-  `storage.rs`, catalogue schemas 25 and 28) in
-  [Estimates and storage as built](prototype/m9-progress.md#estimates-and-storage-as-built).
-- Catalogue schema 23 forgets the AVIF pages the worker had given up on
-  (`variant_pages.error` "no variants for AVIF pages") and the covers left
-  without a colour, so the next pass makes them; pages done under other
-  formats are not redone (no new `variants::VERSION`).
-- EXIF orientation is applied, so variants have none; transparency is
+  error; CMYK ones are left out. Most browsers cannot show JPEG XL, so such
+  a page always gets a screen copy, and the reader shows it in the page's
+  place (`PageImage::url`, `itself` in `reader.js`); the book converter
+  offers to make such pages AVIF.
+- EXIF orientation is applied, so copies have none; transparency is
   flattened onto white. A page whose every pixel has its channels within 8 of
   each other is neutral gray and is encoded as 8-bit gray; a tinted page
   (sepia, yellowed paper) keeps its colour.
 - Limits before decoding: 64 million pixels and 512 MiB for the decoder.
   A page over them, or one that can't be decoded, is logged and kept
-  without variants (`variant_pages.error`).
-- Variants belong to page content, not to books: `variants` and
-  `variant_pages` are keyed by the page's hash, so a page in two books, or a
-  book moved, is not redone. Their bytes are blobs next to the page,
-  `<data>/blobs/ab/<hash>.<width>.v<version>.<format>`. Variants of a page
-  that leaves the library are removed when the worker frees unused blobs
-  (or by `koma scrub`).
+  without copies (`copy_pages.error`).
+- Page copies that failed are tried again after 1, 2, 4 and 8 days
+  (`variant_failures`), or at once from Jobs' "Try failed pages again";
+  Jobs shows how many are made, waiting and failed.
+- Copies belong to page content, not to books: `copies` and `copy_pages`
+  (catalogue schema 27; 28 adds `old_copies.length`) are keyed by the page's hash, so a page in two
+  books, or a book moved, is not redone. Their bytes are blobs next to the
+  page, `<data>/blobs/ab/<hash>.<kind>.<width>.c<version>.<format>`, served
+  at `/p/<hash>.<kind>.<width>.c<version>.<format>` (`copies::url`; the
+  formats of each kind and version in `copies::formats`); a copy's length
+  is that of all its files. Copies of a
+  page that leaves the library are removed when the worker frees unused
+  blobs (or by `koma scrub`).
 - Once the job queue is empty, every present book with a page lacking
-  variants gets a `variants` job. Index jobs always go first, so a new book is
-  readable before its variants exist. A job records each page as soon as it
-  is made, so a stop (checked before each page is started; those under way
-  are finished, and the job goes back in the queue without counting the
-  attempt) or a kill redoes at most the pages that were under way. If the
-  worker dies on the same page three times, that page alone is given up. The test `tests/variants.rs` kills `koma worker` with
-  SIGKILL mid-book and checks that a restart finishes, redoing nothing else.
-- `variants::VERSION` names the settings (widths, formats, qualities) and is
-  part of every variant's file name and URL. Raising it makes the worker redo
-  every page under the new settings, at new URLs: copies already cached for
-  a year under the old URLs are never wrong, only old. A page's files of an
-  older version are removed when it is made again. Version 2: JPEG through
-  jpegli.
-- Pages in parallel (DIRECTION.md, "Use the whole machine"): `variants::run_job` makes
+  copies gets a copies job (kind `variants` in `jobs`). Index jobs always go
+  first, so a new book is readable before its copies exist. A job records
+  each page as soon as it is made, so a stop (checked before each page is
+  started; those under way are finished, and the job goes back in the queue
+  without counting the attempt) or a kill redoes at most the pages that
+  were under way. If the worker dies on the same page three times, that
+  page alone is given up. The test `tests/copies.rs` kills `koma worker`
+  with SIGKILL mid-book and checks that a restart finishes, redoing nothing
+  else.
+- `copies::VERSION` names the settings (sizes, qualities) and is part of
+  every copy's file name and URL. Raising it makes the worker redo every
+  page, at new URLs: copies cached for a year under the old URLs are never
+  wrong, only old. A page's files of an older version are removed when it
+  is made again, and by the sweep.
+- The chain before schema 27 (`variants`, M5 and M9: 720, 1080 and 1440
+  wide, in JPEG, WebP and AVIF) is gone. The upgrade lists its copies in
+  `old_copies` (with their lengths from schema 28); until a book's cover
+  page has its new copies, its card shows the old 720 JPEG
+  (`Catalog::book_cover`), served at its old URL while listed. Once the
+  queue is empty, the worker removes the old copies of every page made
+  with this version without an error (`copies::remove_old`): 2,000 at a
+  time, rows first (no longer served), then files, logging what it freed.
+  A page whose copies failed keeps its old ones. Storage shows "Old page
+  copies" until none is left.
+- The sweep (`BlobStore::sweep`, at the worker's start, after an erase,
+  and in `koma scrub`) keeps a page copy only if its page is in a book and
+  it is of this version, or of the older one the page still serves, and an old-style one only while its page still
+  has old copies listed: files left by a kill, or by an older Koma-1, go.
+- The book converter's Default preset encodes AVIF with libaom
+  (`koma-avif`: quality 70, speed 6, as `avifenc -q 70 -s 6`, the values it
+  was chosen on, 10-bit and tuned for image quality as the owner asked
+  (`convert::AVIF_OPTIONS`); one thread and one tile, so the bytes do not
+  depend on the machine): colour pages in YUV 4:4:4, gray ones in 4:0:0. It used rav1e
+  (through `ravif`) before, whose speeds do not trade quality for time as
+  libaom's do; catalogue schema 29 forgets the estimate samples made with
+  it, and 30 those made at 8 bits before tune IQ. At 10 bits libaom takes
+  about 38 bytes a pixel (a 50 MP photo: 1.9 GB at its peak, 24 s on one
+  core of the dev container; 8 bits took 1.4 GB and 18 s), so the
+  converter counts 40 a pixel when it runs pages side by side; a page that needs more runs
+  alone. No page is left out for memory: when a book has pages whose encode
+  would take more than all the memory the process may use, ✨Optimize Pages
+  warns of it (how many, the largest, what it needs and what there is) and
+  Default goes only once "Optimize them anyway" is ticked, which the server
+  checks too; otherwise the page is shown again with the warning marked.
+- The book converter (M9 wave 3, `convert.rs`; "✨Optimize Pages" in the
+  UI since the page copies rework, its URLs still `/convert`) is described in
+  [prototype/m9-progress.md](prototype/m9-progress.md#the-converter-as-built);
+  its bits per pixel and preview, and the Storage page (wave 4, `preview.rs`,
+  `storage.rs`, catalogue schemas 25 and 31) in
+  [Estimates and storage as built](prototype/m9-progress.md#estimates-and-storage-as-built).
+- Pages in parallel (DIRECTION.md, "Use the whole machine"): `copies::run_job` makes
   `--concurrency` pages at once (by default one per CPU the process may
   use), as many as fit in half its memory, counting twice a page's decoded
-  pixels each. Each page is made on one thread, AVIF in one tile, so the
+  pixels each. Each page is made on one thread, so the
   bytes are the same whatever the number (`tests/parallel.rs`). Only the
   job's thread writes the catalogue; the others read pages and write blobs.
   A job the worker died on runs one page at a time, so the page that kills
@@ -367,7 +404,7 @@ parameter into an ORDER BY or a join is planned again at every call.
   and a photo folder's images are their pages' blobs (`pages.offset` NULL,
   `pages.file` kept as the image's name). Each is a hard link to the
   library's file, so it takes no more space (a copy where a link fails).
-  Pages, downloads and variants are read from there; a book stored before
+  Pages, downloads and page copies are read from there; a book stored before
   this (catalogue schema 17) gets its blobs at the next scan
   (`scan::store_missing_blobs`), and is read from the library meanwhile.
   `tests/read.rs` reads the made-up library front to back with the
@@ -412,7 +449,7 @@ parameter into an ORDER BY or a join is planned again at every call.
   on are upgraded in place.
 - The catalogue's schema version is in `PRAGMA user_version`. From 7 on, an
   older version is upgraded in place, one step at a time, since remaking page
-  variants is costly; before 7 it is dropped and rebuilt by the next scan.
+  copies is costly; before 7 it is dropped and rebuilt by the next scan.
 
 Order is natural everywhere: SQL uses the `natsort` collation, which is
 `koma::natsort::compare_paths`.
@@ -488,11 +525,11 @@ where natural order would read them otherwise (a `cover` first), so every
 reader shows Koma-1's order. No times are written: the same folder always
 packs to the same bytes. `blobs::free_unused` then frees the loose images:
 a page's own blob is kept only while it is read from the blob store, its
-variants while any book has the page. Undoing an add checks the book by id,
+copies while any book has the page. Undoing an add checks the book by id,
 so an import is undone after its folders were packed.
 
 Schema 7 is upgraded in place to 8 (one generated column and its index), so
-the catalogue and its page variants are kept; older versions are rebuilt by
+the catalogue and its page copies are kept; older versions are rebuilt by
 the next scan, as before.
 
 ## Downloads
@@ -559,15 +596,16 @@ is not restored: the worker would have to write accounts.db.
 with the top bar (back, the book, the page number, thumbnails, settings,
 fullscreen) and the dock (previous and next, the scrubber, the time left,
 the keys) showing, the page laid out in the room between them; a turn hides
-them. The page is a `<picture>` whose AVIF and WebP `<source>`s and JPEG
-`srcset` list the page's variants and the page itself, with `sizes` set to
-the width a whole page takes, so the browser picks the smallest that is
-sharp. Without JavaScript it still reads: the tap thirds are links (in
+them. The page is an `<img>` of the page itself; a page with a screen copy
+(see Page copies) shows the copy, with a `srcset` of the copy and the page
+and `sizes` set to the width a whole page takes, so the browser loads the
+page itself only where the copy would not be sharp (a high-resolution
+screen, a zoom). Without JavaScript it still reads: the tap thirds are links (in
 right-to-left books the left third goes forward), previous and next are
 links, and the page number is a form to `GET /r/{book}?n=`, which sends to
 that page (clamped to the book). The reader is dark in every theme.
 
-The script loads the book's pages and their variants once from
+The script loads the book's pages and their copies once from
 `GET /b/{book}` (JSON) and turns pages in place, keeping the URL in step:
 arrows and `h`/`l` in the book's direction, space / `j` / `k` /
 PageDown / PageUp, tap thirds, swipes, and the mouse wheel where the page
@@ -575,8 +613,9 @@ fits the screen (one turn a gesture: events less than 300 ms apart are one;
 in the strip, zoomed or at fit width or height it scrolls); `m` or Enter
 shows the bars, Escape hides them, `g` goes to the page number, `o` opens
 the settings. A tap leaves no focus ring on its zone
-(keys do). Thumbnails and the scrubber preview use a page's smallest copy,
-or the page itself while no copy is made yet (lazy: only those in view
+(keys do). Thumbnails and the scrubber preview use a page's thumbnail, else
+its screen copy, else the page itself (no bigger than a thumbnail, or no
+copy made yet) (lazy: only those in view
 load). Back past the first page it goes to the series. The direction is the
 book's own (from its metadata), else its library's, and can be switched in
 the settings sheet for the series. That choice and the position are kept
@@ -597,8 +636,8 @@ reads a book as a strip when most of its pages are tall strips (at least
 three times as tall as wide), else one page at a time.
 
 Turns are instant because pages are made ahead. Each coming page is an image
-of its own with the page's `srcset` in one format (WebP where the browser
-takes it, else JPEG; with Save-Data, the 720 variant only), fetched at low
+of its own with the page's `srcset` (with Save-Data, its screen copy
+only), fetched at low
 priority and decoded (`img.decode()`) before it is needed; a turn swaps the
 decoded image in, at high priority if it is still loading. How far ahead
 follows the reading speed: enough pages for two seconds, from the last five
@@ -615,7 +654,7 @@ default), its **width** or its **height**. A page larger than the window
 scrolls, and a turn first scrolls by most of a screen (down for width;
 for height towards the reading direction) before it turns; a new page
 starts at its start (top; left, or right in right-to-left books), and going
-back, at its end. `sizes` follows the fit, so the variant picked is the one
+back, at its end. `sizes` follows the fit, so the picture picked is the one
 sharp at that size. The page's **background** (black, grey, white) is the
 sheet's last setting. **Zoom** (`z`) doubles the pages on
 screen, with `sizes` set to the new width so a sharper picture loads;
@@ -625,7 +664,7 @@ in, taps and swipes don't turn.
 
 The dock also has a **scrubber** (a range input, in the reading
 direction): while it moves, a preview of the page under it (its smallest
-picture: the 720 variant, else the page); let go, it turns there. **Thumbnails**
+picture: its thumbnail, else the page); let go, it turns there. **Thumbnails**
 (`t`, or the top bar) are a row of every page's smallest picture, loaded
 lazily as the row scrolls, the current one marked, the pages already read
 dimmed; a click turns there. The row grows the dock, so the page shrinks
@@ -660,7 +699,7 @@ text. `Book::text` (it has chapters) is what the server goes by, not the
 file's extension.
 
 The book's pictures (JPEG, PNG, GIF, WebP) are its **pages**, the cover
-first, so covers, page variants, `/p/` and downloads work as for any book.
+first, so covers, page copies, `/p/` and downloads work as for any book.
 Its **chapters** (the spine) are rewritten by `epub::clean` and stored in
 the blob store as `<hash>.html` (`chapters` table); `toc` holds the
 contents. A book's `page_count` is its number of chapters.
@@ -712,7 +751,7 @@ tokenizer, so any part of a word matches, in any case, and Japanese and
 Korean titles need no word splitter. One row per present series (its name,
 and its books' people, genres and tags, so a tag finds the series) and per
 present book (its title, else its file name). The worker rebuilds it in one
-transaction once indexing is done and before variants start, when the scan
+transaction once indexing is done and before page copies start, when the scan
 indexed, removed or moved a book, or when the index is empty (just upgraded).
 
 A query is words and `"quoted phrases"`, each maybe after `author:`, `tag:`
@@ -821,7 +860,7 @@ docs/prototype/design (select, move, jobs, trash, details).
   back keeping its id. Erasing forgets its rows, and then
   `blobs::free_unused` removes every blob whose hash no book (in the
   library or the trash) still has: originals, pages, chapters, and the
-  variants made from them (`BlobStore::sweep`, by the hash in the name).
+  copies made from them (`BlobStore::sweep`, by the hash in the name).
   It runs after an erase or an empty, after the keep time erases, and
   once when the worker starts. A blob two books share stays while either
   is kept, and is never mentioned to anyone (a duplicate is reported only
@@ -1012,10 +1051,19 @@ on, in chunks of `GRID_CHUNK` (60, whole rows at every width) appended by
 `assets/ui/library.js` (without the script, the chunks are `?page=` pages),
 or `?view=table`, a real `<table>` of `TABLE_PAGE` (50) rows a page with
 Previous and Next, each heading a link to `&sort=<column>` (`-<column>` the
-other way round, `aria-sort` says which). Each cover is the 720-wide variant
-of the first page of the series' first book (or the page its metadata
-names): WebP in a `<picture>` with JPEG to fall back on, or the page itself
-if it has no variants. Covers are looked up only for the cards on the page.
+other way round, `aria-sort` says which). Each cover is the cover copy
+(filling 600 x 900, see Page copies) of the first page of the series' first
+book (or the page its metadata names); else its screen copy, or the page
+itself if it needs none; until its copies are made after the upgrade to
+schema 27, the old 720 JPEG copy. Covers are looked up only for the cards on the page.
+Covers are neither lazy nor decoded asynchronously: the script appends a
+chunk three screens before its end, so its covers are in before they are
+in view, and the first `EAGER_COVERS` (18, about a screen) of each are
+fetched first. With `loading="lazy"` and `decoding="async"`, Chrome at
+times left a loaded cover unpainted until the pointer went over its card,
+which showed only its colour. Cards stay in the page once appended (the
+browser drops the pictures it no longer shows); a chunk that fails to load
+is asked for again.
 
 The shelf is paged in SQL: `series.collection` is a generated column
 (schema 10) and `series_shelf (library, collection, name)` and
@@ -1071,16 +1119,17 @@ once.
 | `GET /r/{book}?n=` | to page `n`, clamped (the page number typed without the script) |
 | `GET /r/{book}/end` | the end of a book: what is next |
 | `GET /e/{book}/{n}` | an EPUB's chapter `n` (1-based): see EPUB |
-| `GET /b/{book}` | the reader's JSON: the book's pages with their sizes and variants |
+| `GET /b/{book}` | the reader's JSON: the book's pages with their sizes, screen copy and thumbnail |
 | `GET /p/{hash}.{ext}` | a page's bytes, `Cache-Control: public, max-age=31536000, immutable`, `ETag` = hash |
-| `GET /p/{hash}.{width}.v{version}.{format}` | a page variant (`jpg` or `webp`; `variants::url`), cached the same way; 404 if that variant was not made, or not with this version |
+| `GET /p/{hash}.{kind}.{width}.c{version}.jpg` | a page copy (`cover`, `thumb` or `screen`; `copies::url`), cached the same way; 404 if that copy was not made, or not with this version |
+| `GET /p/{hash}.{width}.v{version}.{format}` | a copy of the chain before schema 27, while `old_copies` lists it |
 | `GET /healthz` | health check |
 
 Page bytes come from the book's original in the blob store at the recorded
 offset (stored pages), or from the page's own blob (pages that were
-compressed, photo folders' images, and variants): nothing is
+compressed, photo folders' images, and copies): nothing is
 decompressed or resized at request time. The reader shows them through
-`<picture>` and `srcset` (see Reader). Each
+`<img>` and, where a page has a screen copy, `srcset` (see Reader). Each
 page is read with one positioned read; a true
 `sendfile()` path can replace it later if the budgets ask for it. Until the
 first scan, `/` answers 503.

@@ -4,7 +4,7 @@
 [graph]
 all-features = false
 # Only what Koma-1 is built for: leaves out dependencies that exist only for
-# other targets (rav1e's wasm and `cfg(fuzzing)` ones, for example).
+# other targets (`cfg(fuzzing)` ones, for example).
 targets = [
     "x86_64-unknown-linux-gnu",
     "x86_64-unknown-linux-musl",
@@ -20,7 +20,7 @@ ignore = []
 # Permissive licences only; add one here when a new dependency needs it.
 allow = [
     "Apache-2.0",
-    # rav1e (AVIF encoding).
+    # libavif and libaom (AVIF encoding, koma-avif).
     "BSD-2-Clause",
     "BSD-3-Clause",
     # to_method (rav1d, AVIF decoding): public domain.

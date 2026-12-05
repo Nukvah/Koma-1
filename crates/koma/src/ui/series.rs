@@ -340,7 +340,7 @@ fn more_menu(s: &SeriesPage<'_>, class: &str) -> Markup {
                 a class="menu-item" role="menuitem" href={ "/naming?s=" (id) } { "Naming standard…" }
                 a class="menu-item" role="menuitem" href={ "/add?s=" (id) } { "Add files…" }
                 a class="menu-item" role="menuitem" href={ "/details?" (all.join("&")) } { "Edit details…" }
-                a class="menu-item" role="menuitem" href={ "/convert?s=" (id) } { "Convert pages…" }
+                a class="menu-item" role="menuitem" href={ "/convert?s=" (id) } { "✨Optimize Pages…" }
                 hr;
                 form method="post" action="/organise" {
                     input type="hidden" name="s" value=(id);
@@ -653,7 +653,7 @@ fn select(s: &SeriesPage<'_>, pick: Pick) -> Markup {
                 button class="btn" type="submit" name="action" value="unread" { "Mark unread" }
                 button class="btn" type="submit" formmethod="get" formaction={ "/d/s/" (s.id) } { (icon(Icon::Download)) "Download" }
                 @if s.organise {
-                    button class="btn" type="submit" name="action" value="convert" { "Convert…" }
+                    button class="btn" type="submit" name="action" value="convert" { "✨Optimize…" }
                     button class="btn" type="submit" name="action" value="details" { "Edit details" }
                     button class="btn primary" type="submit" name="action" value="move" { "Move to…" }
                     button class="btn icon danger-btn" type="submit" name="action" value="trash" aria-label="Delete selected" {

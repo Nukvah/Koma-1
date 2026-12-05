@@ -1,0 +1,25 @@
+[package]
+name = "koma-avif"
+version = "0.0.0"
+description = "AVIF encoding for Koma-1: one safe function over libavif and libaom"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# libavif 1.4 and libaom 3.15 (encoder), built from their C source with
+# CMake (and nasm on x86_64): nothing at runtime. No other codec: AVIF
+# pages are decoded with rav1d (avif-decode) in koma.
+libavif-sys = { version = "0.18.0", default-features = false, features = ["codec-aom"] }
+
+[dev-dependencies]
+avif-decode = { version = "3.0.0", default-features = false }
+
+# One of the two crates in the workspace allowed `unsafe` (with koma-webp):
+# the calls into libavif. Every other lint of the workspace applies.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"

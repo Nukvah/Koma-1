@@ -11,10 +11,13 @@ use std::path::Path;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 pub use crate::archive::size::Size;
+pub use copies::{CopyTask, OldCopy};
+
+mod copies;
 
 pub use rusqlite::Error;
 
-const SCHEMA_VERSION: i64 = 28;
+const SCHEMA_VERSION: i64 = 31;
 
 /// A job claimed this many times without finishing is given up: the worker
 /// died on it each time (crash, out of memory), so it would only die again.
@@ -123,16 +126,6 @@ CREATE TABLE jobs (
     attempts  INTEGER NOT NULL DEFAULT 0,
     UNIQUE (kind, path)
 );
--- Page variants (see crate::variants), by page content: a page in two books,
--- or moved, has them once. Their bytes are blobs named <hash>.<width>.<format>.
-CREATE TABLE variants (
-    hash    BLOB NOT NULL,           -- the page's
-    width   INTEGER NOT NULL,
-    format  TEXT NOT NULL,           -- 'jpg' or 'webp'
-    height  INTEGER NOT NULL,
-    length  INTEGER NOT NULL,
-    PRIMARY KEY (hash, width, format)
-) WITHOUT ROWID;
 -- Search (crate::search): one row per present series (its name and its
 -- books' people, genres and tags) and per present book (its title), rebuilt
 -- by the worker after a scan that changed something. Trigram: any part of a
@@ -143,13 +136,6 @@ CREATE VIRTUAL TABLE search USING fts5(
     ref UNINDEXED,                   -- its id
     tokenize = 'trigram'
 );
-CREATE TABLE variant_pages (
-    hash     BLOB PRIMARY KEY,       -- a page whose variants are made (maybe none)
-    version  INTEGER NOT NULL,       -- variants::VERSION they were made with
-    error    TEXT,                   -- why it has none, if it could not be decoded
-    formats  INTEGER NOT NULL DEFAULT 3, -- formats tried (variants::Format::bit)
-    widths   INTEGER NOT NULL DEFAULT 7  -- widths made for (variants::width_bit)
-) WITHOUT ROWID;
 ";
 
 /// The library a series is in, from its path (see `crate::libraries`): the
@@ -160,50 +146,6 @@ const LIBRARY_OF_PATH: &str = "CASE WHEN substr(path, 1, 1) = char(0) THEN '' \
        WHEN instr(substr(path, instr(path, '/') + 1), '/') = 0 THEN substr(path, 1, instr(path, '/') - 1) \
        ELSE substr(path, 1, instr(path, '/') + instr(substr(path, instr(path, '/') + 1), '/') - 1) END \
      WHEN instr(path, '/') > 0 THEN substr(path, 1, instr(path, '/') - 1) ELSE '' END";
-
-/// The widths a page (`pages.hash`) is wanted at: every width bit set in
-/// the setting of a library with a present book that has it (7, all, for a
-/// library never changed). NULL for a page in no present book.
-const WANTED_WIDTHS: &str =
-    "(SELECT MAX(COALESCE(ls.widths, 7) & 1) + MAX(COALESCE(ls.widths, 7) & 2)
-              + MAX(COALESCE(ls.widths, 7) & 4)
-     FROM pages wp JOIN books wb ON wb.id = wp.book_id AND wb.gone IS NULL
-     JOIN series ws ON ws.id = wb.series_id
-     LEFT JOIN libraries ls ON ls.folder = ws.library
-     WHERE wp.hash = pages.hash)";
-
-/// Pages of present books wider than ?2 (or of unknown size) whose
-/// variants, made with version ?1 without an error, were made for other
-/// widths than wanted.
-/// A page made for other widths than wanted: its hash and place, the
-/// formats it was made in, the widths made for, the widths wanted.
-pub type OtherWidths = (blake3::Hash, PageLocation, u8, u8, u8);
-
-fn other_widths() -> String {
-    format!(
-        "FROM books JOIN pages ON pages.book_id = books.id
-         JOIN variant_pages v ON v.hash = pages.hash AND v.version = ?1
-         WHERE books.gone IS NULL AND v.error IS NULL
-           AND (pages.width IS NULL OR pages.width > ?2)
-           AND v.widths <> COALESCE({WANTED_WIDTHS}, 7)"
-    )
-}
-
-/// Pages of present books wider than ?2 (or of unknown size) whose
-/// variants, made with version ?1 without an error, were not tried in the
-/// format bit ?3.
-const LACKING_FORMAT: &str = "FROM books JOIN pages ON pages.book_id = books.id
-     JOIN variant_pages v ON v.hash = pages.hash AND v.version = ?1
-     WHERE books.gone IS NULL AND v.error IS NULL AND v.formats & ?3 = 0
-       AND (pages.width IS NULL OR pages.width > ?2)";
-
-/// Pages of present books whose variants, made with version ?1, include a
-/// WebP ?2 wide but nothing ?3 wide.
-const LACKING_WIDTH: &str = "FROM books JOIN pages ON pages.book_id = books.id
-     JOIN variant_pages v ON v.hash = pages.hash AND v.version = ?1
-     JOIN variants a ON a.hash = pages.hash AND a.width = ?2 AND a.format = 'webp'
-     LEFT JOIN variants t ON t.hash = pages.hash AND t.width = ?3
-     WHERE books.gone IS NULL AND t.hash IS NULL";
 
 /// Schema 7 to 8: series get their library. Nothing else changes, so the
 /// catalogue (and the page variants, which are costly to remake) is kept.
@@ -267,21 +209,20 @@ fn migrate_11_to_12() -> String {
     )
 }
 
-/// Schema 26 to 27: tags for one sex are kept as `female:robot` and
-/// `male:robot`, not `robot ♀` and `robot ♂`; the search index is filled
-/// again by the next scan.
-const MIGRATE_26_TO_27: &str = "UPDATE OR IGNORE book_terms
+/// Schema 30 to 31: tags for one sex are kept as `female:robot` and
+/// `male:robot`, not `robot ♀` and `robot ♂`, and the search index is
+/// filled again by the next scan; Convert pages' estimates from converted
+/// sample pages give way to bits per pixel and a preview (crate::preview,
+/// its table made by OPTIMISE), so the samples go, their blobs with the
+/// next sweep.
+const MIGRATE_30_TO_31: &str = "UPDATE OR IGNORE book_terms
     SET name = 'female:' || rtrim(substr(name, 1, length(name) - 1))
     WHERE kind = 'tag' AND name LIKE '_% ♀';
 UPDATE OR IGNORE book_terms
     SET name = 'male:' || rtrim(substr(name, 1, length(name) - 1))
     WHERE kind = 'tag' AND name LIKE '_% ♂';
-DELETE FROM search;";
-
-/// Schema 27 to 28: Convert pages' estimates from converted sample pages
-/// give way to bits per pixel and a preview (crate::preview, made by
-/// OPTIMISE); the samples go, their blobs with the next sweep.
-const MIGRATE_27_TO_28: &str = "DROP TABLE IF EXISTS convert_samples;";
+DELETE FROM search;
+DROP TABLE IF EXISTS convert_samples;";
 
 /// Library settings changed in the UI (`koma serve` queues them in
 /// accounts.db, the worker writes them here).
@@ -562,7 +503,7 @@ fn visible(column: &str, n: usize) -> String {
 
 /// How the error of a page whose format Koma-1 does not decode starts
 /// (`variants::Error::Unsupported`): it is not a failure to try again.
-const UNSUPPORTED: &str = "no variants for ";
+const UNSUPPORTED: &str = "no copies for ";
 
 /// Where the page copies of present books stand, each page content once
 /// (the Jobs page shows it to the admin).
@@ -724,8 +665,10 @@ pub struct Cover {
     pub hash: blake3::Hash,
     /// The page's own format (file extension).
     pub format: String,
-    /// Formats (`jpg`, `webp`) of its variant at the asked width, if made.
-    pub variant_formats: Vec<String>,
+    /// The copy shown in its place, if any: its cover copy; else, once its
+    /// copies are made, its screen copy; else, until they are, a copy of
+    /// the chain before (`old_copies`). `None`: the page itself.
+    pub copy: Option<crate::copies::CopyRef>,
     /// Its colour (`#rrggbb`), once the worker has taken it.
     pub colour: Option<String>,
 }
@@ -959,7 +902,7 @@ impl Catalog {
         match version {
             // From 7 on the catalogue is upgraded in place, one step at a
             // time: remaking page variants is too costly to start over.
-            7..=27 => {
+            7..=26 => {
                 let mut steps = String::new();
                 if version == 7 {
                     steps.push_str(&migrate_7_to_8());
@@ -1056,16 +999,36 @@ impl Catalog {
                 steps.push_str(CONVERTER);
                 steps.push_str(OPTIMISE);
                 steps.push_str(VIDEOS);
-                if version <= 26 {
-                    steps.push_str(MIGRATE_26_TO_27);
+                steps.push_str(copies::COPIES);
+                steps.push_str(copies::MIGRATE_26_TO_27);
+                // No catalogue of 26 or before has the column (before 20
+                // the table is made by a step above, without it); one taken
+                // back to 26 by hand, as tests do, may.
+                let has_screen: bool = self.conn.query_row(
+                    "SELECT count(*) > 0 FROM pragma_table_info('libraries') WHERE name = 'screen'",
+                    [],
+                    |r| r.get(0),
+                )?;
+                if !has_screen {
+                    steps.push_str(copies::LIBRARY_SCREEN);
                 }
-                if version <= 27 {
-                    steps.push_str(MIGRATE_27_TO_28);
-                }
+                steps.push_str(MIGRATE_30_TO_31);
                 self.conn.execute_batch(&format!(
                     "BEGIN; {steps} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 ))?;
                 Ok(())
+            }
+            27..=30 => {
+                let mut steps = String::new();
+                if version == 27 {
+                    steps.push_str(copies::MIGRATE_27_TO_28);
+                }
+                // Convert pages' previews (made if missing).
+                steps.push_str(OPTIMISE);
+                steps.push_str(MIGRATE_30_TO_31);
+                self.conn.execute_batch(&format!(
+                    "BEGIN; {steps} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                ))
             }
             0..SCHEMA_VERSION => {
                 // Before 7, nothing was kept that a scan cannot rebuild.
@@ -1082,7 +1045,9 @@ impl Catalog {
                     + COVER_COLOURS
                     + CONVERTER
                     + OPTIMISE
-                    + VIDEOS;
+                    + VIDEOS
+                    + copies::COPIES
+                    + copies::LIBRARY_SCREEN;
                 self.conn.execute_batch(&format!(
                     "BEGIN; {drop} {schema} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 ))?;
@@ -1628,7 +1593,7 @@ impl Catalog {
     pub fn library_settings(&self) -> Result<Vec<crate::libraries::Settings>, Error> {
         use crate::libraries::{Direction, Kind, Settings, colour};
         let mut stmt = self.conn.prepare_cached(
-            "SELECT folder, name, kind, direction, colour, widths, owner FROM libraries",
+            "SELECT folder, name, kind, direction, colour, screen, owner FROM libraries",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok((
@@ -1637,20 +1602,20 @@ impl Catalog {
                 r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?,
                 r.get::<_, String>(4)?,
-                r.get::<_, u8>(5)?,
+                r.get::<_, u32>(5)?,
                 r.get::<_, Option<i64>>(6)?,
             ))
         })?;
         let mut out = Vec::new();
         for row in rows {
-            let (folder, name, kind, direction, c, widths, owner) = row?;
+            let (folder, name, kind, direction, c, screen, owner) = row?;
             out.push(Settings {
                 folder,
                 name,
                 kind: Kind::parse(&kind).unwrap_or(Kind::Manga),
                 direction: Direction::from_code(&direction).unwrap_or(Direction::RightToLeft),
                 colour: colour(&c).unwrap_or(crate::libraries::COLOURS[0]),
-                widths: widths & crate::variants::ALL_WIDTHS,
+                screen: crate::copies::Screen::from_edge(screen).unwrap_or_default(),
                 owner,
             });
         }
@@ -1730,7 +1695,7 @@ impl Catalog {
             };
             self.conn.execute(
                 "INSERT OR IGNORE INTO libraries
-                   (folder, name, kind, direction, colour, change, widths, owner)
+                   (folder, name, kind, direction, colour, change, screen, owner)
                  VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7)",
                 params![
                     folder,
@@ -1738,7 +1703,7 @@ impl Catalog {
                     l.kind.as_str(),
                     l.direction.code(),
                     l.colour.0,
-                    l.widths,
+                    l.screen.edge(),
                     owner
                 ],
             )?;
@@ -1767,7 +1732,7 @@ impl Catalog {
         let colour = crate::libraries::COLOURS[count as usize % crate::libraries::COLOURS.len()];
         let direction = kind.direction();
         self.conn.execute(
-            "INSERT INTO libraries (folder, name, kind, direction, colour, change, widths, owner)
+            "INSERT INTO libraries (folder, name, kind, direction, colour, change, screen, owner)
              VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7)",
             params![
                 folder,
@@ -1775,7 +1740,7 @@ impl Catalog {
                 kind.as_str(),
                 direction.code(),
                 colour.0,
-                crate::variants::ALL_WIDTHS,
+                crate::copies::Screen::default().edge(),
                 owner
             ],
         )?;
@@ -1819,7 +1784,7 @@ impl Catalog {
     pub fn restore_library_row(&self, l: &crate::libraries::Settings) -> Result<(), Error> {
         self.conn.execute(
             "INSERT OR REPLACE INTO libraries
-               (folder, name, kind, direction, colour, change, widths, owner)
+               (folder, name, kind, direction, colour, change, screen, owner)
              VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7)",
             params![
                 l.folder,
@@ -1827,7 +1792,7 @@ impl Catalog {
                 l.kind.as_str(),
                 l.direction.code(),
                 l.colour.0,
-                l.widths,
+                l.screen.edge(),
                 l.owner
             ],
         )?;
@@ -1889,10 +1854,10 @@ impl Catalog {
     /// Writes a queued settings change (the worker's job).
     pub fn apply_setting(&self, c: &crate::accounts::SettingChange) -> Result<(), Error> {
         self.conn.execute(
-            "INSERT INTO libraries (folder, name, kind, direction, colour, change, widths, owner)
+            "INSERT INTO libraries (folder, name, kind, direction, colour, change, screen, owner)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT (folder) DO UPDATE SET name = ?2, kind = ?3, direction = ?4,
-               colour = ?5, change = ?6, widths = ?7",
+               colour = ?5, change = ?6, screen = ?7",
             params![
                 c.folder,
                 c.name,
@@ -1900,7 +1865,7 @@ impl Catalog {
                 c.direction,
                 c.colour,
                 c.id,
-                c.widths,
+                c.screen.edge(),
                 // A row made here (none yet) is owned as one with none is
                 // read; a setting never changes the owner.
                 crate::libraries::unrowed_owner(&c.folder)
@@ -1943,35 +1908,69 @@ impl Catalog {
     }
 
     /// A book's cover: its `cover_page` (from its metadata) if it has that
-    /// many pages, else its first page; with the formats of its variant
-    /// `width` pixels wide made under `version`, if any.
-    pub fn book_cover(
-        &self,
-        book_id: i64,
-        width: u32,
-        version: i64,
-    ) -> Result<Option<Cover>, Error> {
+    /// many pages, else its first page, with the copy shown in its place
+    /// ([`Cover::copy`]).
+    pub fn book_cover(&self, book_id: i64) -> Result<Option<Cover>, Error> {
+        use crate::copies::{CopyRef, Kind};
         self.conn
             .prepare_cached(
                 "SELECT pages.hash, pages.format,
-                        (SELECT group_concat(v.format) FROM variants v
-                         JOIN variant_pages vp ON vp.hash = v.hash AND vp.version = ?3
-                         WHERE v.hash = pages.hash AND v.width = ?2),
-                        (SELECT colour FROM cover_colours c WHERE c.hash = pages.hash)
+                        (SELECT colour FROM cover_colours c WHERE c.hash = pages.hash),
+                        -- The cover copy, else the screen one: two key
+                        -- lookups (an ORDER BY here took a temporary
+                        -- B-tree on every page that shows a cover).
+                        COALESCE((SELECT 'cover:' || k.width FROM copies k
+                                  WHERE k.hash = pages.hash AND k.kind = 'cover'),
+                                 (SELECT 'screen:' || k.width FROM copies k
+                                  WHERE k.hash = pages.hash AND k.kind = 'screen')),
+                        EXISTS (SELECT 1 FROM copy_pages cp WHERE cp.hash = pages.hash
+                                AND cp.version = ?2 AND cp.error IS NULL),
+                        (SELECT cp.version FROM copy_pages cp WHERE cp.hash = pages.hash),
+                        (SELECT o.width || ':' || o.version || ':' || o.format FROM old_copies o
+                         WHERE o.hash = pages.hash AND o.width >= 720 AND o.format = 'jpg'
+                         ORDER BY o.width LIMIT 1)
                  FROM books JOIN pages ON pages.book_id = books.id
                   AND pages.number = CASE WHEN books.cover_page < books.page_count
                                           THEN books.cover_page ELSE 0 END
                  WHERE books.id = ?1",
             )?
-            .query_row(params![book_id, width, version], |r| {
-                let formats: Option<String> = r.get(2)?;
+            .query_row(params![book_id, crate::copies::VERSION], |r| {
+                let new: Option<String> = r.get(3)?;
+                let made: bool = r.get(4)?;
+                let version: Option<i64> = r.get(5)?;
+                let old: Option<String> = r.get(6)?;
+                // The copies are those of the version the page was made
+                // with, until it is made again.
+                let new = new.and_then(|n| {
+                    let (kind, width) = n.split_once(':')?;
+                    Some(CopyRef::New {
+                        kind: Kind::parse(kind)?,
+                        width: width.parse().ok()?,
+                        version: version?,
+                    })
+                });
+                let copy = match new {
+                    Some(
+                        c @ CopyRef::New {
+                            kind: Kind::Cover, ..
+                        },
+                    ) => Some(c),
+                    Some(c) if made => Some(c),
+                    _ if made => None,
+                    _ => old.and_then(|o| {
+                        let mut it = o.splitn(3, ':');
+                        Some(CopyRef::Old {
+                            width: it.next()?.parse().ok()?,
+                            version: it.next()?.parse().ok()?,
+                            format: it.next()?.to_owned(),
+                        })
+                    }),
+                };
                 Ok(Cover {
                     hash: hash_from_row(r, 0)?,
                     format: r.get(1)?,
-                    variant_formats: formats
-                        .map(|f| f.split(',').map(str::to_owned).collect())
-                        .unwrap_or_default(),
-                    colour: r.get(3)?,
+                    copy,
+                    colour: r.get(2)?,
                 })
             })
             .optional()
@@ -2680,276 +2679,6 @@ impl Catalog {
             .optional()
     }
 
-    /// Queues a variants job for every present book with a page that lacks
-    /// variants made with `version` and may need some: wider than
-    /// `min_width`, or of unknown size. Returns how many were queued.
-    pub fn queue_missing_variants(&self, version: i64, min_width: u32) -> Result<usize, Error> {
-        self.conn.execute(
-            "INSERT INTO jobs (kind, path)
-             SELECT 'variants', books.path FROM books
-             JOIN pages ON pages.book_id = books.id
-             LEFT JOIN variant_pages v ON v.hash = pages.hash AND v.version = ?1
-             WHERE books.gone IS NULL AND v.hash IS NULL
-               AND (pages.width IS NULL OR pages.width > ?2)
-             GROUP BY books.id ORDER BY books.id
-             ON CONFLICT (kind, path) DO NOTHING",
-            params![version, min_width],
-        )
-    }
-
-    /// Queues a variants job for each present book with a page whose
-    /// variants, made with `version`, include a `from`-wide JPEG but nothing
-    /// `width` wide: pages made before that width was. Returns how many.
-    pub fn queue_missing_width(&self, version: i64, from: u32, width: u32) -> Result<usize, Error> {
-        self.conn.execute(
-            &format!(
-                "INSERT INTO jobs (kind, path)
-                 SELECT 'variants', books.path {LACKING_WIDTH}
-                 GROUP BY books.id ORDER BY books.id
-                 ON CONFLICT (kind, path) DO NOTHING"
-            ),
-            params![version, from, width],
-        )
-    }
-
-    /// The pages of the present book at `path` lacking a `width`-wide
-    /// variant (see [`Catalog::queue_missing_width`]), each content once.
-    pub fn pages_lacking_width(
-        &self,
-        path: &str,
-        version: i64,
-        from: u32,
-        width: u32,
-    ) -> Result<Vec<blake3::Hash>, Error> {
-        let mut stmt = self.conn.prepare_cached(&format!(
-            "SELECT pages.hash, MIN(pages.number) AS first {LACKING_WIDTH}
-             AND books.path = ?4 GROUP BY pages.hash ORDER BY first"
-        ))?;
-        let rows = stmt.query_map(params![version, from, width, path], |r| hash_from_row(r, 0))?;
-        rows.collect()
-    }
-
-    /// Adds variants to a page (`(width, height, format, length)`; their
-    /// blobs already written), keeping those it has.
-    pub fn add_variants(
-        &mut self,
-        hash: &blake3::Hash,
-        variants: &[(u32, u32, &str, u64)],
-    ) -> Result<(), Error> {
-        let tx = self.conn.transaction()?;
-        {
-            let mut insert = tx.prepare_cached(
-                "INSERT OR REPLACE INTO variants (hash, width, format, height, length)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-            )?;
-            for &(width, height, format, length) in variants {
-                insert.execute(params![
-                    hash.as_bytes(),
-                    width,
-                    format,
-                    height,
-                    length as i64
-                ])?;
-            }
-        }
-        tx.commit()
-    }
-
-    /// Queues a variants job for each present book with a page whose
-    /// variants, made with `version`, were not tried in the format `bit`:
-    /// pages made before that format was. Returns how many.
-    pub fn queue_missing_format(
-        &self,
-        version: i64,
-        min_width: u32,
-        bit: u8,
-    ) -> Result<usize, Error> {
-        self.conn.execute(
-            &format!(
-                "INSERT INTO jobs (kind, path)
-                 SELECT 'variants', books.path {LACKING_FORMAT}
-                 GROUP BY books.id ORDER BY books.id
-                 ON CONFLICT (kind, path) DO NOTHING"
-            ),
-            params![version, min_width, bit],
-        )
-    }
-
-    /// The pages of the present book at `path` whose variants were not
-    /// tried in the format `bit` (see [`Catalog::queue_missing_format`]),
-    /// each content once, in reading order.
-    pub fn pages_lacking_format(
-        &self,
-        path: &str,
-        version: i64,
-        min_width: u32,
-        bit: u8,
-    ) -> Result<Vec<(blake3::Hash, PageLocation)>, Error> {
-        let mut stmt = self.conn.prepare_cached(&format!(
-            "SELECT pages.hash, COALESCE(pages.file, books.path), pages.format, pages.length,
-                    pages.offset, books.original, books.original_ext, MIN(pages.number) AS first {LACKING_FORMAT}
-             AND books.path = ?4 GROUP BY pages.hash ORDER BY first"
-        ))?;
-        let rows = stmt.query_map(params![version, min_width, bit, path], |r| {
-            Ok((
-                hash_from_row(r, 0)?,
-                PageLocation {
-                    book_path: r.get(1)?,
-                    format: r.get(2)?,
-                    length: r.get::<_, i64>(3)? as u64,
-                    offset: r.get::<_, Option<i64>>(4)?.map(|o| o as u64),
-                    original: original_from_row(r, 5)?,
-                },
-            ))
-        })?;
-        rows.collect()
-    }
-
-    /// The widths (bits of `variants::width_bit`) a page's variants are
-    /// wanted at: those of every library with a present book that has it.
-    /// All of them for a page in no present book.
-    pub fn wanted_widths(&self, hash: &blake3::Hash) -> Result<u8, Error> {
-        let w: Option<u8> = self
-            .conn
-            .prepare_cached(&format!(
-                "SELECT {WANTED_WIDTHS} FROM pages WHERE hash = ?1 LIMIT 1"
-            ))?
-            .query_row([hash.as_bytes()], |r| r.get(0))
-            .optional()?
-            .flatten();
-        Ok(w.unwrap_or(crate::variants::ALL_WIDTHS))
-    }
-
-    /// Queues a variants job for each present book with a page whose
-    /// variants were made for other widths than its libraries want now.
-    /// Cheap when no library's widths were ever changed. Returns how many.
-    pub fn queue_other_widths(&self, version: i64, min_width: u32) -> Result<usize, Error> {
-        let changed: bool = self.conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM libraries WHERE widths <> 7)
-                 OR EXISTS (SELECT 1 FROM variant_pages WHERE widths <> 7)",
-            [],
-            |r| r.get(0),
-        )?;
-        if !changed {
-            return Ok(0);
-        }
-        self.conn.execute(
-            &format!(
-                "INSERT INTO jobs (kind, path)
-                 SELECT 'variants', books.path {}
-                 GROUP BY books.id ORDER BY books.id
-                 ON CONFLICT (kind, path) DO NOTHING",
-                other_widths()
-            ),
-            params![version, min_width],
-        )
-    }
-
-    /// The pages of the present book at `path` made for other widths than
-    /// wanted (see [`Catalog::queue_other_widths`]), each content once, with
-    /// the formats they were made in, the widths made for and the widths
-    /// wanted.
-    pub fn pages_with_other_widths(
-        &self,
-        path: &str,
-        version: i64,
-        min_width: u32,
-    ) -> Result<Vec<OtherWidths>, Error> {
-        let mut stmt = self.conn.prepare_cached(&format!(
-            "SELECT pages.hash, COALESCE(pages.file, books.path), pages.format, pages.length,
-                    pages.offset, books.original, books.original_ext, MIN(pages.number) AS first, v.formats, v.widths, {WANTED_WIDTHS}
-             {} AND books.path = ?3 GROUP BY pages.hash ORDER BY first",
-            other_widths()
-        ))?;
-        let rows = stmt.query_map(params![version, min_width, path], |r| {
-            Ok((
-                hash_from_row(r, 0)?,
-                PageLocation {
-                    book_path: r.get(1)?,
-                    format: r.get(2)?,
-                    length: r.get::<_, i64>(3)? as u64,
-                    offset: r.get::<_, Option<i64>>(4)?.map(|o| o as u64),
-                    original: original_from_row(r, 5)?,
-                },
-                r.get(8)?,
-                r.get(9)?,
-                r.get::<_, Option<u8>>(10)?
-                    .unwrap_or(crate::variants::ALL_WIDTHS),
-            ))
-        })?;
-        rows.collect()
-    }
-
-    /// Removes a page's variants `width` wide (in every format), keeping
-    /// the others. Their blobs are the caller's to remove.
-    pub fn remove_width(&mut self, hash: &blake3::Hash, width: u32) -> Result<(), Error> {
-        self.conn.execute(
-            "DELETE FROM variants WHERE hash = ?1 AND width = ?2",
-            params![hash.as_bytes(), width],
-        )?;
-        Ok(())
-    }
-
-    /// Records the widths a page's variants are made for now.
-    pub fn set_widths(&mut self, hash: &blake3::Hash, widths: u8) -> Result<(), Error> {
-        self.conn.execute(
-            "UPDATE variant_pages SET widths = ?2 WHERE hash = ?1",
-            params![hash.as_bytes(), widths],
-        )?;
-        Ok(())
-    }
-
-    /// The widths a page's variants were made for (bits of
-    /// `variants::width_bit`), if they were made.
-    pub fn made_widths(&self, hash: &blake3::Hash) -> Result<Option<u8>, Error> {
-        self.conn
-            .prepare_cached("SELECT widths FROM variant_pages WHERE hash = ?1")?
-            .query_row([hash.as_bytes()], |r| r.get(0))
-            .optional()
-    }
-
-    /// Records that a page's variants were tried in the formats `bits` too.
-    pub fn add_formats(&mut self, hash: &blake3::Hash, bits: u8) -> Result<(), Error> {
-        self.conn.execute(
-            "UPDATE variant_pages SET formats = formats | ?2 WHERE hash = ?1",
-            params![hash.as_bytes(), bits],
-        )?;
-        Ok(())
-    }
-
-    /// The pages of the present book at `path` that lack variants made with
-    /// `version` and may need some (see [`Catalog::queue_missing_variants`]),
-    /// each page content once, in reading order.
-    pub fn pages_lacking_variants(
-        &self,
-        path: &str,
-        version: i64,
-        min_width: u32,
-    ) -> Result<Vec<(blake3::Hash, PageLocation)>, Error> {
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT pages.hash, COALESCE(pages.file, books.path), pages.format, pages.length,
-                    pages.offset, books.original, books.original_ext, MIN(pages.number) AS first
-             FROM books JOIN pages ON pages.book_id = books.id
-             LEFT JOIN variant_pages v ON v.hash = pages.hash AND v.version = ?2
-             WHERE books.path = ?1 AND books.gone IS NULL AND v.hash IS NULL
-               AND (pages.width IS NULL OR pages.width > ?3)
-             GROUP BY pages.hash ORDER BY first",
-        )?;
-        let rows = stmt.query_map(params![path, version, min_width], |r| {
-            Ok((
-                hash_from_row(r, 0)?,
-                PageLocation {
-                    book_path: r.get(1)?,
-                    format: r.get(2)?,
-                    length: r.get::<_, i64>(3)? as u64,
-                    offset: r.get::<_, Option<i64>>(4)?.map(|o| o as u64),
-                    original: original_from_row(r, 5)?,
-                },
-            ))
-        })?;
-        rows.collect()
-    }
-
     /// What the blob store keeps for the books the catalogue knows, in the
     /// library or the trash: `(own, made)`. `own`: hashes whose blob itself
     /// is needed (originals, EPUB chapters, pages read from the blob store
@@ -3019,16 +2748,6 @@ impl Catalog {
         )?;
         stmt.query_map([&hash[..]], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect()
-    }
-
-    /// Forgets the variants of pages no book has any more (their files go
-    /// with [`crate::blobs::free_unused`]).
-    pub fn forget_unused_variants(&self) -> Result<(), Error> {
-        self.conn.execute_batch(
-            "DELETE FROM variants WHERE hash NOT IN (SELECT hash FROM pages);
-             DELETE FROM variant_pages WHERE hash NOT IN (SELECT hash FROM pages);
-             DELETE FROM variant_failures WHERE hash NOT IN (SELECT hash FROM pages);",
-        )
     }
 
     /// A book's original in the blob store, `<hash>.<ext>`, if stored.
@@ -3170,141 +2889,6 @@ impl Catalog {
             .map(|p| p.map(|p| p.max(0) as u64))
     }
 
-    /// Records a page's variants (`(width, height, format, length)`; their
-    /// blobs already written), made with `version` in `formats` (bits of
-    /// `variants::Format::bit`) for `widths` (bits of `variants::width_bit`),
-    /// replacing any it had. `error` says why a page has none.
-    pub fn store_variants(
-        &mut self,
-        hash: &blake3::Hash,
-        version: i64,
-        (formats, widths): (u8, u8),
-        variants: &[(u32, u32, &str, u64)],
-        error: Option<&str>,
-    ) -> Result<(), Error> {
-        let tx = self.conn.transaction()?;
-        tx.execute("DELETE FROM variants WHERE hash = ?1", [hash.as_bytes()])?;
-        {
-            let mut insert = tx.prepare_cached(
-                "INSERT INTO variants (hash, width, format, height, length)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-            )?;
-            for &(width, height, format, length) in variants {
-                insert.execute(params![
-                    hash.as_bytes(),
-                    width,
-                    format,
-                    height,
-                    length as i64
-                ])?;
-            }
-        }
-        tx.execute(
-            "INSERT INTO variant_pages (hash, version, error, formats, widths)
-             VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT (hash) DO UPDATE SET version = excluded.version, error = excluded.error,
-                                              formats = excluded.formats, widths = excluded.widths",
-            params![hash.as_bytes(), version, error, formats, widths],
-        )?;
-        // A failure is counted, to be tried again later
-        // ([`Catalog::retry_failed_pages`]); a format not decoded is not.
-        match error {
-            Some(e) if !e.starts_with(UNSUPPORTED) => tx.execute(
-                "INSERT INTO variant_failures (hash, tries, at) VALUES (?1, 1, ?2)
-                 ON CONFLICT (hash) DO UPDATE SET tries = tries + 1, at = ?2",
-                params![hash.as_bytes(), crate::accounts::now()],
-            )?,
-            _ => tx.execute(
-                "DELETE FROM variant_failures WHERE hash = ?1",
-                [hash.as_bytes()],
-            )?,
-        };
-        tx.commit()
-    }
-
-    /// Forgets the failures of pages whose copies are to be tried again,
-    /// so the next look for pages lacking copies takes them: each failure
-    /// after 1, 2, 4 and 8 days, then no more; failures from before they
-    /// were counted at once; every failure if `all` (the admin asked). Not
-    /// pages of a format Koma-1 does not decode. Returns how many.
-    pub fn retry_failed_pages(&self, now: i64, all: bool) -> Result<usize, Error> {
-        self.conn.execute(
-            &format!(
-                "DELETE FROM variant_pages WHERE error IS NOT NULL AND error NOT LIKE '{UNSUPPORTED}%'
-                   AND (?2 OR hash NOT IN (SELECT hash FROM variant_failures)
-                        OR hash IN (SELECT hash FROM variant_failures
-                                    WHERE tries < 5 AND at + 86400 * (1 << (tries - 1)) <= ?1))"
-            ),
-            params![now, all],
-        )
-    }
-
-    /// Where the page copies of present books stand ([`CopyStatus`]).
-    pub fn copy_status(&self, version: i64, min_width: u32) -> Result<CopyStatus, Error> {
-        let (pages, made, waiting, failed, unsupported, narrow) = self.conn.query_row(
-            &format!(
-                "SELECT count(*), COALESCE(SUM(v.hash IS NOT NULL AND v.error IS NULL), 0),
-                   COALESCE(SUM(v.hash IS NULL AND (p.width IS NULL OR p.width > ?2)), 0),
-                   COALESCE(SUM(v.error IS NOT NULL AND v.error NOT LIKE '{UNSUPPORTED}%'), 0),
-                   COALESCE(SUM(v.error LIKE '{UNSUPPORTED}%'), 0),
-                   COALESCE(SUM(v.hash IS NULL AND p.width <= ?2), 0)
-                 FROM (SELECT DISTINCT pages.hash, pages.width FROM pages
-                       JOIN books ON books.id = pages.book_id WHERE books.gone IS NULL) p
-                 LEFT JOIN variant_pages v ON v.hash = p.hash AND v.version = ?1"
-            ),
-            params![version, min_width],
-            |r| {
-                Ok((
-                    r.get(0)?,
-                    r.get(1)?,
-                    r.get(2)?,
-                    r.get(3)?,
-                    r.get(4)?,
-                    r.get(5)?,
-                ))
-            },
-        )?;
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT v.error, count(*) FROM variant_pages v
-             WHERE v.error IS NOT NULL AND v.version = ?1 AND v.hash IN
-               (SELECT pages.hash FROM pages JOIN books ON books.id = pages.book_id
-                WHERE books.gone IS NULL)
-             GROUP BY v.error ORDER BY count(*) DESC LIMIT 8",
-        )?;
-        let reasons = stmt
-            .query_map([version], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<Result<_, _>>()?;
-        Ok(CopyStatus {
-            pages,
-            made,
-            waiting,
-            failed,
-            unsupported,
-            narrow,
-            reasons,
-        })
-    }
-
-    /// The version a page's variants were made with, if they were.
-    pub fn variants_version(&self, hash: &blake3::Hash) -> Result<Option<i64>, Error> {
-        self.conn
-            .query_row(
-                "SELECT version FROM variant_pages WHERE hash = ?1",
-                [hash.as_bytes()],
-                |r| r.get(0),
-            )
-            .optional()
-    }
-
-    /// How many page contents have their variants made with `version`.
-    pub fn variant_page_count(&self, version: i64) -> Result<i64, Error> {
-        self.conn.query_row(
-            "SELECT COUNT(*) FROM variant_pages WHERE version = ?1",
-            [version],
-            |r| r.get(0),
-        )
-    }
-
     /// One page of a book by its 0-based number.
     pub fn page(&self, book_id: i64, number: i64) -> Result<Option<Page>, Error> {
         self.conn
@@ -3329,23 +2913,6 @@ impl Catalog {
             .optional()
     }
 
-    /// One page's variants made with `version`, as `(width, format)`.
-    pub fn page_variants(
-        &self,
-        hash: &blake3::Hash,
-        version: i64,
-    ) -> Result<Vec<(u32, String)>, Error> {
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT variants.width, variants.format FROM variants
-             JOIN variant_pages vp ON vp.hash = variants.hash AND vp.version = ?2
-             WHERE variants.hash = ?1 ORDER BY variants.width, variants.format",
-        )?;
-        let rows = stmt.query_map(params![hash.as_bytes(), version], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })?;
-        rows.collect()
-    }
-
     /// A book's own reading direction (`"rtl"`, `"ltr"`), if its metadata
     /// gives one.
     pub fn book_direction(&self, book_id: i64) -> Result<Option<String>, Error> {
@@ -3365,56 +2932,6 @@ impl Catalog {
             .query_row([book_id], |r| r.get(0))
             .optional()?
             .unwrap_or_default())
-    }
-
-    /// The variants of every page of a book made with `version`, as
-    /// `(page number, width, format)`, by page then width.
-    pub fn book_variants(
-        &self,
-        book_id: i64,
-        version: i64,
-    ) -> Result<Vec<(i64, u32, String)>, Error> {
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT pages.number, variants.width, variants.format FROM pages
-             JOIN variants ON variants.hash = pages.hash
-             JOIN variant_pages vp ON vp.hash = pages.hash AND vp.version = ?2
-             WHERE pages.book_id = ?1
-             ORDER BY pages.number, variants.width, variants.format",
-        )?;
-        let rows = stmt.query_map(params![book_id, version], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-        })?;
-        rows.collect()
-    }
-
-    /// The variants of a page, as `(width, height, format)`, narrowest first.
-    pub fn variants_of(&self, hash: &blake3::Hash) -> Result<Vec<(u32, u32, String)>, Error> {
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT width, height, format FROM variants WHERE hash = ?1 ORDER BY width, format",
-        )?;
-        let rows = stmt.query_map([hash.as_bytes()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-        rows.collect()
-    }
-
-    /// Whether a page of a present book has this variant, made with `version`.
-    pub fn has_variant(
-        &self,
-        hash: &blake3::Hash,
-        width: u32,
-        version: i64,
-        format: &str,
-    ) -> Result<bool, Error> {
-        self.conn
-            .prepare_cached(
-                "SELECT 1 FROM variants
-                 JOIN variant_pages v ON v.hash = variants.hash AND v.version = ?3
-                 WHERE variants.hash = ?1 AND variants.width = ?2 AND variants.format = ?4
-                   AND EXISTS (SELECT 1 FROM pages JOIN books ON books.id = pages.book_id
-                               WHERE pages.hash = ?1 AND books.gone IS NULL)",
-            )?
-            .query_row(params![hash.as_bytes(), width, version, format], |_| Ok(()))
-            .optional()
-            .map(|r| r.is_some())
     }
 }
 

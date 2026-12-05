@@ -23,8 +23,8 @@ use super::library::{picture, plural, short_book, tint};
 use super::page::{Frame, frame};
 use crate::auth::Viewer;
 use crate::catalog::{Cover, Page};
+use crate::copies::{self, Kind};
 use crate::libraries::Library;
-use crate::variants::{self, Format};
 
 /// The reader's bars are dark whatever the theme: a light theme keeps the
 /// default's colours there (its accent would not read on the stage).
@@ -125,58 +125,75 @@ impl Settings {
     }
 }
 
-/// One page of a book for the reader: its size as displayed and the widths
-/// of its variants, with which formats ([`Format::bit`]: 1 JPEG, 2 WebP, 4 AVIF).
+/// One page of a book for the reader: its size as displayed, and its
+/// copies (crate::copies): its screen copy's size, if it has one, and its
+/// thumbnail's width.
 pub struct PageImage {
     pub hash: blake3::Hash,
     pub format: String,
     pub width: u32,
     pub height: u32,
-    pub variants: Vec<(u32, u8)>,
+    /// Its screen copy, `(width, height)`: read in its place unless the
+    /// browser wants more pixels (zoom, a 4K screen).
+    pub screen: Option<(u32, u32)>,
+    /// Its thumbnail's width, if it has one.
+    pub thumb: Option<u32>,
+    /// The [`copies::VERSION`] its copies were made with: a page keeps
+    /// those of the version before until it is made again.
+    pub version: i64,
 }
 
 impl PageImage {
     /// A page whose header gave no size is taken as a usual 2:3 page.
-    pub fn new(page: &Page, variants: Vec<(u32, u8)>) -> Self {
+    pub fn new(page: &Page, copies: &[(Kind, u32, u32)], version: i64) -> Self {
         let (width, height) = page.size.map_or((1440, 2160), |s| (s.width, s.height));
+        let find = |k| copies.iter().find(|c| c.0 == k);
         Self {
             hash: page.hash,
             format: page.format.clone(),
             width,
             height,
-            variants,
+            screen: find(Kind::Screen).map(|c| (c.1, c.2)),
+            thumb: find(Kind::Thumb).map(|c| c.1),
+            version,
         }
     }
 
-    /// Whether a browser shows the page itself: not a JPEG XL page with
-    /// copies (most browsers do not read JPEG XL), whose largest copy
-    /// stands in for it.
+    /// Whether a browser may load the page itself: always, but for a page
+    /// browsers cannot show (JPEG XL) with a copy, which stands in for it.
     fn shows_itself(&self) -> bool {
-        self.format != "jxl" || self.variants.is_empty()
+        copies::shown_by_browsers(&self.format) || self.screen.is_none()
     }
 
-    fn url(&self) -> String {
-        if !self.shows_itself()
-            && let Some(&(w, m)) = self.variants.iter().max_by_key(|(w, _)| *w)
-            && let Some(f) = Format::ALL.into_iter().find(|f| m & f.bit() != 0)
-        {
-            return variants::url(&self.hash, w, f);
-        }
+    fn own_url(&self) -> String {
         format!("/p/{}.{}", self.hash.to_hex(), self.format)
     }
 
-    /// `srcset` with the variants in `format`, then the page itself.
-    fn srcset(&self, format: Format) -> String {
-        let mut set: Vec<String> = self
-            .variants
-            .iter()
-            .filter(|(_, m)| m & format.bit() != 0)
-            .map(|(w, _)| format!("{} {w}w", variants::url(&self.hash, *w, format)))
-            .collect();
-        if self.shows_itself() {
-            set.push(format!("{} {}w", self.url(), self.width));
+    fn screen_url(&self, width: u32) -> String {
+        copies::url(&self.hash, Kind::Screen, width, self.version, "jpg")
+    }
+
+    /// The picture's `src`: its screen copy, else the page itself.
+    fn url(&self) -> String {
+        match self.screen {
+            Some((w, _)) => self.screen_url(w),
+            None => self.own_url(),
         }
-        set.join(", ")
+    }
+
+    /// `srcset`: its screen copy and the page itself, so the browser takes
+    /// the page only where it wants more pixels than the copy has. Empty
+    /// for a page without a copy (`src` is the page).
+    fn srcset(&self) -> String {
+        match self.screen {
+            Some((w, _)) if self.shows_itself() => format!(
+                "{} {w}w, {} {}w",
+                self.screen_url(w),
+                self.own_url(),
+                self.width
+            ),
+            _ => String::new(),
+        }
     }
 
     /// The width the page is shown at: the whole page in the window.
@@ -187,41 +204,30 @@ impl PageImage {
         )
     }
 
-    /// The page small, in a grid of photos (a cosplay set): loaded when
-    /// near the view.
+    /// The page small, in a grid of photos (a cosplay set): its thumbnail,
+    /// loaded when near the view; else its screen copy, else itself.
     pub fn thumb(&self, alt: &str) -> Markup {
-        let avif = self
-            .variants
-            .iter()
-            .any(|(_, m)| m & Format::Avif.bit() != 0);
-        let sizes = "(max-width: 700px) 34vw, 200px";
+        let src = match self.thumb {
+            Some(w) => copies::Src::of(&self.hash, Kind::Thumb, w, self.version),
+            None => copies::Src::only(self.url()),
+        };
         html! {
-            picture {
-                @if avif {
-                    source type="image/avif" srcset=(self.srcset(Format::Avif)) sizes=(sizes);
-                }
-                source type="image/webp" srcset=(self.srcset(Format::Webp)) sizes=(sizes);
-                img src=(self.url()) srcset=(self.srcset(Format::Jpeg)) sizes=(sizes)
-                    width=(self.width) height=(self.height) alt=(alt) loading="lazy" decoding="async";
+            picture class="av" {
+                (super::library::avif_source(&src))
+                img src=(src.url) width=(self.width) height=(self.height) alt=(alt) loading="lazy";
             }
         }
     }
 
-    /// The page as a `<picture>`: AVIF (only with AVIF variants: a page
-    /// made before them would load its original there), WebP, then JPEG and
-    /// the page itself.
+    /// The page as the reader first shows it.
     fn picture(&self, number: usize) -> Markup {
-        let avif = self
-            .variants
-            .iter()
-            .any(|(_, m)| m & Format::Avif.bit() != 0);
+        let srcset = self.srcset();
         html! {
-            picture {
-                @if avif {
-                    source type="image/avif" srcset=(self.srcset(Format::Avif)) sizes=(self.sizes());
-                }
-                source type="image/webp" srcset=(self.srcset(Format::Webp)) sizes=(self.sizes());
-                img id="pg" src=(self.url()) srcset=(self.srcset(Format::Jpeg)) sizes=(self.sizes())
+            @if srcset.is_empty() {
+                img id="pg" src=(self.url())
+                    width=(self.width) height=(self.height) alt={ "Page " (number) } fetchpriority="high";
+            } @else {
+                img id="pg" src=(self.url()) srcset=(srcset) sizes=(self.sizes())
                     width=(self.width) height=(self.height) alt={ "Page " (number) } fetchpriority="high";
             }
         }
@@ -885,8 +891,9 @@ pub fn finished(f: &Finished<'_>) -> String {
     .into_string()
 }
 
-/// The book's pages for the reader's script: `{"v": variants version,
-/// "p": [{"h", "f", "w", "ht", "s": [[width, formats]]}],
+/// The book's pages for the reader's script: `{"p": [{"h", "f", "w", "ht",
+/// "s": [screen copy width, height] or null, "t": thumbnail width or null,
+/// "c": the copies' version}],
 /// "vid": [{"h", "f", "at", "n", "d", "w", "ht"}]}`.
 pub fn pages_json(pages: &[PageImage], videos: &[crate::catalog::Video]) -> String {
     let p: Vec<serde_json::Value> = pages
@@ -897,7 +904,9 @@ pub fn pages_json(pages: &[PageImage], videos: &[crate::catalog::Video]) -> Stri
                 "f": p.format,
                 "w": p.width,
                 "ht": p.height,
-                "s": p.variants,
+                "s": p.screen,
+                "t": p.thumb,
+                "c": p.version,
             })
         })
         .collect();
@@ -917,7 +926,7 @@ pub fn pages_json(pages: &[PageImage], videos: &[crate::catalog::Video]) -> Stri
             })
         })
         .collect();
-    serde_json::json!({ "v": variants::VERSION, "p": p, "vid": vids }).to_string()
+    serde_json::json!({ "p": p, "vid": vids }).to_string()
 }
 
 #[cfg(test)]
@@ -925,25 +934,40 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_jpeg_xl_page_shows_its_largest_copy() {
-        let page = |format: &str, variants| PageImage {
+    fn the_page_itself_unless_a_copy_stands_in() {
+        let page = |format: &str, screen| PageImage {
             hash: blake3::hash(b"Starfall"),
             format: format.into(),
-            width: 2000,
-            height: 3000,
-            variants,
+            width: 6000,
+            height: 4000,
+            screen,
+            thumb: Some(540),
+            version: 2,
         };
         let h = blake3::hash(b"Starfall").to_hex();
-        // Most browsers cannot show JPEG XL: its copies stand in for it.
-        let jxl = page("jxl", vec![(720, 3), (1440, 3)]);
-        assert!(jxl.url().contains(".1440.") && jxl.url().ends_with(".jpg"));
-        assert!(!jxl.srcset(Format::Jpeg).contains(&format!("{h}.jxl")));
-        // With no copies yet, and any other page: the page itself too.
-        assert_eq!(page("jxl", vec![]).url(), format!("/p/{h}.jxl"));
-        let png = page("png", vec![(720, 3)]);
+        // A big photo: its screen copy, the page itself where the browser
+        // wants more pixels.
+        let big = page("jpg", Some((2560, 1707)));
+        assert_eq!(big.url(), format!("/p/{h}.screen.2560.c2.jpg"));
+        assert_eq!(
+            big.srcset(),
+            format!("/p/{h}.screen.2560.c2.jpg 2560w, /p/{h}.jpg 6000w")
+        );
+        // Most browsers cannot show JPEG XL: its copy alone.
+        let jxl = page("jxl", Some((2560, 1707)));
+        assert_eq!(jxl.url(), format!("/p/{h}.screen.2560.c2.jpg"));
+        assert!(jxl.srcset().is_empty());
+        // No copy: the page itself.
+        let small = page("png", None);
+        assert_eq!(small.url(), format!("/p/{h}.png"));
+        assert!(small.srcset().is_empty());
         assert!(
-            png.srcset(Format::Jpeg)
-                .ends_with(&format!("/p/{h}.png 2000w"))
+            small
+                .thumb("")
+                .into_string()
+                .contains(&format!(
+                    "<source type=\"image/avif\" srcset=\"/p/{h}.thumb.540.c2.avif\"><img src=\"/p/{h}.thumb.540.c2.jpg\""
+                ))
         );
     }
 

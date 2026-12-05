@@ -1005,7 +1005,7 @@ pub struct DetailBook {
     pub id: i64,
     pub label: String,
     /// Its cover's URL and colour.
-    pub cover: Option<String>,
+    pub cover: Option<crate::copies::Src>,
     pub colour: Option<String>,
     pub pages: i64,
     pub size: u64,
@@ -1036,7 +1036,7 @@ pub struct DetailsPage<'a> {
     /// The books' names, which a cosplay variant's fields are read from.
     pub names: &'a [String],
     /// One book: its first pages, for its cover: (number from 1, URL).
-    pub pages: &'a [(i64, String)],
+    pub pages: &'a [(i64, crate::copies::Src)],
     pub cover: i64,
 }
 
@@ -1078,7 +1078,9 @@ pub fn details_page(p: &DetailsPage<'_>) -> Markup {
                         @for b in p.books.iter().take(6) {
                             div class="fl-cover" {
                                 span class="fl-coverimg" style=[b.colour.as_ref().map(|c| format!("--c:{c}"))] {
-                                    @if let Some(u) = &b.cover { img src=(u) alt="" loading="lazy"; }
+                                    @if let Some(u) = &b.cover {
+                                        picture class="av" { (super::library::avif_source(u)) img src=(u.url) alt="" loading="lazy"; }
+                                    }
                                 }
                                 span class="dim small" { (b.label) }
                             }
@@ -1092,7 +1094,10 @@ pub fn details_page(p: &DetailsPage<'_>) -> Markup {
                                 @for (n, url) in p.pages {
                                     label {
                                         input type="radio" name="cover" value=(n) checked[*n == p.cover];
-                                        img src=(url) alt={ "Page " (n) } loading="lazy";
+                                        picture class="av" {
+                                            (super::library::avif_source(url))
+                                            img src=(url.url) alt={ "Page " (n) } loading="lazy";
+                                        }
                                         span class="small" { (n) }
                                     }
                                 }
@@ -1412,6 +1417,10 @@ pub struct ConvertPage<'a> {
     pub cmp: crate::convert::Preset,
     pub pages: &'a [PreviewPage],
     pub picked_page: usize,
+    /// Pages Default needs more memory for than the process may use.
+    pub heavy: Option<&'a crate::optimise::Heavy>,
+    /// Optimize was sent without accepting that: the warning is marked.
+    pub unaccepted: bool,
 }
 
 /// `2.4 bpp`.
@@ -1442,17 +1451,17 @@ pub fn convert_page(p: &ConvertPage<'_>) -> Markup {
         }
         a class="btn" href=(p.back.0) { "Cancel" }
         button class="btn primary" type="submit" form="convert" disabled[n == 0] data-convert-button {
-            "Convert " (plural(n, ("book", "books")))
+            "Optimize " (plural(n, ("book", "books")))
         }
     };
     let shown = p.pages.get(p.picked_page);
     let link = |cmp: Preset, i: usize| format!("/convert?{}&cmp={}&p={i}", p.query, cmp.as_str());
     flow(Flow {
-        title: "Convert pages",
+        title: "Optimize Pages",
         theme: p.theme,
         follow: p.follow,
         back: p.back,
-        heading: "Convert pages",
+        heading: "✨Optimize Pages",
         sub: html! {
             (p.name) " · "
             @if p.picked { (plural(p.books.len() as i64, ("book", "books"))) " picked" }
@@ -1467,10 +1476,11 @@ pub fn convert_page(p: &ConvertPage<'_>) -> Markup {
                 p class="fl-lead dim" {
                     "Bits per pixel (bpp) is a page's size over its pixels: the higher, the more a preset can take off. "
                     "The books and pages are ranked by it; the preview shows a part of the heaviest pages at 1:1, as the preset makes it. "
-                    "Each page is checked before it counts; a page that wouldn't get smaller stays as it is."
+                    "Each page is checked before it counts; a page that wouldn't get smaller stays as it is. "
+                    "Books keep their place, details and everyone's reading progress."
                 }
                 @if p.scopes.len() > 1 {
-                    nav class="seg cv-scopes" aria-label="What to convert" {
+                    nav class="seg cv-scopes" aria-label="What to optimize" {
                         @for (label, q, on) in p.scopes {
                             a href={ "/convert?" (q) } aria-current=[on.then_some("true")] { (label) }
                         }
@@ -1502,6 +1512,22 @@ pub fn convert_page(p: &ConvertPage<'_>) -> Markup {
                                             }
                                         }
                                     }
+                                }
+                            }
+                        }
+                        @if let Some(h) = p.heavy {
+                            div class={ "note warn cv-heavy" @if p.unaccepted { " cv-ask" } } {
+                                (icon(Icon::TriangleAlert))
+                                span class="grow" {
+                                    b { (plural(h.pages, ("page needs", "pages need"))) " more memory than Koma-1 may use" }
+                                    " With Default, the largest (" (h.largest.0) "×" (h.largest.1) ") needs about " (human_size(h.need))
+                                    "; Koma-1 may use " (human_size(h.memory)) ". They are optimized all the same, one at a time, "
+                                    "but the system may stop the worker if memory runs out. More memory is the fix."
+                                    label class="cv-accept" {
+                                        input type="checkbox" name="heavy" value="1" required data-heavy;
+                                        " Optimize them anyway"
+                                    }
+                                    @if p.unaccepted { span class="small" { "Accept this to optimize with Default, or cancel." } }
                                 }
                             }
                         }
