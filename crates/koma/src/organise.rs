@@ -1683,6 +1683,78 @@ fn run_op(library: &Path, data: &Path, catalog: &mut Catalog, accounts: &Account
     }
 }
 
+/// The last change the worker took up, kept in a file beside the catalogue
+/// so that it outlives it.
+const TAKEN_UP: &str = "changes.last";
+
+fn taken_up(data: &Path) -> i64 {
+    fs::read_to_string(data.join(TAKEN_UP))
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+fn set_taken_up(data: &Path, id: i64) {
+    let tmp = data.join(format!("{TAKEN_UP}.tmp"));
+    let written =
+        fs::write(&tmp, format!("{id}\n")).and_then(|()| fs::rename(&tmp, data.join(TAKEN_UP)));
+    if let Err(e) = written {
+        log::error(
+            "worker: cannot note the last change taken up",
+            &[("error", &e.to_string())],
+        );
+    }
+}
+
+/// The queued changes `new` still to carry out. Those another catalogue
+/// carried out already (koma.db was lost, or an older one put back) are not
+/// done again: they name books by ids that may be other books' here, and
+/// one may be an erase. They are recorded as failed, with the reason.
+fn not_done_before(
+    data: &Path,
+    catalog: &Catalog,
+    accounts: &Accounts,
+    last: i64,
+    new: Vec<Op>,
+) -> Vec<Op> {
+    let mark = taken_up(data);
+    if mark <= last || new.is_empty() {
+        return new;
+    }
+    // A mark past the newest change is another accounts.db's: both were
+    // replaced, and these changes are this one's own.
+    let newest = accounts
+        .recent_ops(1)
+        .ok()
+        .and_then(|o| o.first().map(|o| o.id));
+    if newest.is_none_or(|n| n < mark) {
+        set_taken_up(data, last);
+        return new;
+    }
+    let (before, new): (Vec<Op>, Vec<Op>) = new.into_iter().partition(|o| o.id <= mark);
+    for op in &before {
+        let recorded = catalog.set_op(
+            op.id,
+            "failed",
+            0,
+            0,
+            "not carried out again: koma.db is older than this change",
+        );
+        if let Err(e) = recorded {
+            log::error(
+                "worker: cannot record a change",
+                &[("error", &e.to_string())],
+            );
+        }
+    }
+    log::error(
+        "worker: koma.db is older than changes already made, which are not made again: \
+         was it lost, or an older one put back?",
+        &[("changes", &before.len().to_string())],
+    );
+    new
+}
+
 /// Takes up the changes queued in accounts.db that the catalogue has not
 /// finished: paused ones that may go on, those cut short by a stop, then
 /// new ones, oldest first. Returns whether there were any.
@@ -1694,6 +1766,7 @@ pub fn run(library: &Path, data: &Path, catalog: &mut Catalog) -> bool {
     if let Ok(last) = catalog.last_op()
         && let Ok(new) = accounts.ops_after(last)
     {
+        let new = not_done_before(data, catalog, &accounts, last, new);
         todo.extend(new.iter().map(|o| o.id));
     }
     let ran = !todo.is_empty();
@@ -1732,6 +1805,13 @@ pub fn run(library: &Path, data: &Path, catalog: &mut Catalog) -> bool {
             continue;
         }
         run_op(library, data, catalog, &accounts, &op);
+    }
+    // Only once they are recorded in the catalogue: a change cut short
+    // before that is taken up again.
+    if let Ok(last) = catalog.last_op()
+        && last > taken_up(data)
+    {
+        set_taken_up(data, last);
     }
     // A library a change made (books moved into a new one) gets its row.
     if ran {
