@@ -96,8 +96,10 @@ pub fn page(s: Shell<'_>) -> Markup {
     })
 }
 
-fn brand() -> Markup {
-    html! { a class="brand" href="/" { "koma" span { "/" } "1" } }
+/// The icon and the name, linking to the library: the shell's and the pages'
+/// before it.
+pub(super) fn brand() -> Markup {
+    html! { a class="brand" href="/" { (assets::mark()) "koma" span { "/" } "1" } }
 }
 
 fn sidebar(s: &Shell<'_>) -> Markup {
