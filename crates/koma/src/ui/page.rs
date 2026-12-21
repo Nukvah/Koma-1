@@ -77,6 +77,8 @@ pub fn frame(f: Frame<'_>, body: Markup) -> Markup {
                     meta name="viewport" content="width=device-width,initial-scale=1";
                 }
                 meta name="color-scheme" content="dark light";
+                link rel="icon" href=(assets::icon_ico_url()) sizes="32x32";
+                link rel="icon" href=(assets::icon_svg_url()) type="image/svg+xml";
                 // Added to a Home Screen: an app of its own, no browser bars.
                 link rel="manifest" href=(assets::manifest_url());
                 link rel="apple-touch-icon" href=(assets::touch_icon_url());
@@ -134,6 +136,12 @@ mod tests {
             "{p}"
         );
         assert!(p.contains("rel=\"preload\""), "{p}");
+        for url in [assets::icon_ico_url(), assets::icon_svg_url()] {
+            assert!(
+                p.contains(&format!("<link rel=\"icon\" href=\"{url}\"")),
+                "{p}"
+            );
+        }
         assert!(
             p.contains("<script type=\"speculationrules\">{\"prefetch\""),
             "{p}"

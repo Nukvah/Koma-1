@@ -1,5 +1,10 @@
 # Koma-1
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="crates/koma/assets/brand/logo-on-dark.svg">
+  <img src="crates/koma/assets/brand/logo-on-light.svg" alt="Koma-1" height="64">
+</picture>
+
 A self-hosted server for manga, comics, books and cosplay sets: one Rust
 binary, with a web library and reader that should feel instant.
 Where it is going: [DIRECTION.md](DIRECTION.md). Contributing: [AGENTS.md](AGENTS.md).
