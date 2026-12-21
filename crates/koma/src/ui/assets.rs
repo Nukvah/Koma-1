@@ -6,6 +6,8 @@ use std::collections::HashMap;
 use std::fmt::Write;
 use std::sync::LazyLock;
 
+use maud::{Markup, PreEscaped, html};
+
 /// The token stylesheet: the six themes and what every theme shares.
 pub const TOKENS_CSS: &str = include_str!("../../assets/ui/tokens.css");
 
@@ -439,7 +441,7 @@ pub fn preloads() -> impl Iterator<Item = &'static str> {
 
 /// Koma-1's icon (assets/brand): a comic page of three panels, on nothing,
 /// for a browser's tab.
-const ICON_SVG: &[u8] = include_bytes!("../../assets/brand/icon.svg");
+const ICON_SVG: &str = include_str!("../../assets/brand/icon.svg");
 /// The same for browsers without SVG icons, and for Windows: 16 to 256
 /// pixels, the smallest with wider gaps between the panels.
 const ICON_ICO: &[u8] = include_bytes!("../../assets/brand/koma.ico");
@@ -448,11 +450,17 @@ const ICON_ICO: &[u8] = include_bytes!("../../assets/brand/koma.ico");
 const ICON_180: &[u8] = include_bytes!("../../assets/brand/app-180.png");
 const ICON_192: &[u8] = include_bytes!("../../assets/brand/app-192.png");
 const ICON_512: &[u8] = include_bytes!("../../assets/brand/app-512.png");
-static ICON_SVG_URL: LazyLock<String> = LazyLock::new(|| named("icon", "svg", ICON_SVG));
+static ICON_SVG_URL: LazyLock<String> = LazyLock::new(|| named("icon", "svg", ICON_SVG.as_bytes()));
 static ICON_ICO_URL: LazyLock<String> = LazyLock::new(|| named("icon", "ico", ICON_ICO));
 static ICON_180_URL: LazyLock<String> = LazyLock::new(|| named("icon-180", "png", ICON_180));
 static ICON_192_URL: LazyLock<String> = LazyLock::new(|| named("icon-192", "png", ICON_192));
 static ICON_512_URL: LazyLock<String> = LazyLock::new(|| named("icon-512", "png", ICON_512));
+
+/// The icon in the page itself, beside the name: there with the first
+/// paint, no request of its own. The name says it to a screen reader.
+pub fn mark() -> Markup {
+    html! { i class="mark" aria-hidden="true" { (PreEscaped(ICON_SVG)) } }
+}
 
 /// The icon a browser's tab shows.
 pub fn icon_svg_url() -> &'static str {
@@ -549,7 +557,7 @@ static ASSETS: LazyLock<HashMap<String, Asset>> = LazyLock::new(|| {
         Asset {
             url: ICON_SVG_URL.clone(),
             content_type: "image/svg+xml",
-            body: ICON_SVG,
+            body: ICON_SVG.as_bytes(),
         },
         Asset {
             url: ICON_ICO_URL.clone(),

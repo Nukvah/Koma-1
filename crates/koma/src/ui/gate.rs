@@ -42,7 +42,7 @@ fn gate(title: &str, script: bool, main: Markup) -> String {
                 }
                 main class="gate-main" {
                     div class="gate-box" {
-                        a class="brand" href="/" { "koma" span { "/" } "1" }
+                        (super::shell::brand())
                         (main)
                     }
                 }

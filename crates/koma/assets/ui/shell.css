@@ -30,6 +30,13 @@
   padding: 0 12px;
 }
 .brand span { color: var(--accent); }
+.brand .mark svg {
+  display: inline-block;
+  width: 1.3em;
+  height: 1.3em;
+  margin-right: 0.35em;
+  vertical-align: -0.27em;
+}
 .side-list {
   display: flex;
   flex-direction: column;
