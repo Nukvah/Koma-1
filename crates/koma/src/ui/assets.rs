@@ -437,49 +437,32 @@ pub fn preloads() -> impl Iterator<Item = &'static str> {
     PRELOADS.iter().map(String::as_str)
 }
 
-/// The app's icon at `size` pixels, a PNG: the library sign, in the
-/// accent, on the dark of the reader. Drawn here (four strokes, smoothed at
-/// their edges), so no image file is kept for it.
-fn icon_png(size: u32) -> Vec<u8> {
-    // The strokes of the library icon, on a 24 × 24 grid, with a margin
-    // (an icon is cut to a rounded shape by the phone).
-    const STROKES: [((f32, f32), (f32, f32)); 4] = [
-        ((16.0, 6.0), (20.0, 20.0)),
-        ((12.0, 6.0), (12.0, 20.0)),
-        ((8.0, 8.0), (8.0, 20.0)),
-        ((4.0, 4.0), (4.0, 20.0)),
-    ];
-    let (bg, fg) = ([11.0f32, 12.0, 16.0], [180.0f32, 192.0, 255.0]);
-    let scale = size as f32 / 24.0 * 0.62;
-    let offset = (size as f32 - 24.0 * scale) / 2.0;
-    let half = 1.0 * scale; // a stroke 2 wide on the grid
-    let mut img = image::RgbImage::new(size, size);
-    for (x, y, px) in img.enumerate_pixels_mut() {
-        let (px_x, px_y) = (x as f32 + 0.5, y as f32 + 0.5);
-        let mut cover: f32 = 0.0;
-        for ((ax, ay), (bx, by)) in STROKES {
-            let (ax, ay) = (offset + ax * scale, offset + ay * scale);
-            let (bx, by) = (offset + bx * scale, offset + by * scale);
-            let (dx, dy) = (bx - ax, by - ay);
-            let t = (((px_x - ax) * dx + (px_y - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
-            let d = ((px_x - ax - t * dx).powi(2) + (px_y - ay - t * dy).powi(2)).sqrt();
-            cover = cover.max((half - d + 0.5).clamp(0.0, 1.0));
-        }
-        let mix = |i: usize| (bg[i] + (fg[i] - bg[i]) * cover).round() as u8;
-        *px = image::Rgb([mix(0), mix(1), mix(2)]);
-    }
-    let mut out = std::io::Cursor::new(Vec::new());
-    img.write_to(&mut out, image::ImageFormat::Png)
-        .expect("a PNG is written to memory");
-    out.into_inner()
+/// Koma-1's icon (assets/brand): a comic page of three panels, on nothing,
+/// for a browser's tab.
+const ICON_SVG: &[u8] = include_bytes!("../../assets/brand/icon.svg");
+/// The same for browsers without SVG icons, and for Windows: 16 to 256
+/// pixels, the smallest with wider gaps between the panels.
+const ICON_ICO: &[u8] = include_bytes!("../../assets/brand/koma.ico");
+// On the dark of the reader, with a margin: a phone cuts the icon to its
+// own shape.
+const ICON_180: &[u8] = include_bytes!("../../assets/brand/app-180.png");
+const ICON_192: &[u8] = include_bytes!("../../assets/brand/app-192.png");
+const ICON_512: &[u8] = include_bytes!("../../assets/brand/app-512.png");
+static ICON_SVG_URL: LazyLock<String> = LazyLock::new(|| named("icon", "svg", ICON_SVG));
+static ICON_ICO_URL: LazyLock<String> = LazyLock::new(|| named("icon", "ico", ICON_ICO));
+static ICON_180_URL: LazyLock<String> = LazyLock::new(|| named("icon-180", "png", ICON_180));
+static ICON_192_URL: LazyLock<String> = LazyLock::new(|| named("icon-192", "png", ICON_192));
+static ICON_512_URL: LazyLock<String> = LazyLock::new(|| named("icon-512", "png", ICON_512));
+
+/// The icon a browser's tab shows.
+pub fn icon_svg_url() -> &'static str {
+    &ICON_SVG_URL
 }
 
-static ICON_180: LazyLock<Vec<u8>> = LazyLock::new(|| icon_png(180));
-static ICON_192: LazyLock<Vec<u8>> = LazyLock::new(|| icon_png(192));
-static ICON_512: LazyLock<Vec<u8>> = LazyLock::new(|| icon_png(512));
-static ICON_180_URL: LazyLock<String> = LazyLock::new(|| named("icon-180", "png", &ICON_180));
-static ICON_192_URL: LazyLock<String> = LazyLock::new(|| named("icon-192", "png", &ICON_192));
-static ICON_512_URL: LazyLock<String> = LazyLock::new(|| named("icon-512", "png", &ICON_512));
+/// The icon a browser's tab shows where SVG icons are not known.
+pub fn icon_ico_url() -> &'static str {
+    &ICON_ICO_URL
+}
 
 /// The icon a phone's Home Screen shows (Apple's size).
 pub fn touch_icon_url() -> &'static str {
@@ -564,19 +547,29 @@ static ASSETS: LazyLock<HashMap<String, Asset>> = LazyLock::new(|| {
             body: MANIFEST.as_bytes(),
         },
         Asset {
+            url: ICON_SVG_URL.clone(),
+            content_type: "image/svg+xml",
+            body: ICON_SVG,
+        },
+        Asset {
+            url: ICON_ICO_URL.clone(),
+            content_type: "image/x-icon",
+            body: ICON_ICO,
+        },
+        Asset {
             url: ICON_180_URL.clone(),
             content_type: "image/png",
-            body: ICON_180.as_slice(),
+            body: ICON_180,
         },
         Asset {
             url: ICON_192_URL.clone(),
             content_type: "image/png",
-            body: ICON_192.as_slice(),
+            body: ICON_192,
         },
         Asset {
             url: ICON_512_URL.clone(),
             content_type: "image/png",
-            body: ICON_512.as_slice(),
+            body: ICON_512,
         },
     ]
     .into_iter()
@@ -615,7 +608,7 @@ mod tests {
         assert_eq!(get(organise_js_url()).unwrap().body, ORGANISE_JS.as_bytes());
         assert_eq!(get(add_js_url()).unwrap().body, ADD_JS.as_bytes());
         assert_eq!(get(account_js_url()).unwrap().body, ACCOUNT_JS.as_bytes());
-        assert_eq!(ASSETS.len(), FONTS.len() + 16);
+        assert_eq!(ASSETS.len(), FONTS.len() + 18);
         let m: serde_json::Value =
             serde_json::from_slice(get(manifest_url()).unwrap().body).unwrap();
         for icon in m["icons"].as_array().unwrap() {
@@ -624,6 +617,12 @@ mod tests {
             let size = image::load_from_memory(png.body).unwrap();
             assert_eq!(format!("{0}x{0}", size.width()), icon["sizes"]);
         }
+        assert!(get(icon_svg_url()).unwrap().body.starts_with(b"<svg"));
+        assert_eq!(
+            get(icon_ico_url()).unwrap().body[..4],
+            [0, 0, 1, 0],
+            "an icon file"
+        );
         assert!(get(touch_icon_url()).unwrap().body.starts_with(b"\x89PNG"));
         assert!(get("/a/ui.0000000000000000.css").is_none());
     }
