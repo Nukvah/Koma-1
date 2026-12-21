@@ -2,16 +2,14 @@
 
 ## Using Koma-1
 
-[koma1/](koma1/index.md) is the documentation for people who run and use
-Koma-1. It is written to be published at `nukvah.github.io/koma1/`, by copying
-the folder into the website's repository as it is. To keep that possible:
+The documentation for people who run and use Koma-1 is on the website:
+<https://nukvah.github.io/koma1/docs/>. Its pages are kept in
+[the website's repository](https://github.com/Nukvah/nukvah.github.io), in
+`koma1/docs/`. A change here that alters what a page says needs a change there.
 
-- Link between its pages by file name (`install.md#https`), and to anything
-  outside the folder by its full address.
-- One `#` heading a page, plain Markdown, and no front matter.
-- `koma1/naming.md` is read by a test: keep its headings and tables (see
-  [development.md](development.md#naming-standard)). It stays here even once
-  the site has a copy.
+One page starts here: [koma1/naming.md](koma1/naming.md), names and metadata. A
+test reads it (see [development.md](development.md#naming-standard)), so change
+it here first, then copy it to the website. Link from it by full address.
 
 ## Working on Koma-1
 

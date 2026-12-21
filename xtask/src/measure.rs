@@ -18,7 +18,7 @@ const MIB: f64 = 1024.0 * 1024.0;
 /// The smallest hardware Koma-1 must keep working on (the floor, not the
 /// target): 2 CPUs and 1 GB of memory.
 const LIMITS: [&str; 4] = ["--cpus", "2", "--memory", "1g"];
-/// Matches the hardening a deployment should have (docs/koma1/install.md).
+/// Matches the hardening a deployment should have (https://nukvah.github.io/koma1/docs/install/).
 const HARDENING: [&str; 5] = [
     "--read-only",
     "--cap-drop",

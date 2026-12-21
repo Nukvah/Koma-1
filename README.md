@@ -44,23 +44,25 @@ docker logs koma    # shows the setup code
 
 Open <http://localhost:8080>, enter the setup code, and make your account and
 your first library. To keep it running, use the Compose file in
-[Install](docs/koma1/install.md).
+[Install](https://nukvah.github.io/koma1/docs/install/).
 
 ## Documentation
 
-- **Set up:** [Install](docs/koma1/install.md) ·
-  [Adding books](docs/koma1/adding-books.md) ·
-  [Accounts](docs/koma1/accounts.md)
-- **Use:** [Reading](docs/koma1/reading.md) ·
-  [Organising](docs/koma1/organising.md) ·
-  [Names and metadata](docs/koma1/naming.md) ·
-  [Downloads and takeout](docs/koma1/takeout.md)
-- **Look after:** [Maintenance](docs/koma1/maintenance.md) ·
-  [Commands and settings](docs/koma1/reference.md)
+The user docs are on the [website](https://nukvah.github.io/koma1/docs/).
+
+- **Set up:** [Install](https://nukvah.github.io/koma1/docs/install/) ·
+  [Adding books](https://nukvah.github.io/koma1/docs/adding-books/) ·
+  [Accounts](https://nukvah.github.io/koma1/docs/accounts/)
+- **Use:** [Reading](https://nukvah.github.io/koma1/docs/reading/) ·
+  [Organising](https://nukvah.github.io/koma1/docs/organising/) ·
+  [Names and metadata](https://nukvah.github.io/koma1/docs/naming/) ·
+  [Downloads and takeout](https://nukvah.github.io/koma1/docs/takeout/)
+- **Look after:** [Maintenance](https://nukvah.github.io/koma1/docs/maintenance/) ·
+  [Commands and settings](https://nukvah.github.io/koma1/docs/reference/)
 - **Contribute:** [Direction](DIRECTION.md) ·
   [How it is put together](AGENTS.md) ·
   [Build and test](docs/development.md) ·
-  [What comes next](docs/GOALS.md) · [All docs](docs/README.md)
+  [What comes next](docs/GOALS.md) · [More project notes](docs/README.md)
 
 ## Licence
 

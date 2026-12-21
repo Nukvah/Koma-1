@@ -9,7 +9,7 @@ are made up.
 From strongest to weakest:
 
 1. Details edited in Koma-1 (and answers given in the fix-up queue).
-2. `<name>.metadata.json` next to the book: what a [takeout](takeout.md) writes.
+2. `<name>.metadata.json` next to the book: what a [takeout](https://nukvah.github.io/koma1/docs/takeout/) writes.
 3. `metadata.json` inside the book.
 4. `ComicInfo.xml` inside the book.
 5. The file name, read by the rules below.
