@@ -26,7 +26,7 @@ allow = [
     # to_method (rav1d, AVIF decoding): public domain.
     "CC0-1.0",
     # jpeg-encoder (test pages). Permissive; binaries must say they are
-    # "based in part on the work of the Independent JPEG Group": README.md
+    # "based in part on the work of the Independent JPEG Group": THIRD-PARTY-NOTICES.md
     # does, for jpegli, built with libjpeg's headers.
     "IJG",
     "MIT",

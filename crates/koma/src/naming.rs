@@ -1,4 +1,4 @@
-//! The naming standard (docs/naming.md, "Naming standard"): the name a book
+//! The naming standard (docs/koma1/naming.md, "Naming standard"): the name a book
 //! gets, the rename plan of a series or a library, the fix-up queue of what
 //! cannot be named safely, and the tidy that keeps a cosplay library in
 //! `Cosplayer / Set / variant` folders.
