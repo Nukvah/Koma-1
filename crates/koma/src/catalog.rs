@@ -463,6 +463,23 @@ CREATE TABLE IF NOT EXISTS cosplayer_names (
     PRIMARY KEY (library, spelling)
 ) WITHOUT ROWID;";
 
+/// The books' files the catalogue let go of (a book erased or read again, a
+/// kept original freed), written by triggers in the change that did it.
+/// Only a file listed here is ever deleted as a book's: one the catalogue
+/// has never heard of may be a book that a lost or older koma.db no longer
+/// lists ([`crate::blobs::free_unused`]).
+const RELEASED: &str = "CREATE TABLE IF NOT EXISTS released (
+    hash      BLOB PRIMARY KEY        -- blob <hash>.<ext>
+) WITHOUT ROWID;
+CREATE TRIGGER IF NOT EXISTS book_erased AFTER DELETE ON books
+    WHEN OLD.original IS NOT NULL
+    BEGIN INSERT OR IGNORE INTO released (hash) VALUES (OLD.original); END;
+CREATE TRIGGER IF NOT EXISTS book_replaced AFTER UPDATE OF original ON books
+    WHEN OLD.original IS NOT NULL AND OLD.original IS NOT NEW.original
+    BEGIN INSERT OR IGNORE INTO released (hash) VALUES (OLD.original); END;
+CREATE TRIGGER IF NOT EXISTS kept_erased AFTER DELETE ON kept_originals
+    BEGIN INSERT OR IGNORE INTO released (hash) VALUES (OLD.original); END;";
+
 /// Schema 12 to 13: organising the library.
 const MIGRATE_12_TO_13: &str = "ALTER TABLE books ADD COLUMN trash INTEGER;";
 
@@ -873,6 +890,7 @@ impl Catalog {
         catalog.migrate()?;
         // Tables added without a new schema version (each made if missing).
         catalog.conn.execute_batch(NAMING)?;
+        catalog.conn.execute_batch(RELEASED)?;
         Ok(catalog)
     }
 
@@ -2841,6 +2859,35 @@ impl Catalog {
                  UNION SELECT hash FROM convert_pages WHERE hash IS NOT NULL")?,
             set("SELECT hash FROM pages UNION SELECT hash FROM videos")?,
         ))
+    }
+
+    /// The books' files the catalogue let go of, not freed yet.
+    pub fn released(&self) -> Result<Hashes, Error> {
+        let mut stmt = self.conn.prepare("SELECT hash FROM released")?;
+        let rows = stmt.query_map([], |r| r.get::<_, Vec<u8>>(0))?;
+        let mut out = Hashes::new();
+        for h in rows {
+            if let Ok(h) = <[u8; 32]>::try_from(h?.as_slice()) {
+                out.insert(h);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Forgets that these files were let go of: they are freed, or a book
+    /// has them again.
+    pub fn forget_released<'a>(
+        &self,
+        hashes: impl Iterator<Item = &'a [u8; 32]>,
+    ) -> Result<(), Error> {
+        let tx = self.conn.unchecked_transaction()?;
+        {
+            let mut stmt = tx.prepare("DELETE FROM released WHERE hash = ?1")?;
+            for h in hashes {
+                stmt.execute([&h[..]])?;
+            }
+        }
+        tx.commit()
     }
 
     /// The hashes whose blob the catalogue says is in the store now (for

@@ -893,7 +893,13 @@ docs/prototype/design (select, move, jobs, trash, details).
   library or the trash) still has: originals, pages, chapters, and the
   copies made from them (`BlobStore::sweep`, by the hash in the name).
   It runs after an erase or an empty, after the keep time erases, and
-  once when the worker starts. A blob two books share stays while either
+  once when the worker starts. A book's file goes only if the catalogue
+  let go of it: triggers write its hash in `released` when a book is
+  erased or its file replaced, or a kept original is freed. One the
+  catalogue never knew (koma.db lost, or an older one put back) is kept
+  and counted. The worker also notes the last change it took up in
+  `<data>/changes.last`, and never makes one again that a newer catalogue
+  made: its ids may be other books' (`tests/lost_catalogue.rs`). A blob two books share stays while either
   is kept, and is never mentioned to anyone (a duplicate is reported only
   in the folder it is added to). The worker erases items past the keep time
   (accounts.db `meta` `trash-days`, 30 by default, 0 for never) once a

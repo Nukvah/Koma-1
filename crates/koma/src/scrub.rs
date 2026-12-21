@@ -2,7 +2,8 @@
 //!
 //! Run with the worker stopped (it takes the worker's lock): first the
 //! blobs nothing needs are freed, as the worker does
-//! ([`crate::blobs::free_unused`]): those of books gone for good, page
+//! ([`crate::blobs::free_unused`]; books' files the catalogue does not know
+//! are kept and counted): those of books gone for good, page
 //! copies of pages no longer in the library or of another
 //! `copies::VERSION`, and copies of the chain before schema 27 no longer
 //! listed in `old_copies`. Then every content blob
@@ -40,6 +41,9 @@ pub struct Report {
     pub unreadable: Vec<(PathBuf, String)>,
     /// Hashes the catalogue says are stored, with no blob on disk.
     pub missing: Vec<blake3::Hash>,
+    /// Books' files the catalogue does not know, kept (not an error: the
+    /// catalogue's own books are all right).
+    pub unknown: usize,
     /// Changes of the journal left running or paused.
     pub unfinished: usize,
 }
@@ -55,11 +59,12 @@ impl Report {
 /// holds the worker's lock. Each finding is logged, then one summary line.
 pub fn scrub(data: &Path, catalog: &Catalog) -> Result<Report, String> {
     let started = Instant::now();
-    crate::blobs::free_unused(data, catalog);
+    let unknown = crate::blobs::free_unused(data, catalog);
 
     let blobs = content_blobs(&data.join("blobs")).map_err(|e| e.to_string())?;
     let mut report = Report {
         blobs: blobs.len(),
+        unknown,
         ..Report::default()
     };
     let present: Hashes = blobs.iter().map(|(_, h)| *h.as_bytes()).collect();
@@ -130,6 +135,7 @@ pub fn scrub(data: &Path, catalog: &Catalog) -> Result<Report, String> {
             ("changed", &report.changed.len().to_string()),
             ("unreadable", &report.unreadable.len().to_string()),
             ("missing", &report.missing.len().to_string()),
+            ("unknown", &report.unknown.to_string()),
             ("unfinished", &report.unfinished.to_string()),
             ("ms", &started.elapsed().as_millis().to_string()),
         ],
