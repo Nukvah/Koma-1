@@ -5,6 +5,7 @@ description = "Koma-1: a self-hosted manga server in one binary (serve, worker, 
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [dependencies]
 # Accounts: passwords (argon2id, pure Rust), random tokens from the OS, and

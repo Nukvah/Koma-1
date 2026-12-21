@@ -164,28 +164,48 @@ impl BlobStore {
     }
 }
 
+/// Whether a blob with this extension is a book's file: what nothing else
+/// can make again, unlike a page, a chapter or a page copy.
+fn is_book(ext: &str) -> bool {
+    crate::drops::BOOK_EXTENSIONS
+        .iter()
+        .any(|b| b.eq_ignore_ascii_case(ext))
+}
+
+/// What a sweep did ([`BlobStore::sweep`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Swept {
+    /// Files deleted, and their bytes.
+    pub files: usize,
+    pub bytes: u64,
+    /// Books' files the catalogue does not know, left where they are.
+    pub unknown: usize,
+}
+
 impl BlobStore {
     /// Removes every blob not needed: a blob itself (`<hash>.<ext>`) unless
-    /// its hash is in `own`; a page copy
+    /// its hash is in `own`, and a book's file only if it is in `released`
+    /// too, so that a book the catalogue never knew (koma.db lost, or an
+    /// older one put back) is kept and counted; a page copy
     /// (`<hash>.<kind>.<width>.c<n>.<format>`) unless its page's hash is in
     /// `made` and it is of this [`crate::copies::VERSION`], or of an older
     /// one for a page in `older` (still served until it is made again); a copy of the chain before schema 27
     /// (`<hash>.<width>.v<n>.<format>`) unless its page's hash is in `old`,
     /// the pages whose old copies are still listed. The temporary folder,
-    /// and names that are not a hash, are left. Returns how many files went,
-    /// and their bytes.
+    /// and names that are not a hash, are left.
     pub fn sweep(
         &self,
         own: &HashSet<[u8; 32]>,
+        released: &HashSet<[u8; 32]>,
         made: &HashSet<[u8; 32]>,
         older: &HashSet<[u8; 32]>,
         old: &HashSet<[u8; 32]>,
-    ) -> io::Result<(usize, u64)> {
+    ) -> io::Result<Swept> {
         let current = format!("c{}", crate::copies::VERSION);
-        let (mut files, mut bytes) = (0, 0);
+        let mut swept = Swept::default();
         let dirs = match fs::read_dir(&self.root) {
             Ok(d) => d,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((0, 0)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(swept),
             Err(e) => return Err(e),
         };
         for dir in dirs.flatten() {
@@ -205,7 +225,12 @@ impl BlobStore {
                 };
                 let parts: Vec<&str> = rest.split('.').collect();
                 let keep = match parts.as_slice() {
-                    [_] => own.contains(hash.as_bytes()),
+                    [_] if own.contains(hash.as_bytes()) => true,
+                    [ext] if is_book(ext) && !released.contains(hash.as_bytes()) => {
+                        swept.unknown += 1;
+                        true
+                    }
+                    [_] => false,
                     [_, _, v, _] if v.starts_with('c') => {
                         made.contains(hash.as_bytes())
                             && (*v == current || older.contains(hash.as_bytes()))
@@ -219,15 +244,15 @@ impl BlobStore {
                 let len = f.metadata().map_or(0, |m| m.len());
                 match fs::remove_file(f.path()) {
                     Ok(()) => {
-                        files += 1;
-                        bytes += len;
+                        swept.files += 1;
+                        swept.bytes += len;
                     }
                     Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                     Err(e) => return Err(e),
                 }
             }
         }
-        Ok((files, bytes))
+        Ok(swept)
     }
 }
 
@@ -301,10 +326,13 @@ pub fn fill_crcs(data: &Path, catalog: &crate::catalog::Catalog) {
 /// other pages, and a photo folder's images once packed into one archive
 /// (their variants stay). The books of a takeout that can still be
 /// downloaded are kept (7 days). A blob two books share stays while either is kept, the
-/// trash's books included. Only the worker (or `koma scan`) calls it, never
+/// trash's books included. A book's file the catalogue never knew is not
+/// deleted but logged: koma.db may have been lost, or an older one put back,
+/// and the file may be the only copy of the book. Returns how many of those
+/// there are. Only the worker (or `koma scan`) calls it, never
 /// while it is storing: what it stores is in the catalogue by the time it
 /// calls this. Errors are logged.
-pub fn free_unused(data: &Path, catalog: &crate::catalog::Catalog) {
+pub fn free_unused(data: &Path, catalog: &crate::catalog::Catalog) -> usize {
     let swept = catalog
         .forget_unused_copies()
         .map_err(|e| e.to_string())
@@ -314,9 +342,11 @@ pub fn free_unused(data: &Path, catalog: &crate::catalog::Catalog) {
             let older = catalog
                 .pages_with_copies_before(crate::copies::VERSION)
                 .map_err(|e| e.to_string())?;
-            Ok((own, made, older, old))
+            let released = catalog.released().map_err(|e| e.to_string())?;
+            Ok((own, made, older, old, released))
         })
-        .map(|(mut own, made, older, old)| {
+        .and_then(|(mut own, made, older, old, released)| {
+            let mut held = HashSet::new();
             // A takeout that can still be downloaded keeps its books' bytes,
             // even if they were erased since.
             if let Ok(Some(a)) =
@@ -325,24 +355,44 @@ pub fn free_unused(data: &Path, catalog: &crate::catalog::Catalog) {
             {
                 for t in live {
                     if let Some(plan) = crate::takeout::Plan::from_json(&t.plan) {
-                        own.extend(plan.hashes().map(|h| *h.as_bytes()));
+                        held.extend(plan.hashes().map(|h| *h.as_bytes()));
                     }
                 }
             }
-            (own, made, older, old)
-        })
-        .and_then(|(own, made, older, old)| {
-            BlobStore::new(data)
-                .sweep(&own, &made, &older, &old)
-                .map_err(|e| e.to_string())
+            own.extend(&held);
+            let swept = BlobStore::new(data)
+                .sweep(&own, &released, &made, &older, &old)
+                .map_err(|e| e.to_string())?;
+            // Freed now, or a book's again; those held go later.
+            catalog
+                .forget_released(released.difference(&held))
+                .map_err(|e| e.to_string())?;
+            Ok(swept)
         });
     match swept {
-        Ok((0, _)) => {}
-        Ok((files, bytes)) => crate::log::info(
-            "blobs: freed",
-            &[("files", &files.to_string()), ("bytes", &bytes.to_string())],
-        ),
-        Err(e) => crate::log::error("blobs: cannot free", &[("error", &e)]),
+        Ok(s) => {
+            if s.files > 0 {
+                crate::log::info(
+                    "blobs: freed",
+                    &[
+                        ("files", &s.files.to_string()),
+                        ("bytes", &s.bytes.to_string()),
+                    ],
+                );
+            }
+            if s.unknown > 0 {
+                crate::log::error(
+                    "blobs: stored books the catalogue does not know, kept: was koma.db lost, \
+                     or an older one put back?",
+                    &[("books", &s.unknown.to_string())],
+                );
+            }
+            s.unknown
+        }
+        Err(e) => {
+            crate::log::error("blobs: cannot free", &[("error", &e)]);
+            0
+        }
     }
 }
 

@@ -59,6 +59,17 @@ the library in `library/`. `--trust-header` and `--trust-proxy` sign
 people in through a sign-in proxy (see [docs/running.md](docs/running.md)).
 Logs are JSON lines on stderr.
 
+## Licence
+
+Koma-1 is licensed under either of the [MIT licence](LICENSE-MIT) or the
+[Apache License, Version 2.0](LICENSE-APACHE), at your option. The H.264 and
+HEVC decoders in `crates/koma-h26x` come from threers, under the
+[MIT licence](crates/koma-h26x/LICENSE-threers).
+
+Unless you say otherwise, any contribution you submit for inclusion in Koma-1,
+as defined in the Apache-2.0 licence, is dual licensed as above, without any
+additional terms or conditions.
+
 ## Third-party notices
 
 This software is based in part on the work of the Independent JPEG Group

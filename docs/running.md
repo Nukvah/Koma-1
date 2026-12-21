@@ -8,6 +8,7 @@ Koma-1 is one image with two long-running modes that share one folder,
 | `library/` | taken in once: books found here (CBZ, ZIP, CB7 (7z), CBR (RAR), PDF and EPUB files, and folders of images) when the worker first starts are added, and the folder is not read again. It is never changed: delete it once the first scan is done, if you like. |
 | `koma.db`, `blobs/` | the catalogue, which is the library (every book's name, folder and series), and the blob store, which holds its bytes: every book's file (`<hash>.<ext>`, a hard link to where it came from where it can be), and the page copies |
 | `accounts.db` | the accounts |
+| `changes.last` | the last change the worker took up, so that none is made twice if `koma.db` is replaced |
 | `uploads/`, `logs/` | uploads waiting to be filed, and the monthly upload log (`uploads-YYYY-MM.log`) |
 
 `koma worker` files uploads, carries out changes and makes the page copies.
@@ -376,7 +377,8 @@ docker compose run --rm worker scrub
 docker compose start worker
 ```
 
-It frees what nothing needs any more (as the worker does), then reads every
+It frees what nothing needs any more (as the worker does, and never a book
+the catalogue does not know: see [below](#if-komadb-is-lost)), then reads every
 stored book, page and chapter again and checks its BLAKE3 hash against its
 name. A file whose bytes changed (a book edited in place where it was
 imported from, or a bad disk) is logged with the books it belongs to, and so
@@ -384,6 +386,20 @@ is one the catalogue has but the disk does not; neither is changed. Changes
 left unfinished are counted: the worker carries on with them when it starts.
 It exits 0 when everything matches (or nothing is stored yet) and 3 when
 something changed or is missing. The library folder itself is not read: the blobs are the books.
+
+## If koma.db is lost
+
+`koma.db` holds every book's name, folder and series; the files in `blobs/`
+are named by their hash. If it is lost, or an older copy is put back, the
+worker keeps the books' files it does not know, whatever they are, and logs
+how many there are each time it looks for files to free (`blobs: stored books
+the catalogue does not know, kept`). Changes made after that copy are not
+made again either: they show on `/jobs` as failed, with the reason. The kept
+books take space but are not shown. To have them back, stop Koma-1 and put
+back a `koma.db` that lists them (with its `koma.db-wal`, if there is one).
+With none, copy the book files (`.cbz`, `.epub`…) out of `blobs/` to another
+folder and [import](#importing-books-you-already-have) it: the books come
+back, named by their hash until you rename them.
 
 ## Health and logs
 
