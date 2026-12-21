@@ -5,6 +5,7 @@ description = "WebP encoding for Koma-1, lossy and lossless: safe functions over
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [dependencies]
 # libwebp 1.6, built from its vendored C source with `cc`: nothing at runtime.

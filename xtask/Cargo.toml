@@ -5,6 +5,7 @@ description = "Project tasks for Koma-1: budget checks run by CI (cargo xtask bu
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [dependencies]
 koma-fixtures = { path = "../crates/koma-fixtures" }
