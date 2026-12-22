@@ -26,7 +26,10 @@ use sha2::{Digest, Sha256};
 /// half is the project's `KOMA_UPDATE_KEY`: docs/development.md, "The update
 /// key". To change keys, a release signed with the old one must list the new.
 /// With none, Koma-1 looks for no updates.
-pub const KEYS: &[[u8; 32]] = &[];
+pub const KEYS: &[[u8; 32]] = &[[
+    0x72, 0x10, 0x33, 0x29, 0x79, 0x98, 0x9a, 0x48, 0x9e, 0xf3, 0x2f, 0xa1, 0x2d, 0x33, 0x55, 0xbb,
+    0xc9, 0x40, 0x6e, 0xa0, 0x8b, 0x58, 0x75, 0xdd, 0x8f, 0x1c, 0x77, 0x4f, 0x74, 0xd0, 0xf4, 0x08,
+]];
 
 /// The signed text's name, in a release and in the folder an update waits in.
 pub const FILE: &str = "koma-update.txt";
