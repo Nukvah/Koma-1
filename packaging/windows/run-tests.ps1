@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 $built = '/home/runner/work/Koma-1/Koma-1'
 $debug = "$built/target/x86_64-pc-windows-gnu/debug"
 New-Item -ItemType Directory -Force $debug | Out-Null
-Copy-Item -Recurse -Force crates "$built/"
+Copy-Item -Recurse -Force crates, docs "$built/"
 Copy-Item "$Handed/koma.exe" "$debug/koma.exe"
 New-Item -ItemType Directory -Force "$debug/deps" | Out-Null
 $tests = Get-ChildItem "$Handed/tests/*.exe"

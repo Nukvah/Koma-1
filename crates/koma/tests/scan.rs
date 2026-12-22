@@ -99,7 +99,25 @@ fn backdate(dir: &Path) {
             backdate(&entry.path());
         }
     }
-    fs::File::open(dir).unwrap().set_modified(old).unwrap();
+    folder(dir).set_modified(old).unwrap();
+}
+
+/// A folder opened to set its time.
+#[cfg(unix)]
+fn folder(dir: &Path) -> fs::File {
+    fs::File::open(dir).unwrap()
+}
+
+#[cfg(windows)]
+fn folder(dir: &Path) -> fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    const WRITE_ATTRIBUTES: u32 = 0x100;
+    const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    fs::File::options()
+        .access_mode(WRITE_ATTRIBUTES)
+        .custom_flags(BACKUP_SEMANTICS)
+        .open(dir)
+        .unwrap()
 }
 
 impl Drop for Setup {
@@ -453,7 +471,7 @@ fn scan_single(zip: Vec<u8>) -> String {
     let mut catalog = Catalog::open(&dir.join("koma.db")).unwrap();
     let report = scan(&library, &dir, &mut catalog).unwrap();
     let errors = catalog.errors().unwrap();
-    fs::remove_dir_all(&dir).unwrap();
+    let _ = fs::remove_dir_all(&dir);
     assert_eq!(report.failed, 1);
     errors[0].1.clone()
 }
@@ -628,7 +646,7 @@ fn scan_named(name: &str, bytes: Vec<u8>) -> (ScanReport, Vec<(String, String)>)
     let mut catalog = Catalog::open(&dir.join("koma.db")).unwrap();
     let report = scan(&library, &dir, &mut catalog).unwrap();
     let errors = catalog.errors().unwrap();
-    fs::remove_dir_all(&dir).unwrap();
+    let _ = fs::remove_dir_all(&dir);
     (report, errors)
 }
 

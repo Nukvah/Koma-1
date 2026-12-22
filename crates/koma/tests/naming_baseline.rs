@@ -383,7 +383,7 @@ fn photo_folders_read_their_metadata_too() {
     let mut catalog = Catalog::open(&root.join("koma.db")).unwrap();
     scan(&root.join("library"), &root, &mut catalog).unwrap();
     let got = catalog.details("Mirelle/Starfall Bunny").unwrap().unwrap();
-    fs::remove_dir_all(&root).unwrap();
+    let _ = fs::remove_dir_all(&root);
     assert_eq!(got.title, "Starfall Bunny");
     assert_eq!(got.publishers, ["Lumen Studio"]);
 }

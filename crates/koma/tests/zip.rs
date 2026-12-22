@@ -44,7 +44,7 @@ fn reads_the_made_up_library_in_reading_order() {
             }
         }
     }
-    std::fs::remove_dir_all(&root).unwrap();
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]

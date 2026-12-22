@@ -265,7 +265,13 @@ pub fn read_with(
     done.store(true, Ordering::Release);
     let _ = watchdog.join();
     let said = errors.join().unwrap_or_default();
-    let said = said.lines().last().unwrap_or_default().trim().to_owned();
+    // A panic ends with a note on how to see more of it.
+    let said = said
+        .lines()
+        .rfind(|l| !l.trim().is_empty() && !l.starts_with("note: "))
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
     if timed_out.load(Ordering::Acquire) {
         return Err(Error::Killed(format!(
             "it took longer than {} s",
@@ -511,8 +517,12 @@ fn child_run(args: &[OsString]) -> Result<(), String> {
         Format::CheckWalls => {
             let opens = File::open(path).is_ok();
             let makes = File::create("koma-sandbox-check").is_ok();
-            let connects = std::net::TcpStream::connect(("127.0.0.1", 9)).is_ok()
-                || std::net::UdpSocket::bind(("127.0.0.1", 0)).is_ok();
+            // Where Windows' sockets cannot even start, std panics.
+            let connects = std::panic::catch_unwind(|| {
+                std::net::TcpStream::connect(("127.0.0.1", 9)).is_ok()
+                    || std::net::UdpSocket::bind(("127.0.0.1", 0)).is_ok()
+            })
+            .unwrap_or(false);
             let program = if cfg!(windows) {
                 r"C:\Windows\System32\whoami.exe"
             } else {

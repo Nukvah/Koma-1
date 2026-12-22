@@ -61,7 +61,8 @@ fn cbrs_are_read_once_in_the_sandbox() {
     assert_eq!(
         (report.indexed, report.failed),
         (books.len(), 2),
-        "{report:?}"
+        "{report:?} {:?}",
+        c.errors()
     );
 
     let blobs = BlobStore::new(&data);
