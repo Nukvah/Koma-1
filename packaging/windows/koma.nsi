@@ -315,13 +315,26 @@ Function un.onInit
 FunctionEnd
 
 Function un.LibraryPage
-  !insertmacro MUI_HEADER_TEXT "Your library is kept" "Install Koma-1 again later and it is all still there."
+  !insertmacro MUI_HEADER_TEXT "Keep or delete your library?" "Choose what happens to your books, accounts and reading progress."
   nsDialogs::Create 1018
   Pop $0
-  ${NSD_CreateLabel} 0 0 100% 24u "Your books, accounts and reading progress stay in this folder:$\r$\n$Data"
+  ${NSD_CreateLabel} 0 0 100% 24u "Your library is in this folder:$\r$\n$Data"
   Pop $0
-  ${NSD_CreateCheckbox} 0 34u 100% 12u "Delete my library too"
+  ${NSD_CreateFirstRadioButton} 0 32u 100% 12u "&Keep my library"
+  Pop $1
+  ${NSD_CreateLabel} 12u 45u -12u 12u "Install Koma-1 again later and it is all still there."
+  Pop $0
+  ${NSD_CreateAdditionalRadioButton} 0 65u 100% 12u "&Delete my library and all its files"
   Pop $Check
+  ${NSD_CreateLabel} 12u 78u -12u 36u "Warning: every book in this folder is deleted for good, with all accounts and reading progress. They do not go to the Recycle Bin. Copy what you want to keep somewhere else first."
+  Pop $0
+  SetCtlColors $0 "B00020" transparent
+  ; Back from the next page, the choice is as it was left.
+  ${If} $Keep = 0
+    ${NSD_Check} $Check
+  ${Else}
+    ${NSD_Check} $1
+  ${EndIf}
   nsDialogs::Show
 FunctionEnd
 
@@ -329,7 +342,7 @@ Function un.LibraryLeave
   StrCpy $Keep 1
   ${NSD_GetState} $Check $0
   ${If} $0 = ${BST_CHECKED}
-    MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "Delete this folder and everything in it?$\r$\n$\r$\n$Data$\r$\n$\r$\nEvery book you added to Koma-1, the accounts and the reading progress are gone for good." IDYES delete
+    MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "Delete this folder and everything in it?$\r$\n$\r$\n$Data$\r$\n$\r$\nEvery book you added to Koma-1, the accounts and the reading progress are gone for good. This cannot be undone." IDYES delete
     Abort
     delete:
     StrCpy $Keep 0
@@ -352,7 +365,11 @@ Section "Uninstall"
   ${If} $Keep = 0
     ${If} $Data != ""
     ${AndIf} ${FileExists} "$Data\accounts.db"
+      ClearErrors
       RMDir /r "$Data"
+      ${If} ${Errors}
+        MessageBox MB_OK|MB_ICONEXCLAMATION "Some files could not be deleted: another program may be using them. You can delete this folder yourself:$\r$\n$\r$\n$Data" /SD IDOK
+      ${EndIf}
     ${EndIf}
     DeleteRegKey HKLM "${SETTINGS}"
   ${EndIf}

@@ -47,9 +47,16 @@ Start-Sleep 4
 Picture '6-uninstall'
 Press '{ENTER}'
 Picture '7-uninstall-library'
+# Delete the library: chosen, then confirmed.
+$library = (Get-ItemProperty HKLM:\Software\Koma-1).Data
+Press '%d'
 Press '{ENTER}'
+Picture '8-uninstall-warning'
+Write-Output "before the answer, the library is there: $(Test-Path $library)"
+Press 'y'
 Start-Sleep 10
-Picture '8-uninstalled'
+Picture '9-uninstalled'
+Write-Output "after it, the library is there: $(Test-Path $library)"
 Press '{ENTER}'
 $p.WaitForExit(20000) | Out-Null
 Start-Process $un "/S /DELETELIBRARY _?=$env:ProgramFiles\Koma-1" -Wait
