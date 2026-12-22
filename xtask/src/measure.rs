@@ -741,13 +741,18 @@ fn extract_binary(image: &str) -> Result<PathBuf, String> {
     Ok(target)
 }
 
-/// Time from spawning `koma serve` to its first successful health check.
+/// Time from spawning `koma serve` to its first successful health check, on
+/// a new data folder: without one it can write to, koma is not healthy.
 fn cold_start(binary: &Path) -> Result<Duration, String> {
+    let data = std::env::temp_dir().join(format!("koma-cold-start-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&data);
+    fs::create_dir_all(&data).map_err(|e| e.to_string())?;
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, free_port()?));
     let start = Instant::now();
     let mut child = Command::new(binary)
         .arg("serve")
         .env("KOMA_LISTEN", addr.to_string())
+        .env("KOMA_DATA", &data)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -766,6 +771,7 @@ fn cold_start(binary: &Path) -> Result<Duration, String> {
     };
     let _ = child.kill();
     let _ = child.wait();
+    let _ = fs::remove_dir_all(&data);
     result
 }
 
