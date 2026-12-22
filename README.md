@@ -8,6 +8,8 @@
 A self-hosted server for manga, comics, books and cosplay sets. It runs on your
 own machine, and you read in the browser on a desktop, a tablet or a phone.
 
+<a href="https://github.com/Nukvah/Koma-1/releases/latest"><img src="docs/img/windows.svg" alt="Download for Windows" height="44"></a>
+<a href="https://nukvah.github.io/koma1/demo/"><img src="docs/img/demo.svg" alt="Try the demo" height="44"></a>
 <a href="https://nukvah.github.io/koma1/"><img src="docs/img/website.svg" alt="Visit the website" height="44"></a>
 
 ## What it does
