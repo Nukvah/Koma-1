@@ -1,6 +1,6 @@
 //! What a file name says about a book: its series, its chapter or volume
 //! number, and who made it. The rules are the naming baseline in
-//! `docs/naming.md`; `tests/naming_baseline.rs` pins every example there.
+//! `docs/koma1/naming.md`; `tests/naming_baseline.rs` pins every example there.
 //!
 //! Plain string scanning, no regular expressions: names are short, and every
 //! loop here is bounded by the name's length.

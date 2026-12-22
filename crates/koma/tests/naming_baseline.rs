@@ -1,4 +1,4 @@
-//! The naming baseline: every example in `docs/naming.md` is checked here,
+//! The naming baseline: every example in `docs/koma1/naming.md` is checked here,
 //! read from the document itself so the two can't drift apart. Then the
 //! same rules end to end: metadata files and file names through a scan.
 
@@ -12,8 +12,11 @@ use koma_fixtures::zip::{Compression, ZipWriter};
 
 /// The rows of the table under `## {heading}`, as cells. `—` becomes "".
 fn table(heading: &str) -> Vec<Vec<String>> {
-    let doc = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/naming.md"))
-        .expect("docs/naming.md");
+    let doc = fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/koma1/naming.md"
+    ))
+    .expect("docs/koma1/naming.md");
     let start = doc
         .find(&format!("\n## {heading}\n"))
         .unwrap_or_else(|| panic!("no section {heading}"));

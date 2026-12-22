@@ -48,7 +48,7 @@ CREATE TABLE books (
     added      INTEGER NOT NULL,     -- unix seconds: when first seen; kept through moves
     gone       INTEGER,              -- unix seconds: when its file vanished; NULL while present
     -- Details: its metadata files (metadata.json over ComicInfo.xml), gaps
-    -- filled from the file name. See docs/naming.md.
+    -- filled from the file name. See docs/koma1/naming.md.
     title      TEXT NOT NULL DEFAULT '',
     number     REAL,                 -- chapter or volume number
     kind       TEXT,                 -- 'chapter' or 'volume'
