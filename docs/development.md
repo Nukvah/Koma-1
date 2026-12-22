@@ -51,8 +51,7 @@ image on an x86_64 and an ARM64 machine, runs each, and publishes both as
 (`1.1.0-rc.1`) gets its own tag alone. It builds the Windows installer too, and
 installs it on Windows. It ends with a draft release on GitHub, the installer
 and its SHA-256 attached, with the signed text below, for someone to read over
-and publish: from then on, installed Koma-1s find it. The very first time, the package has to
-be made public in its settings on GitHub.
+and publish: from then on, installed Koma-1s find it.
 
 ### The update key
 
