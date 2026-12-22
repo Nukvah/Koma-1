@@ -609,8 +609,7 @@ fn photo_folders_are_books_with_the_cover_first() {
     backdate(&s.library);
     s.quick_scan();
     fs::write(set.join("2.png"), page(3)).unwrap();
-    fs::File::open(&set)
-        .unwrap()
+    folder(&set)
         .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000))
         .unwrap();
     assert_eq!(s.quick_scan().indexed, 0);

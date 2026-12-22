@@ -76,6 +76,8 @@ jobs:
     needs: tests
     runs-on: windows-2022
     steps:
+      # The files as they are: their line ends too.
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
@@ -90,6 +92,8 @@ jobs:
     needs: [installer, tests]
     runs-on: windows-2022
     steps:
+      # The files as they are: their line ends too.
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
@@ -97,3 +101,14 @@ jobs:
       - name: As a person would, but silently
         shell: pwsh
         run: packaging/windows/check.ps1 -Setup (Get-Item got/windows-installer/*.exe) -Library got/windows-tests/library
+      - name: Pictures of its pages
+        if: always()
+        continue-on-error: true
+        shell: pwsh
+        run: packaging/windows/look.ps1 -Setup (Get-Item got/windows-installer/*.exe) -Pictures pictures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-installer-pictures
+          path: pictures
+          retention-days: 14

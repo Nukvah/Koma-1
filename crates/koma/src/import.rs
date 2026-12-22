@@ -180,10 +180,10 @@ fn state(source: &Path, catalog: &Catalog, b: &Book) -> State {
 fn can_link(file: &Path, library: &Path) -> Result<(), String> {
     let dir = library.parent().unwrap_or(library);
     let probe = dir.join(format!(".koma-import-probe-{}", std::process::id()));
-    let _ = fs::remove_file(&probe);
+    let _ = crate::system::remove_file(&probe);
     match fs::hard_link(file, &probe) {
         Ok(()) => {
-            let _ = fs::remove_file(&probe);
+            let _ = crate::system::remove_file(&probe);
             Ok(())
         }
         Err(e) => Err(why_no_link(&e)),
@@ -228,10 +228,10 @@ pub fn copy(from: &Path, to: &Path) -> io::Result<()> {
         let mut out = File::create(&tmp)?;
         io::copy(&mut File::open(from)?, &mut out)?;
         out.sync_all()?;
-        fs::rename(&tmp, to)
+        crate::system::rename(&tmp, to)
     })();
     if copied.is_err() {
-        let _ = fs::remove_file(&tmp);
+        let _ = crate::system::remove_file(&tmp);
     }
     copied
 }

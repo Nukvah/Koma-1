@@ -96,7 +96,9 @@ fn whole(
     let done = fs::create_dir_all(&part)
         .map_err(|e| format!("{}: {e}", part.display()))
         .and_then(|()| write(&part))
-        .and_then(|()| fs::rename(&part, &at).map_err(|e| format!("{}: {e}", at.display())));
+        .and_then(|()| {
+            crate::system::rename(&part, &at).map_err(|e| format!("{}: {e}", at.display()))
+        });
     if done.is_err() {
         let _ = fs::remove_dir_all(&part);
     }
@@ -286,7 +288,7 @@ fn save_current(data: &Path) -> Result<Option<PathBuf>, String> {
             for f in [f.to_owned(), format!("{f}-wal"), format!("{f}-shm")] {
                 let at = data.join(&f);
                 if at.exists() {
-                    fs::rename(&at, dir.join(&f)).map_err(|e| format!("{f}: {e}"))?;
+                    crate::system::rename(&at, dir.join(&f)).map_err(|e| format!("{f}: {e}"))?;
                 }
             }
         }

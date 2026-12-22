@@ -1527,7 +1527,7 @@ fn index_sandboxed(
         },
     );
     for temp in temps {
-        let _ = fs::remove_file(temp);
+        let _ = crate::system::remove_file(temp);
     }
     read.map_err(|e| e.to_string())?;
     if found.is_empty() {
@@ -1657,7 +1657,7 @@ fn inflate_to_blob(
     };
     let written = copy_page(file, entry, limits, &mut tee).and_then(|_| Ok(tee.out.flush()?));
     if let Err(e) = written {
-        let _ = fs::remove_file(&temp);
+        let _ = crate::system::remove_file(&temp);
         return Err(e);
     }
     let hash = tee.hasher.finalize();

@@ -116,7 +116,7 @@ pub fn write_progress(
     let v = json!({ "account": account, "positions": positions });
     let tmp = dir.join(format!("{op}.json.tmp"));
     fs::write(&tmp, v.to_string())?;
-    fs::rename(tmp, dir.join(format!("{op}.json")))
+    crate::system::rename(tmp, dir.join(format!("{op}.json")))
 }
 
 /// Progress handed over by restores: `(file, account, positions)`.
@@ -170,7 +170,7 @@ pub fn apply_progress(data: &Path, accounts: &crate::accounts::Accounts) -> usiz
         match accounts.keep(account, &values, false) {
             Ok(n) => {
                 written += n;
-                let _ = fs::remove_file(&file);
+                let _ = crate::system::remove_file(&file);
             }
             Err(e) => crate::log::error(
                 "serve: reading progress of a restore not kept",

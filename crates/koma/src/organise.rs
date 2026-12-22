@@ -1028,7 +1028,7 @@ impl Run<'_> {
                 Some(b) => self.trash_book(b, crate::accounts::now())?,
                 // A video of a cosplay set is not a book: it goes for good
                 // (the original is still where it was uploaded from).
-                None => fs::remove_file(self.abs(&e.to))?,
+                None => crate::system::remove_file(self.abs(&e.to))?,
             },
             _ => {}
         }
@@ -1446,7 +1446,7 @@ impl Run<'_> {
                 Ok(crate::filing::Checked::Ready(path)) => path,
                 Ok(crate::filing::Checked::Video) => staged.clone(),
                 Err(why) => {
-                    let _ = fs::remove_file(staged.with_extension("cbz"));
+                    let _ = crate::system::remove_file(staged.with_extension("cbz"));
                     staging.remove(&u);
                     outcome.failed.push((shown, why));
                     continue;
@@ -1458,7 +1458,7 @@ impl Run<'_> {
                 .and_then(|h| self.catalog.same_original_in(&folder, &h).ok().flatten());
             if !video && same.is_some() {
                 if ready != staged {
-                    let _ = fs::remove_file(&ready);
+                    let _ = crate::system::remove_file(&ready);
                 }
                 staging.remove(&u);
                 outcome.already += 1;
@@ -1487,7 +1487,7 @@ impl Run<'_> {
                 .and_then(|_| crate::scan::index_now(&dir, &file, self.data, self.catalog, &to));
             let _ = fs::remove_dir_all(&dir);
             if ready != staged {
-                let _ = fs::remove_file(&ready);
+                let _ = crate::system::remove_file(&ready);
             }
             staging.remove(&u);
             match indexed {
@@ -1697,8 +1697,8 @@ pub(crate) fn taken_up(data: &Path) -> i64 {
 
 fn set_taken_up(data: &Path, id: i64) {
     let tmp = data.join(format!("{TAKEN_UP}.tmp"));
-    let written =
-        fs::write(&tmp, format!("{id}\n")).and_then(|()| fs::rename(&tmp, data.join(TAKEN_UP)));
+    let written = fs::write(&tmp, format!("{id}\n"))
+        .and_then(|()| crate::system::rename(&tmp, data.join(TAKEN_UP)));
     if let Err(e) = written {
         log::error(
             "worker: cannot note the last change taken up",

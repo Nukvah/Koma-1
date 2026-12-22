@@ -42,6 +42,38 @@ pub fn file_id(path: &Path) -> io::Result<u64> {
     koma_windows::machine::file_id(path)
 }
 
+/// As [`std::fs::rename`]; see [`patiently`].
+pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
+    patiently(|| std::fs::rename(from.as_ref(), to.as_ref()))
+}
+
+/// As [`std::fs::remove_file`]; see [`patiently`].
+pub fn remove_file(path: impl AsRef<Path>) -> io::Result<()> {
+    patiently(|| std::fs::remove_file(path.as_ref()))
+}
+
+/// Tries again for about a second where Windows refuses: its virus scanner
+/// and its search open a file as soon as it is written, and until they let
+/// go of it, it can be neither renamed nor removed.
+fn patiently<T>(does: impl Fn() -> io::Result<T>) -> io::Result<T> {
+    const ACCESS_DENIED: i32 = 5;
+    const SHARING_VIOLATION: i32 = 32;
+    let mut tries = 0;
+    loop {
+        match does() {
+            Err(e)
+                if cfg!(windows)
+                    && tries < 10
+                    && matches!(e.raw_os_error(), Some(ACCESS_DENIED | SHARING_VIOLATION)) =>
+            {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(20 * tries));
+            }
+            done => return done,
+        }
+    }
+}
+
 /// Free bytes on the drive holding `path`, and its size.
 pub fn disk(path: &Path) -> Option<(u64, u64)> {
     #[cfg(unix)]

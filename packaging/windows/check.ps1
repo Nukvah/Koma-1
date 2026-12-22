@@ -58,9 +58,11 @@ $port = (Get-ItemProperty HKLM:\Software\Koma-1).Port
 $at = "http://127.0.0.1:$port"
 Until 'it answers' { (Invoke-WebRequest "$at/healthz").StatusCode -eq 200 }
 Until 'its worker has read the library' { (Log).Contains('"worker: idle"') }
-(Log) -split "`n" | Select-String '"scan: done"|"level":"error"' | Out-Host
 # CB7s are read in the sandbox: under this account too.
-Check 'every kind of book was read' (-not ((Log) -match 'cannot shut itself in|no koma binary'))
+$scan = (Log) -split "`n" | Where-Object { $_.Contains('"msg":"scan: done"') } | ConvertFrom-Json
+$books = (Get-ChildItem "$data\library" -Recurse -File -Include *.cbz, *.cb7).Count
+Write-Output "read: $($scan.indexed) books, $($scan.failed) failed; $books archives there"
+Check 'every book was read, CB7s in the sandbox too' ([int]$scan.failed -eq 0 -and [int]$scan.indexed -ge $books -and $books -gt 4)
 Check 'the firewall lets the network in' (Get-NetFirewallRule -DisplayName Koma-1)
 
 $users = 'S-1-5-32-545'

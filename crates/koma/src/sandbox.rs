@@ -284,6 +284,8 @@ pub fn read_with(
         Err(e) if ended == Ended::Well => Err(e),
         Ok(()) if ended == Ended::Well => Ok(()),
         _ => Err(match ended {
+            // What it said last may be why: no memory, or no stack.
+            Ended::Killed(why) if !said.is_empty() => Error::Killed(format!("{why}: {said}")),
             Ended::Killed(why) => Error::Killed(why),
             _ if !said.is_empty() => Error::Decoder(said),
             Ended::Failed(code) => Error::Decoder(format!("it failed ({code})")),

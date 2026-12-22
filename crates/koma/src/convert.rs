@@ -1200,7 +1200,7 @@ pub fn convert_book(
         .is_some_and(|(_, o, _, why)| why.is_none() && o.as_ref().map(|o| o.0) == Some(orig_hash))
         && catalog.pages(book)? == pages;
     if !same {
-        let _ = std::fs::remove_file(&written.temp);
+        let _ = crate::system::remove_file(&written.temp);
         catalog.convert_forget_pages(book)?;
         return Ok(Outcome::Left("it changed while it was converted".into()));
     }
@@ -1426,7 +1426,7 @@ fn write_book(
         Ok(Ok((hash, crc, size, members)))
     })();
     let fail = |temp: &Path| {
-        let _ = std::fs::remove_file(temp);
+        let _ = crate::system::remove_file(temp);
     };
     let (hash, crc, size, members) = match written {
         Ok(Ok(w)) => w,

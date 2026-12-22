@@ -527,7 +527,7 @@ pub fn keep_for_the_desktop(data: &std::path::Path, code: Option<&str>) {
     let file = dir.join("setup-code");
     let kept = match code {
         Some(code) => std::fs::write(&file, code),
-        None => std::fs::remove_file(&file),
+        None => crate::system::remove_file(&file),
     };
     if let Err(e) = kept
         && e.kind() != std::io::ErrorKind::NotFound

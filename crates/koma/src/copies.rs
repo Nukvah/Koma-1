@@ -684,7 +684,7 @@ fn remove_replaced(
         }
         for format in formats(kind, version) {
             let path = blobs.copy_path_of(hash, kind, width, version, format);
-            match fs::remove_file(&path) {
+            match crate::system::remove_file(&path) {
                 Ok(()) => {}
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                 Err(e) => return Err(ScanError::Io(path, e)),
@@ -992,7 +992,7 @@ pub fn remove_old(
         for c in &batch {
             let path = blobs.variant_path(&c.hash, c.width, c.version, &c.format);
             let len = fs::metadata(&path).map_or(0, |m| m.len());
-            match fs::remove_file(&path) {
+            match crate::system::remove_file(&path) {
                 Ok(()) => {
                     files += 1;
                     bytes += len;

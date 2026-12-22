@@ -165,7 +165,7 @@ fn pack_one(
     let (hash, crc, size, offsets, video_offsets) = match written {
         Ok(w) => w,
         Err(err) => {
-            let _ = std::fs::remove_file(&temp);
+            let _ = crate::system::remove_file(&temp);
             return Err(err.to_string());
         }
     };

@@ -10,8 +10,9 @@ own machine, and you read in the browser on a desktop, a tablet or a phone.
 
 <a href="https://nukvah.github.io/koma1/"><img src="docs/img/website.svg" alt="Visit the website" height="44"></a>
 
-> **Before 1.0:** the ready-made image comes with the first release. Until
-> then, [build it yourself](#build-the-image) first; the rest is the same.
+> **Before 1.0:** the ready-made image and the Windows installer come with the
+> first release. Until then, [build the image yourself](#build-the-image) first;
+> the rest is the same.
 
 ## What it does
 
@@ -26,7 +27,12 @@ own machine, and you read in the browser on a desktop, a tablet or a phone.
 
 ## Try it
 
-You need Docker, and at least 2 CPUs and 1 GB of memory (x86_64 or ARM64).
+**On Windows**, download the installer from the
+[releases](https://github.com/Nukvah/Koma-1/releases) and run it. It asks where
+your library should go, then opens Koma-1 in your browser. Windows may say it
+does not know the publisher: choose **More info**, then **Run anyway**.
+
+**With Docker**, you need at least 2 CPUs and 1 GB of memory (x86_64 or ARM64).
 
 ```sh
 docker run -d --name koma --restart unless-stopped --read-only --cap-drop ALL \
