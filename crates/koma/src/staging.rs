@@ -252,7 +252,7 @@ impl Staging {
                 .and_then(|m| m.modified())
                 .is_ok_and(|t| now.duration_since(t).is_ok_and(|age| age > STALE));
             if stale {
-                let _ = fs::remove_file(e.path());
+                let _ = crate::system::remove_file(e.path());
             }
         }
     }
@@ -299,7 +299,7 @@ impl Staging {
     fn save(&self, u: &Upload) -> io::Result<()> {
         let tmp = self.dir.join(format!("{}.json.tmp", u.id));
         fs::write(&tmp, to_json(u).to_string())?;
-        fs::rename(tmp, self.json(&u.id))
+        crate::system::rename(tmp, self.json(&u.id))
     }
 
     /// Appends to a file upload what `body` holds, which must start at
@@ -403,13 +403,13 @@ impl Staging {
                     Ok(n) => n,
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                     Err(_) => {
-                        let _ = fs::remove_file(&page);
+                        let _ = crate::system::remove_file(&page);
                         return Err(Error::Cut(size));
                     }
                 };
                 size += n as u64;
                 if size > max {
-                    let _ = fs::remove_file(&page);
+                    let _ = crate::system::remove_file(&page);
                     return Err(Error::Refused(too_big(&name)));
                 }
                 crc.update(&buf[..n]);
@@ -418,7 +418,7 @@ impl Staging {
         }
         if expect.is_some_and(|e| e != size) {
             // The body ended before this member did: not taken.
-            let _ = fs::remove_file(&page);
+            let _ = crate::system::remove_file(&page);
             return Err(Error::Cut(size));
         }
         u.pending = None;
@@ -562,7 +562,7 @@ impl Staging {
         zip.write_all(&zipout::local_header(&name, crc, size))?;
         io::copy(&mut File::open(&page)?, &mut zip)?;
         zip.sync_data()?;
-        let _ = fs::remove_file(&page);
+        let _ = crate::system::remove_file(&page);
         u.members.push(Member {
             name,
             crc,
@@ -609,7 +609,7 @@ impl Staging {
     /// Removes an upload.
     pub fn remove(&self, u: &Upload) {
         for p in [self.part(&u.id), self.json(&u.id), self.page(&u.id)] {
-            let _ = fs::remove_file(p);
+            let _ = crate::system::remove_file(p);
         }
     }
 }

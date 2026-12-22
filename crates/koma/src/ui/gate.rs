@@ -107,7 +107,9 @@ pub fn signin(error: Option<&str>, name: &str, next: &str) -> String {
 }
 
 /// `/setup`: the first account, the admin; its first library is next.
-pub fn setup(error: Option<&str>, name: &str) -> String {
+/// `code`: the setup code, if the address had it (Koma-1's icon on Windows
+/// opens the page so): then it is not asked for.
+pub fn setup(error: Option<&str>, name: &str, code: &str) -> String {
     gate(
         "First start",
         false,
@@ -117,14 +119,22 @@ pub fn setup(error: Option<&str>, name: &str) -> String {
                 li { span { "2" } "Your first library" }
             }
             (heading("First start", html! {
-                "Claim the admin account with the code the server printed when it started ("
-                code { "docker logs koma" } ")."
+                @if code.is_empty() {
+                    "Claim the admin account with the code the server printed when it started ("
+                    code { "docker logs koma" } ")."
+                } @else {
+                    "Make your account. It is the admin: it can add people and libraries."
+                }
             }))
             form class="gate-form" method="post" action="/setup" {
-                label class="field" {
-                    "Code from the server’s log"
-                    input name="code" autocomplete="one-time-code" required autocapitalize="characters"
-                        spellcheck="false" placeholder="From the log";
+                @if code.is_empty() {
+                    label class="field" {
+                        "Code from the server’s log"
+                        input name="code" autocomplete="one-time-code" required autocapitalize="characters"
+                            spellcheck="false" placeholder="From the log";
+                    }
+                } @else {
+                    input type="hidden" name="code" value=(code);
                 }
                 label class="field" {
                     "Your name"
@@ -361,7 +371,7 @@ mod tests {
 
     #[test]
     fn setup_is_step_one_of_two() {
-        let p = setup(None, "");
+        let p = setup(None, "", "");
         assert!(
             p.contains("<li aria-current=\"step\"><span>1</span>The admin account</li>"),
             "{p}"
@@ -374,6 +384,16 @@ mod tests {
         ] {
             assert!(p.contains(field), "{field}");
         }
+    }
+
+    #[test]
+    fn setup_does_not_ask_for_a_code_it_was_given() {
+        let p = setup(None, "", "ABCD-\"EFG");
+        assert!(
+            p.contains("<input type=\"hidden\" name=\"code\" value=\"ABCD-&quot;EFG\">"),
+            "{p}"
+        );
+        assert!(!p.contains("docker"), "{p}");
     }
 
     #[test]

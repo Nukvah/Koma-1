@@ -133,7 +133,7 @@ fn serve_container(
 ) -> Result<(), String> {
     eprintln!("starting koma serve on the scanned test library...");
     let port = free_port()?;
-    let publish = format!("127.0.0.1:{port}:8080");
+    let publish = format!("127.0.0.1:{port}:9001");
     let mut args = vec![
         "--publish",
         &publish,
@@ -390,7 +390,7 @@ fn worker_container(
 fn default_container(image: &str, shared: &Shared, report: &mut Report) -> Result<(), String> {
     eprintln!("starting the image's default command...");
     let port = free_port()?;
-    let publish = format!("127.0.0.1:{port}:8080");
+    let publish = format!("127.0.0.1:{port}:9001");
     let mut args = vec![
         "--publish",
         &publish,

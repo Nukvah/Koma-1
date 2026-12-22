@@ -1,0 +1,114 @@
+# Koma-1 for Windows: the program and its installer are built on Linux (as
+# the Docker image is, with one more target), then tested on Windows itself.
+# Called by release.yml too, for the installer it publishes.
+name: windows
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_VERSION: "1.98"
+  TARGET: x86_64-pc-windows-gnu
+
+jobs:
+  installer:
+    name: installer
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: ${{ env.TARGET }}
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mingw-w64 nasm nsis
+      - run: packaging/windows/build.sh "$PWD/installer"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: installer/*.exe
+          if-no-files-found: error
+
+  tests:
+    name: build the tests
+    runs-on: ubuntu-24.04
+    env:
+      # Smaller to hand over; a failed test still says its line.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: clippy
+          targets: ${{ env.TARGET }}
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mingw-w64 nasm
+      - run: cargo clippy --locked -p koma -p koma-windows -p koma-tray --all-targets --target "$TARGET" -- -D warnings
+      - name: Build the tests, and the made-up library the installer is tried on
+        run: |
+          mkdir -p handed/tests
+          cargo test --locked -p koma -p koma-windows --lib --bins --tests --target "$TARGET" --no-run --message-format json \
+            | jq -r 'select(.profile.test == true and .executable != null) | .executable' \
+            | xargs -I{} cp {} handed/tests/
+          cp "target/$TARGET/debug/koma.exe" handed/
+          cargo run --quiet -p xtask -- fixtures handed/library
+          ls -l handed handed/tests
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-tests
+          path: handed
+          retention-days: 1
+
+  test:
+    name: tests on Windows
+    needs: tests
+    runs-on: windows-2022
+    steps:
+      # The files as they are: their line ends too.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-tests
+          path: handed
+      - name: Run them
+        shell: pwsh
+        run: packaging/windows/run-tests.ps1 handed
+
+  install:
+    name: install, upgrade, uninstall
+    needs: [installer, tests]
+    runs-on: windows-2022
+    steps:
+      # The files as they are: their line ends too.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: got
+      - name: As a person would, but silently
+        shell: pwsh
+        run: packaging/windows/check.ps1 -Setup (Get-Item got/windows-installer/*.exe) -Library got/windows-tests/library
+      - name: Pictures of its pages
+        if: always()
+        continue-on-error: true
+        shell: pwsh
+        run: packaging/windows/look.ps1 -Setup (Get-Item got/windows-installer/*.exe) -Pictures pictures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-installer-pictures
+          path: pictures
+          retention-days: 14

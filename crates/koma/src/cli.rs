@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
-pub const DEFAULT_LISTEN: &str = "0.0.0.0:8080";
+pub const DEFAULT_LISTEN: &str = "0.0.0.0:9001";
 pub const DEFAULT_DATA: &str = "/data";
 
 pub const USAGE: &str = "\
@@ -37,11 +37,18 @@ Commands:
   account link <name>
                Print a sign-in link for an account, made if there is none
                (the first account is the admin)
+  check-folder <folder>
+               Say whether a new Koma-1 can keep its data in a folder (what
+               the Windows installer asks): exit 0, or 1 and why not
+  free-port    Print a port nothing listens on, 9001 or the next (the same)
+  address      Print this computer's address on its network (the same)
+  service      As run, for Windows to start as a service: it logs to
+               <data>/logs/koma.log
   healthcheck  Exit 0 if the local server answers GET /healthz
 
 Options:
   --listen <addr>   Address to listen on (run, serve) or probe (healthcheck).
-                    Default: $KOMA_LISTEN, else 0.0.0.0:8080
+                    Default: $KOMA_LISTEN, else 0.0.0.0:9001
   --data <dir>      The catalogue, blobs and the library, <dir>/library (serve
                     reads; worker, scan, scrub and restore write).
                     Default: $KOMA_DATA, else /data
@@ -65,8 +72,10 @@ pub enum Command {
         paths: Paths,
         auth: crate::auth::Config,
     },
-    /// `koma run`: serve, with a worker kept beside it.
+    /// `koma run`: serve, with a worker kept beside it; or `koma service`,
+    /// the same as a Windows service.
     Run {
+        service: bool,
         listen: SocketAddr,
         paths: Paths,
         auth: crate::auth::Config,
@@ -112,6 +121,14 @@ pub enum Command {
     Restore {
         paths: Paths,
         from: PathBuf,
+    },
+    /// `koma address`.
+    Address,
+    /// `koma free-port`.
+    FreePort,
+    /// `koma check-folder <folder>`.
+    CheckFolder {
+        folder: PathBuf,
     },
     Healthcheck {
         listen: SocketAddr,
@@ -182,8 +199,9 @@ where
     match command.as_str() {
         "-h" | "--help" | "help" => Ok(Command::Help),
         "-V" | "--version" => Ok(Command::Version),
-        "serve" | "run" => {
-            let both = command == "run";
+        "service" if !cfg!(windows) => Err("koma service is for Windows (try: koma run)".into()),
+        "serve" | "run" | "service" => {
+            let both = command != "serve";
             let mut known = vec!["--listen", "--data", "--trust-header", "--trust-proxy"];
             if both {
                 known.push("--concurrency");
@@ -211,6 +229,7 @@ where
             if both {
                 let concurrency = concurrency(opts.get("--concurrency"), env.concurrency.clone())?;
                 return Ok(Command::Run {
+                    service: command == "service",
                     listen,
                     auth,
                     concurrency,
@@ -233,6 +252,14 @@ where
                 })
             }
             _ => Err("unknown account command (try: koma account link <name>)".into()),
+        },
+        "address" => Ok(Command::Address),
+        "free-port" => Ok(Command::FreePort),
+        "check-folder" => match rest {
+            [folder] => Ok(Command::CheckFolder {
+                folder: folder.into(),
+            }),
+            _ => Err("check-folder needs a folder".into()),
         },
         "healthcheck" => {
             let opts = options(rest, &["--listen"])?;
@@ -401,6 +428,7 @@ mod tests {
                 Some("127.0.0.1:81")
             ),
             Ok(Command::Run {
+                service: false,
                 listen: addr("127.0.0.1:81"),
                 paths: Paths::in_data("/d".into()),
                 auth: crate::auth::Config::default(),
@@ -598,7 +626,7 @@ mod tests {
         assert!(p(&["dance"], None).is_err());
         assert!(p(&["worker", "--fast"], None).is_err());
         assert!(p(&["serve", "--listen"], None).is_err());
-        assert!(p(&["serve", "--listen", "8080"], None).is_err());
+        assert!(p(&["serve", "--listen", "9001"], None).is_err());
         assert!(p(&["serve"], Some("nope")).is_err());
     }
 }

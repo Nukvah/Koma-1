@@ -199,7 +199,7 @@ async fn made_up_library_reads_front_to_back() {
 
     stop.send(()).unwrap();
     server.await.unwrap().unwrap();
-    std::fs::remove_dir_all(&root).unwrap();
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -245,5 +245,5 @@ async fn page_urls_answer_not_modified_to_their_etag() {
     assert_eq!(status, "304");
     stop.send(()).unwrap();
     server.await.unwrap().unwrap();
-    std::fs::remove_dir_all(&root).unwrap();
+    let _ = std::fs::remove_dir_all(&root);
 }

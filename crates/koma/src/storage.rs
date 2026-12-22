@@ -202,15 +202,6 @@ type LibraryRow = (String, i64, u64, i64, u64);
 /// after, when first kept.
 type KeptRow = (i64, String, i64, u64, u64, i64);
 
-/// Free bytes on the drive holding `path`, and its size.
-fn disk(path: &std::path::Path) -> Option<(u64, u64)> {
-    let s = rustix::fs::statvfs(path).ok()?;
-    Some((
-        s.f_bavail.saturating_mul(s.f_frsize),
-        s.f_blocks.saturating_mul(s.f_frsize),
-    ))
-}
-
 /// The bytes of the catalogues: koma.db and accounts.db, with their logs.
 fn catalogue_bytes(data: &std::path::Path) -> u64 {
     ["koma.db", "koma.db-wal", "accounts.db", "accounts.db-wal"]
@@ -349,7 +340,7 @@ async fn storage(state: &AppState, me: &Viewer, all: bool) -> Result<Storage, Fa
     titled(state, &mut s.kept_lines).await?;
     s.days = days;
     s.trash_days = trash_days;
-    s.disk = disk(state.data());
+    s.disk = crate::system::disk(state.data());
     s.catalogue = catalogue_bytes(state.data());
     Ok(s)
 }

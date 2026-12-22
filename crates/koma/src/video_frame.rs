@@ -174,7 +174,7 @@ pub fn in_sandbox(file: &Path, start: u64, len: u64, limits: &Limits) -> Result<
 pub fn child_frame(file: &std::fs::File, start: u64, len: u64) -> Result<Vec<u8>, String> {
     let frame = crate::video::key_frame(file, start, len).ok_or("no key frame")?;
     let mut bytes = vec![0; frame.length as usize];
-    std::os::unix::fs::FileExt::read_exact_at(file, &mut bytes, start + frame.offset)
+    crate::system::read_exact_at(file, &mut bytes, start + frame.offset)
         .map_err(|e| format!("cannot read the frame: {e}"))?;
     let pixels = decode(&frame, &bytes, &Limits::default()).map_err(|e| e.to_string())?;
     drop(bytes);

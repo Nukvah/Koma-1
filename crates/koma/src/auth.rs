@@ -489,7 +489,7 @@ pub fn device(agent: &str) -> String {
 }
 
 /// The site's address as the browser asked for it, for links shown to be
-/// copied: `http://koma.local:8080`.
+/// copied: `http://koma.local:9001`.
 pub fn site(headers: &HeaderMap) -> String {
     let host = header(headers, "host").unwrap_or("localhost");
     let scheme = if https(headers) { "https" } else { "http" };
@@ -510,8 +510,33 @@ pub fn setup_code(state: &AppState) -> String {
             "serve: no account yet; open /setup and give this code to make the admin",
             &[("setup code", &code)],
         );
+        keep_for_the_desktop(state.data(), Some(&code));
         code
     })
+}
+
+/// On Windows no one looks into a log: the code is also kept in
+/// `<data>/start`, a folder the installer makes readable to whoever uses the
+/// computer, where Koma-1's icon finds it and opens the first page with it.
+/// `None`, once there is an account: gone.
+pub fn keep_for_the_desktop(data: &std::path::Path, code: Option<&str>) {
+    let dir = data.join("start");
+    if !cfg!(windows) || !dir.is_dir() {
+        return;
+    }
+    let file = dir.join("setup-code");
+    let kept = match code {
+        Some(code) => std::fs::write(&file, code),
+        None => crate::system::remove_file(&file),
+    };
+    if let Err(e) = kept
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        log::error(
+            "serve: cannot keep the setup code",
+            &[("error", &e.to_string())],
+        );
+    }
 }
 
 // The ways in.
@@ -629,12 +654,16 @@ pub async fn signout(
 }
 
 /// `GET /setup`: making the first account, the admin.
-pub async fn setup_page(State(state): State<AppState>) -> Result<Response, Failure> {
+pub async fn setup_page(
+    State(state): State<AppState>,
+    uri: axum::http::Uri,
+) -> Result<Response, Failure> {
     if state.accounts(|a| Ok(a.count()?)).await? > 0 {
         return Ok(see_other("/signin"));
     }
     setup_code(&state);
-    Ok(Html(crate::ui::gate::setup(None, "")).into_response())
+    let q = form(uri.query().unwrap_or_default().as_bytes());
+    Ok(Html(crate::ui::gate::setup(None, "", field(&q, "code"))).into_response())
 }
 
 /// `POST /setup`: code, name, password, again.
@@ -647,7 +676,8 @@ pub async fn setup(
     let f = form(&body);
     let name = crate::accounts::name_of(field(&f, "name"));
     let pw = field(&f, "password").to_owned();
-    let error = if field(&f, "code").trim().to_uppercase() != setup_code(&state) {
+    let right = field(&f, "code").trim().to_uppercase() == setup_code(&state);
+    let error = if !right {
         Some("That is not the setup code. It is in the server's log.")
     } else if !crate::accounts::valid_name(&name) {
         Some("A name is lower-case letters, digits, “.”, “_” and “-”, at most 32.")
@@ -657,7 +687,12 @@ pub async fn setup(
     if let Some(e) = error {
         return Ok((
             StatusCode::BAD_REQUEST,
-            Html(crate::ui::gate::setup(Some(e), &name)),
+            Html(crate::ui::gate::setup(
+                Some(e),
+                &name,
+                // A wrong code is asked for, not given again.
+                if right { field(&f, "code") } else { "" },
+            )),
         )
             .into_response());
     }
@@ -682,14 +717,17 @@ pub async fn setup(
         .await?;
     match made {
         // Next, its first library (setup's second step).
-        Some((key, token)) => Ok(signed_in(
-            &key,
-            &token,
-            true,
-            secure,
-            "/libraries/new",
-            false,
-        )),
+        Some((key, token)) => {
+            keep_for_the_desktop(state.data(), None);
+            Ok(signed_in(
+                &key,
+                &token,
+                true,
+                secure,
+                "/libraries/new",
+                false,
+            ))
+        }
         None => Ok(see_other("/signin")),
     }
 }
@@ -1042,9 +1080,9 @@ mod tests {
     #[test]
     fn origins() {
         let mut h = HeaderMap::new();
-        h.insert("host", HeaderValue::from_static("koma.local:8080"));
+        h.insert("host", HeaderValue::from_static("koma.local:9001"));
         assert!(same_origin(&h), "no Origin: an old browser or a script");
-        h.insert("origin", HeaderValue::from_static("http://koma.local:8080"));
+        h.insert("origin", HeaderValue::from_static("http://koma.local:9001"));
         assert!(same_origin(&h));
         h.insert("origin", HeaderValue::from_static("https://evil.example"));
         assert!(!same_origin(&h));

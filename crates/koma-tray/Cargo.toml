@@ -1,0 +1,37 @@
+[package]
+name = "koma-tray"
+version = "1.0.0"
+description = "Koma-1's icon by the clock on Windows: opens it in the browser, starts and stops it"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "Koma-1"
+path = "src/main.rs"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_Services",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+# Its icon, manifest and version, compiled with windres.
+[build-dependencies]
+winresource = { version = "0.1", default-features = false }
+
+# Allowed `unsafe`: the calls into Windows, all in src/windows.rs.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"

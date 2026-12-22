@@ -1200,7 +1200,7 @@ pub fn convert_book(
         .is_some_and(|(_, o, _, why)| why.is_none() && o.as_ref().map(|o| o.0) == Some(orig_hash))
         && catalog.pages(book)? == pages;
     if !same {
-        let _ = std::fs::remove_file(&written.temp);
+        let _ = crate::system::remove_file(&written.temp);
         catalog.convert_forget_pages(book)?;
         return Ok(Outcome::Left("it changed while it was converted".into()));
     }
@@ -1426,7 +1426,7 @@ fn write_book(
         Ok(Ok((hash, crc, size, members)))
     })();
     let fail = |temp: &Path| {
-        let _ = std::fs::remove_file(temp);
+        let _ = crate::system::remove_file(temp);
     };
     let (hash, crc, size, members) = match written {
         Ok(Ok(w)) => w,
@@ -1462,7 +1462,7 @@ fn write_book(
                 _ => (p.hash, p.format.clone(), p.length),
             };
             let mut b = vec![0; e.uncompressed_size as usize];
-            std::os::unix::fs::FileExt::read_exact_at(&file, &mut b, e.data_offset)
+            crate::system::read_exact_at(&file, &mut b, e.data_offset)
                 .map_err(|e| e.to_string())?;
             if b.len() as u64 != length || blake3::hash(&b) != hash {
                 return Err(format!("page {} reads back wrong", p.number + 1));

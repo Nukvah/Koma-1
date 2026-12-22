@@ -14,6 +14,7 @@ use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Clone)]
 pub struct BlobStore {
@@ -70,15 +71,17 @@ impl BlobStore {
     pub fn temp(&self) -> io::Result<(PathBuf, File)> {
         let dir = self.root.join("tmp");
         fs::create_dir_all(&dir)?;
-        for attempt in 0u32.. {
-            let path = dir.join(format!("{}-{attempt}", std::process::id()));
+        // Each name once: on Windows one just removed may not be free yet.
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        loop {
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let path = dir.join(format!("{}-{n}", std::process::id()));
             match File::options().write(true).create_new(true).open(&path) {
                 Ok(file) => return Ok((path, file)),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(e) => return Err(e),
             }
         }
-        unreachable!("u32 attempts exhausted")
     }
 
     /// Stores the file at `from` (a book's original) by its BLAKE3 hash, as
@@ -116,7 +119,7 @@ impl BlobStore {
                 let copied =
                     io::copy(&mut fs::File::open(from)?, &mut file).and_then(|_| file.sync_all());
                 if let Err(e) = copied {
-                    let _ = fs::remove_file(&temp);
+                    let _ = crate::system::remove_file(&temp);
                     return Err(e);
                 }
                 self.commit(&temp, hash, format).map(drop)
@@ -129,12 +132,12 @@ impl BlobStore {
     pub fn commit(&self, temp: &Path, hash: &blake3::Hash, format: &str) -> io::Result<PathBuf> {
         let path = self.path(hash, format);
         if path.exists() {
-            fs::remove_file(temp)?;
+            crate::system::remove_file(temp)?;
         } else {
             if let Some(dir) = path.parent() {
                 fs::create_dir_all(dir)?;
             }
-            fs::rename(temp, &path)?;
+            crate::system::rename(temp, &path)?;
         }
         Ok(path)
     }
@@ -147,7 +150,7 @@ impl BlobStore {
             let (temp, mut file) = self.temp()?;
             let written = io::Write::write_all(&mut file, bytes).and_then(|_| file.sync_all());
             if let Err(e) = written {
-                let _ = fs::remove_file(&temp);
+                let _ = crate::system::remove_file(&temp);
                 return Err(e);
             }
             self.commit(&temp, &hash, format)?;
@@ -242,7 +245,7 @@ impl BlobStore {
                     continue;
                 }
                 let len = f.metadata().map_or(0, |m| m.len());
-                match fs::remove_file(f.path()) {
+                match crate::system::remove_file(f.path()) {
                     Ok(()) => {
                         swept.files += 1;
                         swept.bytes += len;

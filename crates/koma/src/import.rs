@@ -180,10 +180,10 @@ fn state(source: &Path, catalog: &Catalog, b: &Book) -> State {
 fn can_link(file: &Path, library: &Path) -> Result<(), String> {
     let dir = library.parent().unwrap_or(library);
     let probe = dir.join(format!(".koma-import-probe-{}", std::process::id()));
-    let _ = fs::remove_file(&probe);
+    let _ = crate::system::remove_file(&probe);
     match fs::hard_link(file, &probe) {
         Ok(()) => {
-            let _ = fs::remove_file(&probe);
+            let _ = crate::system::remove_file(&probe);
             Ok(())
         }
         Err(e) => Err(why_no_link(&e)),
@@ -192,15 +192,18 @@ fn can_link(file: &Path, library: &Path) -> Result<(), String> {
 
 /// Why a hard link failed, in words, with what happens instead.
 pub fn why_no_link(e: &io::Error) -> String {
-    match e.raw_os_error() {
-        // EXDEV
-        Some(18) => "the folder and the library are on different mounts (a hard link works only \
+    if crate::system::different_drives(e) {
+        return "the folder and the library are on different mounts (a hard link works only \
                      within one: in Docker, two volumes or bind mounts are two)"
-            .into(),
+            .into();
+    }
+    match e.raw_os_error() {
         // EPERM: fs.protected_hardlinks, files owned by someone else.
-        Some(1) => "the books belong to another user, and the system allows hard links only to \
+        Some(1) if cfg!(unix) => {
+            "the books belong to another user, and the system allows hard links only to \
                     one's own files (fs.protected_hardlinks)"
-            .into(),
+                .into()
+        }
         _ => e.to_string(),
     }
 }
@@ -225,10 +228,10 @@ pub fn copy(from: &Path, to: &Path) -> io::Result<()> {
         let mut out = File::create(&tmp)?;
         io::copy(&mut File::open(from)?, &mut out)?;
         out.sync_all()?;
-        fs::rename(&tmp, to)
+        crate::system::rename(&tmp, to)
     })();
     if copied.is_err() {
-        let _ = fs::remove_file(&tmp);
+        let _ = crate::system::remove_file(&tmp);
     }
     copied
 }
@@ -244,9 +247,11 @@ mod tests {
 
     #[test]
     fn link_failures_say_why() {
-        let exdev = why_no_link(&io::Error::from_raw_os_error(18));
+        let exdev = why_no_link(&io::ErrorKind::CrossesDevices.into());
         assert!(exdev.contains("different mounts"), "{exdev}");
+        #[cfg(unix)]
         let eperm = why_no_link(&io::Error::from_raw_os_error(1));
+        #[cfg(unix)]
         assert!(eperm.contains("protected_hardlinks"), "{eperm}");
     }
 }

@@ -40,7 +40,7 @@ pub fn client_data(json: &[u8]) -> Result<ClientData, &'static str> {
 /// The relying party id for a `Host` header: its name without the port.
 pub fn rp_id(host: &str) -> &str {
     if let Some(rest) = host.strip_prefix('[') {
-        // [::1]:8080
+        // [::1]:9001
         return rest.split(']').next().unwrap_or(rest);
     }
     host.rsplit_once(':').map_or(host, |(h, port)| {
@@ -386,11 +386,11 @@ mod tests {
 
     #[test]
     fn rp_ids_and_origins() {
-        assert_eq!(rp_id("koma.local:8080"), "koma.local");
+        assert_eq!(rp_id("koma.local:9001"), "koma.local");
         assert_eq!(rp_id("koma.local"), "koma.local");
-        assert_eq!(rp_id("[::1]:8080"), "::1");
+        assert_eq!(rp_id("[::1]:9001"), "::1");
         assert!(origin_ok("https://koma.example", "koma.example"));
-        assert!(origin_ok("http://localhost:8080", "localhost:8080"));
+        assert!(origin_ok("http://localhost:9001", "localhost:9001"));
         assert!(!origin_ok("http://koma.example", "koma.example"));
         assert!(!origin_ok("https://evil.example", "koma.example"));
         assert!(!origin_ok("https://", ""));

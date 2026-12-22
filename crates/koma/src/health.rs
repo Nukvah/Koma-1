@@ -60,8 +60,8 @@ mod tests {
 
     #[test]
     fn wildcard_is_probed_on_loopback() {
-        let v4: SocketAddr = "0.0.0.0:8080".parse().unwrap();
-        assert_eq!(probe_target(v4), "127.0.0.1:8080".parse().unwrap());
+        let v4: SocketAddr = "0.0.0.0:9001".parse().unwrap();
+        assert_eq!(probe_target(v4), "127.0.0.1:9001".parse().unwrap());
         let v6: SocketAddr = "[::]:81".parse().unwrap();
         assert_eq!(probe_target(v6), "[::1]:81".parse().unwrap());
         let other: SocketAddr = "10.0.0.2:80".parse().unwrap();

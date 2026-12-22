@@ -4,7 +4,7 @@
 //! moved into the library. [`crate::organise`] runs it as one journaled
 //! change, so undo takes the books away again (to the trash).
 
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -148,7 +148,7 @@ fn damage(file: &File, e: &Entry) -> String {
     let mut read = 0u64;
     while left > 0 {
         let want = (left as usize).min(buf.len());
-        match std::os::unix::fs::FileExt::read_at(file, &mut buf[..want], at) {
+        match crate::system::read_at(file, &mut buf[..want], at) {
             Ok(0) | Err(_) => break,
             Ok(n) => {
                 crc.update(&buf[..n]);
@@ -238,9 +238,9 @@ fn convert(
             Ok(())
         },
     );
-    let _ = fs::remove_file(&scratch);
+    let _ = crate::system::remove_file(&scratch);
     if let Err(e) = read {
-        let _ = fs::remove_file(to);
+        let _ = crate::system::remove_file(to);
         return Err(format!("This {what} cannot be read: {e}"));
     }
     out.write_all(&zipout::central_directory(&members, at, 0xFFFF_FFFF))
@@ -260,22 +260,22 @@ pub(crate) fn hash(path: &Path) -> io::Result<blake3::Hash> {
 /// Moves `from` to `to` (a free path): a rename on one drive, else a copy
 /// made safe on disk before the original goes.
 pub fn put(from: &Path, to: &Path) -> io::Result<()> {
-    match fs::rename(from, to) {
+    match crate::system::rename(from, to) {
         Ok(()) => Ok(()),
-        Err(e) if e.raw_os_error() == Some(18) => {
-            // EXDEV: the uploads folder is on another drive.
+        Err(e) if crate::system::different_drives(&e) => {
+            // The uploads folder is on another drive.
             let tmp = to.with_extension("koma-part");
             let copied = (|| {
                 let mut out = File::create(&tmp)?;
                 io::copy(&mut File::open(from)?, &mut out)?;
                 out.sync_all()?;
-                fs::rename(&tmp, to)
+                crate::system::rename(&tmp, to)
             })();
             if copied.is_err() {
-                let _ = fs::remove_file(&tmp);
+                let _ = crate::system::remove_file(&tmp);
             }
             copied?;
-            fs::remove_file(from)
+            crate::system::remove_file(from)
         }
         Err(e) => Err(e),
     }
@@ -285,6 +285,7 @@ pub fn put(from: &Path, to: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::archive::crc32::checksum;
+    use std::fs;
 
     fn dir(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("koma-filing-{name}-{}", std::process::id()));

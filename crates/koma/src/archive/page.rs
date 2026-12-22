@@ -6,7 +6,6 @@
 
 use std::fs::File;
 use std::io::{self, Read, Write};
-use std::os::unix::fs::FileExt;
 
 use flate2::read::DeflateDecoder;
 
@@ -126,7 +125,7 @@ impl Read for RangeReader<'_> {
         if want == 0 {
             return Ok(0);
         }
-        let n = self.file.read_at(&mut buf[..want], self.pos)?;
+        let n = crate::system::read_at(self.file, &mut buf[..want], self.pos)?;
         if n == 0 {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }

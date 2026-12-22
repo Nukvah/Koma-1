@@ -8,7 +8,6 @@
 //! after they are scanned ([`run`]).
 
 use std::fs::File;
-use std::os::unix::fs::FileExt;
 use std::path::{Component, Path};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -150,7 +149,7 @@ fn read_start(
     };
     let len = usize::try_from(place.length.min(max)).map_err(std::io::Error::other)?;
     let mut buf = vec![0; len];
-    file.read_exact_at(&mut buf, offset)?;
+    crate::system::read_exact_at(&file, &mut buf, offset)?;
     Ok(buf)
 }
 

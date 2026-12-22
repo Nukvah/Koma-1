@@ -1,6 +1,6 @@
 # A tag `v1.2.3` publishes ghcr.io/<owner>/<repository>:1.2.3 for x86_64 and
-# ARM64, and drafts the release on GitHub. How to: docs/development.md,
-# "Releasing".
+# ARM64, and drafts the release on GitHub, with the Windows installer.
+# How to: docs/development.md, "Releasing".
 name: release
 
 on:
@@ -96,9 +96,14 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # The installer, tried on Windows once more.
+  windows:
+    needs: ready
+    uses: ./.github/workflows/windows.yml
+
   publish:
     name: publish
-    needs: [ready, image]
+    needs: [ready, image, windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -131,10 +136,16 @@ jobs:
           [ "${#images[@]}" = 2 ]
           docker buildx imagetools create "${tags[@]}" "${images[@]}"
           docker buildx imagetools inspect "$IMAGE:$VERSION"
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-installer
+          path: installer
       - name: Draft the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           options=(--draft --generate-notes --verify-tag --title "Koma-1 $VERSION")
           case "$VERSION" in *-*) options+=(--prerelease) ;; esac
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" "${options[@]}"
+          cd installer
+          sha256sum "Koma-1-$VERSION-setup.exe" > "Koma-1-$VERSION-setup.exe.sha256"
+          gh release create "$GITHUB_REF_NAME" ./* --repo "$GITHUB_REPOSITORY" "${options[@]}"

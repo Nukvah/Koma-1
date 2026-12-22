@@ -7,13 +7,19 @@
 | `crates/koma` | The `koma` binary and its library: CLI, server, archives, catalogue, scan |
 | `crates/koma-fixtures` | Made-up test material: PNG pages, zip and 7z writers, a test library |
 | `crates/koma-jpegli` | JPEG encoding: one safe function over jpegli (C++, built with CMake), no `unsafe` of its own |
-| `crates/koma-av1` | One AV1 frame decoded for a video's thumbnail: rav1d on one thread behind one safe function, run only in the sandbox's child; with koma-avif and koma-webp, the only crates allowed `unsafe` |
+| `crates/koma-av1` | One AV1 frame decoded for a video's thumbnail: rav1d on one thread behind one safe function, run only in the sandbox's child |
 | `crates/koma-h26x` | One H.264 or HEVC key frame decoded for a video's thumbnail: threers' decoders (MIT, `LICENSE-threers`), vendored, safe Rust without threads, run only in the sandbox's child |
-| `crates/koma-avif` | AVIF encoding (the converter's Default preset): one safe function over libavif 1.4 and libaom 3.15 (C, built with CMake and nasm; libaom's build also runs Perl, so `perl` must be installed); with koma-webp and koma-av1, the only crates allowed `unsafe` |
-| `crates/koma-webp` | WebP encoding, lossless (the converter's Lossless preset): safe functions over libwebp; with koma-avif and koma-av1, the only crates allowed `unsafe` |
+| `crates/koma-avif` | AVIF encoding (the converter's Default preset): one safe function over libavif 1.4 and libaom 3.15 (C, built with CMake and nasm; libaom's build also runs Perl, so `perl` must be installed) |
+| `crates/koma-webp` | WebP encoding, lossless (the converter's Lossless preset): safe functions over libwebp |
+| `crates/koma-windows` | What the server asks of Windows: the sandbox, the service, the machine's figures. Empty elsewhere |
+| `crates/koma-tray` | `Koma-1.exe`: the icon by the clock on Windows |
+| `packaging/windows` | The Windows installer, and its checks |
 | `fuzz` | Fuzz targets for every parser of hostile input (nightly, own lock file) |
 | `xtask` | Project tasks: `cargo xtask budgets`, `cargo xtask fixtures`; the browser checks in `xtask/speed` |
 | `budgets.toml` | The budgets: image, memory, latency, worker, and the UI's speed |
+
+Only the crates that call C or Windows are allowed `unsafe`: koma-av1,
+koma-avif, koma-webp, koma-windows and koma-tray.
 
 ## Checks
 
@@ -35,15 +41,48 @@ docker build -t koma:dev . && cargo xtask budgets --image koma:dev
    databases, which later versions' tests upgrade:
    `cargo test -p koma --test releases -- --ignored make_a_release`.
    If a schema changes after that, run it again.
-2. Merge it, and wait for `ci` to pass on main.
+2. Merge it, and wait for `ci` and `windows` to pass on main.
 3. Tag that commit: `git tag v1.0.0 && git push origin v1.0.0`.
 
 `.github/workflows/release.yml` then checks those three things, builds the
 image on an x86_64 and an ARM64 machine, runs each, and publishes both as
 `ghcr.io/nukvah/koma-1:1.0.0`, `:1.0` and `:latest`. A version with a dash
-(`1.1.0-rc.1`) gets its own tag alone. It ends with a draft release on GitHub,
-for someone to read over and publish. The very first time, the package has to
+(`1.1.0-rc.1`) gets its own tag alone. It builds the Windows installer too, and
+installs it on Windows. It ends with a draft release on GitHub, the installer
+and its SHA-256 attached, for someone to read over and publish. The very first time, the package has to
 be made public in its settings on GitHub.
+
+## Windows
+
+`packaging/windows/build.sh <folder>` makes `Koma-1-<version>-setup.exe`, on
+Linux: it needs `mingw-w64`, `nasm`, `cmake`, `nsis` and
+`rustup target add x86_64-pc-windows-gnu`. `.github/workflows/windows.yml` runs
+it for every pull request, then on Windows itself:
+
+- `run-tests.ps1` runs the test suite, built on Linux too;
+- `check.ps1` installs Koma-1 on a made-up library, makes an account, installs
+  it over itself, ends it, uninstalls it, and checks what each should leave;
+- `look.ps1` clicks through the installer and keeps a picture of every page
+  (the run's `windows-installer-pictures`): look at them after a change to it.
+
+The installer (`koma.nsi`) is for people who have never set up a server, so
+its words are plain, and `koma check-folder` (`folder.rs`) says why a folder
+will not do before anything is installed: one with other files in it, on a
+network or a USB stick, on FAT or exFAT, of Windows' own, or on a full drive.
+The folder is chosen once. The service, `koma service`, is `koma run` logging
+to `<data>/logs/koma.log` (set aside at 10 MB, one kept). It runs as `NT
+SERVICE\Koma-1`, an account Windows makes for it, and only it and
+administrators may open the folder. `<data>/start` and `<data>/logs` can be
+read by whoever uses the computer: the icon finds the setup code in the first,
+until there is an account. They may also start and stop the service.
+
+Neither the installer nor the programs are signed, so Windows warns of an
+unknown publisher when the installer is first run.
+
+On Windows, `koma run` tells its worker to stop by closing the worker's
+standard input, which also closes if the server is killed. An open database
+cannot be deleted there: close it before removing its folder, in
+tests too.
 
 ## Budgets
 
@@ -87,7 +126,7 @@ left out. Any text too faint fails the budgets, named with its theme, page,
 element and colours.
 
 To run either locally against any server: `NODE_PATH=<where playwright is>
-node xtask/speed/speed.cjs http://127.0.0.1:8080 Remote-User <account>` (or
+node xtask/speed/speed.cjs http://127.0.0.1:9001 Remote-User <account>` (or
 `contrast.cjs`), with `--trust-header Remote-User` and the library from
 `cargo xtask fixtures <dir> --speed` scanned.
 
@@ -153,7 +192,7 @@ It runs in the sandbox, below.
 Formats whose decoders do real work on hostile bytes (7z, RAR and PDF) are
 read by `koma::sandbox`: the worker runs the binary again as
 `koma decode <format> <file> …` (not a command for people), and the child
-opens its one file, then shuts itself in before it decodes anything:
+opens its one file, then shuts itself in before it decodes anything. On Linux:
 
 - rlimits: 1 GiB of address space, 300 s of CPU time (then SIGXCPU), no file
   writing, no core files;
@@ -161,6 +200,20 @@ opens its one file, then shuts itself in before it decodes anything:
   memory, futexes, time, `getrandom` and signal returns; every other system
   call (opening a file, a socket, running a program, signalling another
   process) fails with EPERM.
+
+On Windows (`koma_windows::sandbox`) the child is started shut in, and its file
+is its standard input, opened by the parent:
+
+- a token whose groups and user only deny, restricted to nobody, without
+  privileges, at the untrusted integrity level: it opens nothing. A process
+  cannot load its DLLs with one, so its first thread borrows a wider token,
+  and gives it back before it reads the file;
+- a job: the same memory and CPU time, no other process, nothing of the
+  desktop, ended with the parent;
+- no calls to the window system.
+
+A child not started so refuses to decode (Wine has no such tokens: there, CB7,
+CBR, PDF and videos' thumbnails fail).
 
 It streams the members it was asked for on stdout, each framed with its name
 and size; the parent checks each against its own limits (only wanted names,

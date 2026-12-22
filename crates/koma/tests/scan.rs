@@ -2,7 +2,6 @@
 //! byte for byte, and rescans, removals and broken files behave.
 
 use std::fs;
-use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -69,7 +68,7 @@ impl Setup {
             Some(offset) => {
                 let path = page.file.as_deref().unwrap_or(book_path);
                 let file = fs::File::open(self.library.join(path)).unwrap();
-                file.read_exact_at(&mut buf, offset).unwrap();
+                koma::system::read_exact_at(&file, &mut buf, offset).unwrap();
             }
             None => {
                 buf = fs::read(BlobStore::new(&self.data).path(&page.hash, &page.format)).unwrap();
@@ -100,7 +99,25 @@ fn backdate(dir: &Path) {
             backdate(&entry.path());
         }
     }
-    fs::File::open(dir).unwrap().set_modified(old).unwrap();
+    folder(dir).set_modified(old).unwrap();
+}
+
+/// A folder opened to set its time.
+#[cfg(unix)]
+fn folder(dir: &Path) -> fs::File {
+    fs::File::open(dir).unwrap()
+}
+
+#[cfg(windows)]
+fn folder(dir: &Path) -> fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    const WRITE_ATTRIBUTES: u32 = 0x100;
+    const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    fs::File::options()
+        .access_mode(WRITE_ATTRIBUTES)
+        .custom_flags(BACKUP_SEMANTICS)
+        .open(dir)
+        .unwrap()
 }
 
 impl Drop for Setup {
@@ -454,7 +471,7 @@ fn scan_single(zip: Vec<u8>) -> String {
     let mut catalog = Catalog::open(&dir.join("koma.db")).unwrap();
     let report = scan(&library, &dir, &mut catalog).unwrap();
     let errors = catalog.errors().unwrap();
-    fs::remove_dir_all(&dir).unwrap();
+    let _ = fs::remove_dir_all(&dir);
     assert_eq!(report.failed, 1);
     errors[0].1.clone()
 }
@@ -495,6 +512,8 @@ fn hidden_files_and_symlinks_are_ignored() {
     let hidden = s.library.join(".trash");
     fs::create_dir_all(&hidden).unwrap();
     fs::copy(s.library.join("Lone Comet.cbz"), hidden.join("Old.cbz")).unwrap();
+    // Windows lets only an administrator make one.
+    #[cfg(unix)]
     std::os::unix::fs::symlink(
         s.library.join("Lone Comet.cbz"),
         s.library.join("Link to Lone Comet.cbz"),
@@ -590,8 +609,7 @@ fn photo_folders_are_books_with_the_cover_first() {
     backdate(&s.library);
     s.quick_scan();
     fs::write(set.join("2.png"), page(3)).unwrap();
-    fs::File::open(&set)
-        .unwrap()
+    folder(&set)
         .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000))
         .unwrap();
     assert_eq!(s.quick_scan().indexed, 0);
@@ -627,7 +645,7 @@ fn scan_named(name: &str, bytes: Vec<u8>) -> (ScanReport, Vec<(String, String)>)
     let mut catalog = Catalog::open(&dir.join("koma.db")).unwrap();
     let report = scan(&library, &dir, &mut catalog).unwrap();
     let errors = catalog.errors().unwrap();
-    fs::remove_dir_all(&dir).unwrap();
+    let _ = fs::remove_dir_all(&dir);
     (report, errors)
 }
 

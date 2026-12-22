@@ -28,7 +28,11 @@ The published binary also holds Rust's standard library (MIT or Apache-2.0),
 musl, Copyright (c) 2005-2020 Rich Felker, et al., under the MIT licence, and
 GCC's libstdc++ and libgcc, Copyright (c) Free Software Foundation, Inc., under
 the GPL 3.0 with the GCC Runtime Library Exception 3.1, which lets a program
-built with GCC hold them under its own licence.
+built with GCC hold them under its own licence. The Windows programs hold
+those two and the MinGW-w64 runtime, Copyright (c) the mingw-w64 project,
+under its permissive licence (ZPL 2.1 and public domain). The Windows
+installer is made with NSIS, Copyright (c) 1999-2023 Contributors, under the
+zlib licence.
 
 The interface's fonts, Inter Tight (Copyright 2022 The Inter Project
 Authors), Literata (Copyright 2017 The Literata Project Authors) and

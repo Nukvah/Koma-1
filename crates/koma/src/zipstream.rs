@@ -11,7 +11,6 @@
 
 use std::fs::File;
 use std::io::{self, Write};
-use std::os::unix::fs::FileExt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -168,7 +167,7 @@ fn copy_range(
     let mut done = 0u64;
     while done < take {
         let n = (take - done).min(buf.len() as u64) as usize;
-        file.read_exact_at(&mut buf[..n], skip + done)?;
+        crate::system::read_exact_at(&file, &mut buf[..n], skip + done)?;
         out.write_all(&buf[..n])?;
         done += n as u64;
     }

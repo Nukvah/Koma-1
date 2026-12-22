@@ -3,7 +3,7 @@
 # Koma-1: one static binary in an empty image.
 #   docker build -t koma .
 #   docker build --build-arg PROFILE=local -t koma .   # about twice as quick to build
-#   docker run --read-only --cap-drop ALL -p 8080:8080 koma
+#   docker run --read-only --cap-drop ALL -p 9001:9001 koma
 
 FROM rust:1.98-alpine AS build
 WORKDIR /src
@@ -41,8 +41,8 @@ COPY --from=build /licenses /licenses
 COPY --from=build --chown=65532:65532 /data /data
 # Non-root. 65532 is the conventional "nonroot" id of distroless images.
 USER 65532:65532
-ENV KOMA_LISTEN=0.0.0.0:8080
-EXPOSE 8080
+ENV KOMA_LISTEN=0.0.0.0:9001
+EXPOSE 9001
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --start-interval=1s \
     CMD ["/koma", "healthcheck"]
 ENTRYPOINT ["/koma"]

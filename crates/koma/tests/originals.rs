@@ -5,7 +5,6 @@
 //! bytes go, except those another book shares.
 
 use std::fs;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use koma::accounts::{Accounts, Role};
@@ -55,7 +54,7 @@ fn library(data: &Path) -> PathBuf {
 }
 
 fn ino(p: &Path) -> u64 {
-    fs::metadata(p).unwrap().ino()
+    koma::system::file_id(p).unwrap()
 }
 
 /// `(book path, book id)` of every present book.

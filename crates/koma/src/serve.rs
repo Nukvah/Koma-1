@@ -37,7 +37,6 @@
 use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
-use std::os::unix::fs::FileExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -2430,7 +2429,7 @@ fn inside(root: &Path, rel: &str) -> Result<PathBuf, Failure> {
 fn read_range(path: &Path, offset: u64, length: u64) -> io::Result<Vec<u8>> {
     let file = std::fs::File::open(path)?;
     let mut buf = vec![0u8; usize::try_from(length).map_err(io::Error::other)?];
-    file.read_exact_at(&mut buf, offset)?;
+    crate::system::read_exact_at(&file, &mut buf, offset)?;
     Ok(buf)
 }
 
@@ -2499,8 +2498,9 @@ pub fn run(
             log::error("serve: cannot answer pages", &[("error", &e.to_string())]);
         }
         // No account yet: the code to make the admin, in the log from the start.
-        if let Ok(0) = state.accounts(|a| Ok(a.count()?)).await {
-            auth::setup_code(&state);
+        match state.accounts(|a| Ok(a.count()?)).await {
+            Ok(0) => drop(auth::setup_code(&state)),
+            _ => auth::keep_for_the_desktop(&paths.data, None),
         }
         log::info(
             "serve: listening",
