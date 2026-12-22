@@ -79,6 +79,10 @@ zune-core = "0.5"
 koma-fixtures = { path = "../koma-fixtures" }
 tokio = { version = "1.54", features = ["sync"] }
 
+# Its icon and version on Windows, compiled with windres.
+[build-dependencies]
+winresource = { version = "0.1", default-features = false }
+
 [lints]
 workspace = true
 
