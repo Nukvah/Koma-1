@@ -10,8 +10,8 @@ own machine, and you read in the browser on a desktop, a tablet or a phone.
 
 <a href="https://nukvah.github.io/koma1/"><img src="docs/img/website.svg" alt="Visit the website" height="44"></a>
 
-> **Before 1.0:** there is no ready-made image or installer yet. For now you
-> build the Docker image yourself, as below.
+> **Before 1.0:** the ready-made image comes with the first release. Until
+> then, [build it yourself](#build-the-image) first; the rest is the same.
 
 ## What it does
 
@@ -26,22 +26,27 @@ own machine, and you read in the browser on a desktop, a tablet or a phone.
 
 ## Try it
 
-You need Docker, Git, and at least 2 CPUs and 1 GB of memory. The first build
-takes minutes.
+You need Docker, and at least 2 CPUs and 1 GB of memory (x86_64 or ARM64).
 
 ```sh
-git clone https://github.com/Nukvah/Koma-1.git
-cd Koma-1
-docker build -t koma .
-
 docker run -d --name koma --restart unless-stopped --read-only --cap-drop ALL \
-    -v koma-data:/data -p 8080:8080 koma
+    -v koma-data:/data -p 8080:8080 ghcr.io/nukvah/koma-1
 docker logs koma    # shows the setup code
 ```
 
 Open <http://localhost:8080>, enter the setup code, and make your account and
 your first library. [Install](https://nukvah.github.io/koma1/docs/install/) has a
 Compose file, which runs the server and its worker as two containers instead.
+
+### Build the image
+
+You need Git too. It takes minutes, and gives the image the name used above.
+
+```sh
+git clone https://github.com/Nukvah/Koma-1.git
+cd Koma-1
+docker build -t ghcr.io/nukvah/koma-1 .
+```
 
 ## Documentation
 

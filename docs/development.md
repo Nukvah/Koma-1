@@ -28,6 +28,23 @@ cargo deny check                        # licences, advisories, sources
 docker build -t koma:dev . && cargo xtask budgets --image koma:dev
 ```
 
+## Releasing
+
+1. In a pull request: set `version` in `crates/koma/Cargo.toml` (it is what
+   `koma --version` and the settings menu show), then keep the release's
+   databases, which later versions' tests upgrade:
+   `cargo test -p koma --test releases -- --ignored make_a_release`.
+   If a schema changes after that, run it again.
+2. Merge it, and wait for `ci` to pass on main.
+3. Tag that commit: `git tag v1.0.0 && git push origin v1.0.0`.
+
+`.github/workflows/release.yml` then checks those three things, builds the
+image on an x86_64 and an ARM64 machine, runs each, and publishes both as
+`ghcr.io/nukvah/koma-1:1.0.0`, `:1.0` and `:latest`. A version with a dash
+(`1.1.0-rc.1`) gets its own tag alone. It ends with a draft release on GitHub,
+for someone to read over and publish. The very first time, the package has to
+be made public in its settings on GitHub.
+
 ## Budgets
 
 [budgets.toml](../budgets.toml) holds the budgets: image size, idle memory, time

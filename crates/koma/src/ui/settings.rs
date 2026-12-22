@@ -378,6 +378,7 @@ pub fn menu(me: &Viewer, counts: &Counts) -> Markup {
             form class="st-card st-list" method="post" action="/signout" {
                 button class="st-item danger" type="submit" { "Sign out" }
             }
+            p class="dim small st-version" { "Koma-1 " (env!("CARGO_PKG_VERSION")) }
         }
     }
 }

@@ -501,6 +501,7 @@ form.st-seg > button { flex: none; }
 .st-menu { display: flex; flex-direction: column; gap: 10px; max-width: 640px; }
 .st-menu .st-who { padding: 16px 18px; }
 .st-menu .avatar.big { width: 52px; height: 52px; font-size: 20px; }
+.st-menu .st-version { margin: 4px 0 0; padding: 0 16px; }
 .st-menu .side-head { margin: 12px 0 0; padding: 0 16px; }
 .st-list { padding: 0; gap: 0; overflow: hidden; }
 .st-item {

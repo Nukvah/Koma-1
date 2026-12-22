@@ -23,10 +23,19 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --locked --profile "$PROFILE" --package koma \
  && cp "target/$PROFILE/koma" /koma \
- && mkdir /data
+ && mkdir /data /licenses \
+ && cargo run --locked --package xtask -- notices \
+        --target "$(rustc -vV | sed -n 's/^host: //p')" > /licenses/THIRD-PARTY-LICENCES.txt \
+ && cp LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES.md /licenses/
 
 FROM scratch
+LABEL org.opencontainers.image.title="Koma-1" \
+      org.opencontainers.image.description="A self-hosted server for manga, comics, books and cosplay sets" \
+      org.opencontainers.image.source="https://github.com/Nukvah/Koma-1" \
+      org.opencontainers.image.licenses="MIT OR Apache-2.0"
 COPY --from=build /koma /koma
+# The licences of Koma-1 and of everything built into it.
+COPY --from=build /licenses /licenses
 # An empty /data owned by koma's user: a named volume mounted there starts
 # with this owner, so `-v koma-data:/data` is writable without a chown.
 COPY --from=build --chown=65532:65532 /data /data

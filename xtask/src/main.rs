@@ -12,6 +12,7 @@ mod docker;
 mod fixtures;
 mod http;
 mod measure;
+mod notices;
 mod report;
 
 use std::path::{Path, PathBuf};
@@ -23,6 +24,7 @@ use report::Report;
 const USAGE: &str = "\
 Usage: cargo xtask budgets --image <tag>
        cargo xtask fixtures <dir> [--speed | --fuzz]
+       cargo xtask notices --target <triple>
 
   --image <tag>   Check every budget against this locally built image
                   (needs Docker; build it with: docker build -t koma:dev .)
@@ -31,6 +33,8 @@ fixtures writes a made-up library of CBZ and CB7 files for testing and trying ko
 with --speed, the library the browser speed run reads (it adds a collection, an
 EPUB and a cosplay set); with --fuzz, seeds for the fuzz targets of RAR, PDF,
 JPEG XL, EPUB pages and the sandbox's frames, a folder each.
+
+notices prints the licences of everything built into koma for a target.
 ";
 
 fn main() -> ExitCode {
@@ -52,6 +56,13 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("xtask fixtures: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        Some("notices") => match notices::run(&args[1..], &workspace_root()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("xtask notices: {e}");
                 ExitCode::FAILURE
             }
         },

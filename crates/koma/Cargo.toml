@@ -1,6 +1,6 @@
 [package]
 name = "koma"
-version = "0.0.0"
+version = "1.0.0"
 description = "Koma-1: a self-hosted manga server in one binary (serve, worker, scrub)"
 edition.workspace = true
 rust-version.workspace = true

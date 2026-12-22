@@ -48,6 +48,13 @@ pub fn image(image: &str, budgets: &Budgets, report: &mut Report) -> Result<(), 
     let root = user.is_empty() || user == "root" || user == "0" || user.starts_with("0:");
     report.check("Image runs as non-root", !root, format!("user {user:?}"));
 
+    let licences = licences(image);
+    report.check(
+        "The image has every licence",
+        licences.is_ok(),
+        licences.err().unwrap_or_else(|| "in /licenses".into()),
+    );
+
     eprintln!("measuring cold start ({COLD_START_RUNS} runs)...");
     let binary = extract_binary(image)?;
     let mut starts = (0..COLD_START_RUNS)
@@ -695,6 +702,30 @@ fn stop_cleanly(c: &Container, name: &str, report: &mut Report) -> Result<(), St
     let ok = code == "0" && took < Duration::from_secs(5);
     report.check(name, ok, format!("exit {code} after {:.0} ms", ms(took)));
     Ok(())
+}
+
+/// Whether `/licenses` has Koma-1's licences and those of what is built in.
+fn licences(image: &str) -> Result<(), String> {
+    let id = docker::run(&["create", image])?;
+    let dir = std::env::temp_dir().join(format!("koma-licences-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let copied = docker::run(&["cp", &format!("{id}:/licenses"), &dir.to_string_lossy()]);
+    let _ = docker::run(&["rm", &id]);
+    copied?;
+    let found = [
+        ("LICENSE-MIT", "MIT License"),
+        ("LICENSE-APACHE", "Apache License"),
+        ("THIRD-PARTY-NOTICES.md", "Independent JPEG Group"),
+        ("THIRD-PARTY-LICENCES.txt", "Alliance for Open Media"),
+    ]
+    .iter()
+    .try_for_each(|(file, says)| match fs::read_to_string(dir.join(file)) {
+        Ok(text) if text.contains(says) => Ok(()),
+        Ok(_) => Err(format!("{file} does not say “{says}”")),
+        Err(e) => Err(format!("{file}: {e}")),
+    });
+    let _ = fs::remove_dir_all(&dir);
+    found
 }
 
 /// Copies `/koma` out of the image so its start-up can be timed without
