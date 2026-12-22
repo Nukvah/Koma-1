@@ -20,5 +20,6 @@ pub mod series;
 pub mod settings;
 pub mod shell;
 pub mod theme;
+pub mod updates;
 
 pub use theme::Theme;

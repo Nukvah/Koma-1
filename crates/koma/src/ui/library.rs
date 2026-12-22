@@ -1673,6 +1673,7 @@ mod tests {
             owners: Default::default(),
             theme: crate::ui::Theme::default(),
             follow: false,
+            update: None,
         }
     }
 

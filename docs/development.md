@@ -13,6 +13,7 @@
 | `crates/koma-webp` | WebP encoding, lossless (the converter's Lossless preset): safe functions over libwebp |
 | `crates/koma-windows` | What the server asks of Windows: the sandbox, the service, the machine's figures. Empty elsewhere |
 | `crates/koma-tray` | `Koma-1.exe`: the icon by the clock on Windows |
+| `crates/koma-update` | Whether an update is genuine: a release's signed text and its installer |
 | `packaging/windows` | The Windows installer, and its checks |
 | `fuzz` | Fuzz targets for every parser of hostile input (nightly, own lock file) |
 | `xtask` | Project tasks: `cargo xtask budgets`, `cargo xtask fixtures`; the browser checks in `xtask/speed` |
@@ -49,8 +50,36 @@ image on an x86_64 and an ARM64 machine, runs each, and publishes both as
 `ghcr.io/nukvah/koma-1:1.0.0`, `:1.0` and `:latest`. A version with a dash
 (`1.1.0-rc.1`) gets its own tag alone. It builds the Windows installer too, and
 installs it on Windows. It ends with a draft release on GitHub, the installer
-and its SHA-256 attached, for someone to read over and publish. The very first time, the package has to
+and its SHA-256 attached, with the signed text below, for someone to read over
+and publish: from then on, installed Koma-1s find it. The very first time, the package has to
 be made public in its settings on GitHub.
+
+### The update key
+
+A server looks once a day for `koma-update.txt` in the last release
+(`crates/koma/src/update.rs`) and tells the admin if it names a newer version.
+On Windows it then downloads the installer when asked, and the icon runs it as
+administrator once the person at the computer agrees. A checksum beside the
+file would not do: whoever can change a release can change both. So the text is
+signed (Ed25519), and the programs hold the public key (`KEYS` in
+`crates/koma-update/src/lib.rs`). Without a key there, Koma-1 looks for
+nothing, and a release fails.
+
+The private key is the secret `KOMA_UPDATE_KEY` of the GitHub environment
+`release`, which should ask the owner before a job may use it. It is made with
+
+```sh
+openssl genpkey -algorithm ed25519 -out koma-update-key.pem   # the secret
+openssl pkey -in koma-update-key.pem -pubout                  # for KEYS
+```
+
+Keep a copy of it offline: if it is lost, installed Koma-1s believe no later
+release, and everyone has to download the installer by hand once. To change it,
+add the new public key to `KEYS` in a release signed with the old one.
+
+To try it: `packaging/update-file.sh <version> <installer>` signs as the
+release does, and `cargo run -p koma-update --example check` checks as Koma-1
+does.
 
 ## Windows
 
@@ -61,7 +90,8 @@ it for every pull request, then on Windows itself:
 
 - `run-tests.ps1` runs the test suite, built on Linux too;
 - `check.ps1` installs Koma-1 on a made-up library, makes an account, installs
-  it over itself, ends it, uninstalls it, and checks what each should leave;
+  it over itself, makes two updates fail, ends it, uninstalls it, and checks
+  what each should leave;
 - `look.ps1` clicks through the installer and keeps a picture of every page
   (the run's `windows-installer-pictures`): look at them after a change to it.
 
@@ -75,6 +105,11 @@ SERVICE\Koma-1`, an account Windows makes for it, and only it and
 administrators may open the folder. `<data>/start` and `<data>/logs` can be
 read by whoever uses the computer: the icon finds the setup code in the first,
 until there is an account. They may also start and stop the service.
+
+Over an installed Koma-1, the new files are unpacked while the old one still
+runs, then change places with it. If they cannot, or the new one does not
+start, the old files are put back and started. A database the new version has
+upgraded by then stays upgraded: its copy is in `<data>/backups`.
 
 Neither the installer nor the programs are signed, so Windows warns of an
 unknown publisher when the installer is first run.

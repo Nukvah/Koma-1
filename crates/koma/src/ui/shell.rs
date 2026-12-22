@@ -96,6 +96,28 @@ pub fn page(s: Shell<'_>) -> Markup {
     })
 }
 
+/// At the foot of the admin's sidebar: there is a newer Koma-1, until hidden.
+fn update_card(s: &Shell<'_>) -> Option<Markup> {
+    let u = s.me.update.as_ref().filter(|u| !u.hidden)?;
+    Some(html! {
+        div class="side-update" {
+            (icon(Icon::Download))
+            div class="grow" {
+                b { "Update available" }
+                span { "Version " (u.version) " of Koma-1" }
+                div class="side-update-acts" {
+                    a href="/updates" { "Update…" }
+                    form method="post" action="/updates/hide" {
+                        input type="hidden" name="version" value=(u.version);
+                        input type="hidden" name="back" value=(s.back);
+                        button type="submit" { "Hide" }
+                    }
+                }
+            }
+        }
+    })
+}
+
 /// The icon and the name, linking to the library: the shell's and the pages'
 /// before it.
 pub(super) fn brand() -> Markup {
@@ -142,7 +164,13 @@ fn sidebar(s: &Shell<'_>) -> Markup {
                 }
             }
             @if let Some(list) = &s.list { (list) }
-            @if let Some(side) = &s.side { div class="side-foot" { (side) } }
+            @let update = update_card(s);
+            @if s.side.is_some() || update.is_some() {
+                div class="side-foot" {
+                    @if let Some(update) = &update { (update) }
+                    @if let Some(side) = &s.side { (side) }
+                }
+            }
         }
     }
 }
@@ -274,6 +302,7 @@ mod tests {
             owners: Default::default(),
             theme: Theme::Moss,
             follow: true,
+            update: None,
         }
     }
 
@@ -323,6 +352,23 @@ mod tests {
         assert!(!p.contains("href=\"/users\"") && !p.contains("href=\"/libraries\""));
         assert!(p.contains("href=\"/\" aria-current=\"page\""), "{p}");
         assert!(!p.contains("side-head"), "no libraries, no heading");
+    }
+
+    #[test]
+    fn the_sidebar_tells_of_an_update_until_hidden() {
+        let mut me = viewer(Role::Admin);
+        assert!(!render(&me, Here::Recent, &[]).contains("Update available"));
+        let mut told = |hidden| {
+            me.update = Some(crate::update::Notice {
+                version: "1.1.0".into(),
+                hidden,
+            });
+            let p = render(&me, Here::Recent, &[]);
+            let side = p.split("</nav>").next().unwrap().to_owned();
+            side.contains("Update available") && side.contains("Version 1.1.0")
+        };
+        assert!(told(false));
+        assert!(!told(true));
     }
 
     #[test]

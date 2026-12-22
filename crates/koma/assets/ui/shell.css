@@ -75,7 +75,29 @@
   flex: none;
 }
 .count { color: var(--dim); font-size: 12px; }
-.side-foot { margin-top: auto; }
+.side-foot { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }
+.side-update {
+  display: flex;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  font-size: 13px;
+}
+.side-update > .i { flex: none; width: 18px; height: 18px; color: var(--accent); }
+.side-update .grow { display: flex; flex-direction: column; gap: 2px; }
+.side-update-acts { display: flex; gap: 16px; margin-top: 6px; }
+.side-update-acts form { display: contents; }
+.side-update-acts :is(a, button) {
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
 
 /* The page beside it. */
 .main {

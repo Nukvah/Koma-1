@@ -91,6 +91,26 @@ Until 'it answers again' { (Invoke-WebRequest "$at/healthz").StatusCode -eq 200 
 Check 'both stopped in order' ((Log).Contains('"worker: stopped"') -and (Log).Contains('"serve: stopped"'))
 Check 'the account is still there' ((Invoke-WebRequest "$at/setup").Content -match 'action="/signin"')
 
+# An update that cannot be made leaves the version that was there running.
+# Its files are held open, as by another program: they cannot change places.
+$before = (Get-FileHash "$program\koma.exe").Hash
+$held = [System.IO.File]::Open("$program\Koma-1.exe", 'Open', 'Read', 'Read')
+Check 'an update of files in use fails' ((Install '/UPDATE') -eq 2)
+$held.Close()
+Check 'and the old program is back' ((Get-FileHash "$program\koma.exe").Hash -eq $before)
+Until 'and answers' { (Invoke-WebRequest "$at/healthz").StatusCode -eq 200 }
+# One that does not start: the service is told to start something else.
+$starts = 'HKLM:\SYSTEM\CurrentControlSet\Services\Koma-1'
+$path = (Get-ItemProperty $starts).ImagePath
+sc.exe config Koma-1 binPath= "$env:SystemRoot\System32\where.exe" | Out-Host
+Check 'an update that does not start fails' ((Install '/UPDATE') -eq 2)
+Set-ItemProperty $starts ImagePath $path
+Start-Service Koma-1
+Until 'the version that was there still works' { (Invoke-WebRequest "$at/healthz").StatusCode -eq 200 }
+Check 'nothing is left of either' (-not (Get-ChildItem "$program\*.tmp", "$program\*.new"))
+Check 'and the next update works' ((Install '/UPDATE') -eq 0)
+Until 'it answers once updated' { (Invoke-WebRequest "$at/healthz").StatusCode -eq 200 }
+
 # Crashed, it is started again.
 Get-Process koma | Stop-Process -Force
 Until 'it comes back after a crash' { (Invoke-WebRequest "$at/healthz").StatusCode -eq 200 }

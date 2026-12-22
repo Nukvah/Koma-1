@@ -2635,6 +2635,7 @@ mod tests {
             owners: std::sync::Arc::new(owners),
             theme: Default::default(),
             follow: false,
+            update: None,
         }
     }
 
