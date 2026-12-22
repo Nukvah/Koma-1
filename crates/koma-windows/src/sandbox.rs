@@ -45,8 +45,8 @@ use windows_sys::Win32::System::Threading::{
     DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
     GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
     OpenProcessToken, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROCESS_INFORMATION,
-    ProcessDynamicCodePolicy, ProcessExtensionPointDisablePolicy, ProcessSystemCallDisablePolicy,
-    ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOEXW, SetProcessMitigationPolicy, SetThreadToken,
+    ProcessExtensionPointDisablePolicy, ProcessSystemCallDisablePolicy, ResumeThread,
+    STARTF_USESTDHANDLES, STARTUPINFOEXW, SetProcessMitigationPolicy, SetThreadToken,
     UpdateProcThreadAttribute, WaitForSingleObject,
 };
 
@@ -216,11 +216,12 @@ pub fn confine() -> io::Result<()> {
             size_of::<TOKEN_MANDATORY_LABEL>() as u32,
         ))?;
         done(RevertToSelf())?;
-        // Fewer ways to the kernel, and no code made as it runs. Extra to
-        // the token: a Windows without one of them still has the rest.
+        // Fewer ways to the kernel. Extra to the token: a Windows without
+        // one of them still has the rest. Not ProcessDynamicCodePolicy: the
+        // RAR decoder's memory for PPMd comes from memmap2, which asks for it
+        // executable before it makes it plain, and would be refused.
         for policy in [
             ProcessSystemCallDisablePolicy,
-            ProcessDynamicCodePolicy,
             ProcessExtensionPointDisablePolicy,
         ] {
             // Each is a set of flags whose lowest is "on".

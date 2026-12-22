@@ -210,7 +210,7 @@ is its standard input, opened by the parent:
   and gives it back before it reads the file;
 - a job: the same memory and CPU time, no other process, nothing of the
   desktop, ended with the parent;
-- no calls to the window system, and no code made as it runs.
+- no calls to the window system.
 
 A child not started so refuses to decode (Wine has no such tokens: there, CB7,
 CBR, PDF and videos' thumbnails fail).
