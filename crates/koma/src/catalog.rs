@@ -881,12 +881,22 @@ pub struct StoredDetails {
 const TERM_KINDS: [&str; 4] = ["author", "publisher", "genre", "tag"];
 
 impl Catalog {
-    /// Opens (creating if needed) the catalogue for writing.
+    /// The schema this build writes.
+    pub const SCHEMA: i64 = SCHEMA_VERSION;
+
+    /// Opens (creating if needed) the catalogue for writing. One of an older
+    /// schema is copied first ([`crate::backup::before_upgrade`]).
     pub fn open(path: &Path) -> Result<Self, Error> {
         let conn = Connection::open(path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         let catalog = Self::configure(conn)?;
+        let version: i64 = catalog
+            .conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if (1..SCHEMA_VERSION).contains(&version) {
+            crate::backup::before_upgrade(path, &catalog.conn, version)?;
+        }
         catalog.migrate()?;
         // Tables added without a new schema version (each made if missing).
         catalog.conn.execute_batch(NAMING)?;
@@ -2888,6 +2898,11 @@ impl Catalog {
             }
         }
         tx.commit()
+    }
+
+    /// Forgets every file let go of: none of them is freed.
+    pub fn forget_all_released(&self) -> Result<(), Error> {
+        self.conn.execute("DELETE FROM released", []).map(|_| ())
     }
 
     /// The hashes whose blob the catalogue says is in the store now (for

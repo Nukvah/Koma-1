@@ -379,8 +379,12 @@ pub struct Accounts {
 }
 
 impl Accounts {
+    /// The schema this build writes.
+    pub const SCHEMA: i64 = SCHEMA_VERSION;
+
     /// Opens (creating if needed) the accounts database, as `koma serve`
-    /// does.
+    /// does. One of an older schema is copied first
+    /// ([`crate::backup::before_upgrade`]).
     pub fn open(path: &Path) -> Result<Self, Error> {
         let conn = Connection::open(path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
@@ -390,6 +394,9 @@ impl Accounts {
         conn.pragma_update(None, "temp_store", "MEMORY")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if (1..SCHEMA_VERSION).contains(&version) {
+            crate::backup::before_upgrade(path, &conn, version)?;
+        }
         match version {
             0 => conn.execute_batch(&format!(
                 "BEGIN; {SCHEMA} {OPS} {KEPT_NAMES} {TAKEOUTS} {THEME} {SEARCHES} {SCREEN} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
@@ -441,6 +448,17 @@ impl Accounts {
             return Ok(None);
         }
         Ok(Some(Self { conn }))
+    }
+
+    /// Numbers the changes queued from now on after `last`.
+    pub fn number_ops_after(&self, last: i64) -> Result<(), Error> {
+        self.conn.execute_batch(&format!(
+            "BEGIN;
+             INSERT INTO sqlite_sequence (name, seq) SELECT 'ops', 0
+                 WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'ops');
+             UPDATE sqlite_sequence SET seq = max(seq, {last}) WHERE name = 'ops';
+             COMMIT;"
+        ))
     }
 
     /// The key that signs session cookies, made the first time it is asked

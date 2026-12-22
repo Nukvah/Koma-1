@@ -25,6 +25,13 @@ Commands:
   scrub        Check the stored books against their hashes, with the worker
                stopped: frees what nothing needs, then reports blobs changed
                or missing (exit 3) and changes left unfinished
+  backup [<folder>]
+               Copy the catalogue and the accounts, while Koma-1 runs, into a
+               new folder in <folder> (else <data>/backups). The books are
+               the files in <data>/blobs: copy those too, after this
+  restore <folder>
+               Put a backup back, with the server and the worker stopped.
+               What it replaces is copied to <data>/backups first
   account link <name>
                Print a sign-in link for an account, made if there is none
                (the first account is the admin)
@@ -34,7 +41,7 @@ Options:
   --listen <addr>   Address to listen on (serve) or probe (healthcheck).
                     Default: $KOMA_LISTEN, else 0.0.0.0:8080
   --data <dir>      The catalogue, blobs and the library, <dir>/library (serve
-                    reads; worker, scan and scrub write).
+                    reads; worker, scan, scrub and restore write).
                     Default: $KOMA_DATA, else /data
   --concurrency <n> Pages made at once (worker, scan): a number, or auto for
                     one per CPU koma may use. Default: $KOMA_CONCURRENCY,
@@ -84,6 +91,17 @@ pub enum Command {
     /// `koma scrub`.
     Scrub {
         paths: Paths,
+    },
+    /// `koma backup [<folder>]`.
+    Backup {
+        data: PathBuf,
+        /// Where the backup's folder is made; `None`: `<data>/backups`.
+        into: Option<PathBuf>,
+    },
+    /// `koma restore <folder>`.
+    Restore {
+        paths: Paths,
+        from: PathBuf,
     },
     Healthcheck {
         listen: SocketAddr,
@@ -234,6 +252,28 @@ where
             let opts = options(rest, &["--data"])?;
             Ok(Command::Scrub {
                 paths: paths_from(&opts, env)?,
+            })
+        }
+        "backup" => {
+            let (into, rest) = match rest.split_first() {
+                Some((f, more)) if !f.starts_with("--") => (Some(f.into()), more),
+                _ => (None, rest),
+            };
+            let opts = options(rest, &["--data"])?;
+            Ok(Command::Backup {
+                data: paths_from(&opts, env)?.data,
+                into,
+            })
+        }
+        "restore" => {
+            let (from, rest) = rest
+                .split_first()
+                .filter(|(f, _)| !f.starts_with("--"))
+                .ok_or("restore needs a backup's folder: koma restore <folder>")?;
+            let opts = options(rest, &["--data"])?;
+            Ok(Command::Restore {
+                paths: paths_from(&opts, env)?,
+                from: from.into(),
             })
         }
         other => Err(format!("unknown command: {other}")),

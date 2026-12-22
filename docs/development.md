@@ -463,6 +463,25 @@ parameter into an ORDER BY or a join is planned again at every call.
 - The catalogue's schema version is in `PRAGMA user_version`. From 7 on, an
   older version is upgraded in place, one step at a time, since remaking page
   copies is costly; before 7 it is dropped and rebuilt by the next scan.
+  Either database is copied first, into `<data>/backups/before-upgrade-…`
+  (the last three of each are kept); without the copy there is no upgrade.
+
+### Backups
+
+`koma backup` (`backup.rs`) copies `koma.db` and `accounts.db` with SQLite's
+backup, both reads begun together, into `koma-backup-<time>` (UTC), while
+serve and the worker go on. The folder has its name only once it is whole.
+The books are the files in `<data>/blobs`, never changed once written, so any
+tool copies them; after the databases, so that no book in the catalogue is
+missing its file.
+
+`koma restore` holds the worker's lock, but cannot tell if serve runs: stop
+both. It checks the backup first (damaged, or from a newer Koma-1: nothing is
+changed), copies what it replaces to `backups/before-restore-…`, and then
+makes the two databases agree: files the old catalogue had let go of are not
+freed, changes queued but not made at the time of the backup are made, and
+with only the accounts put back new changes are numbered after those already
+made. `tests/backup.rs` restores a library elsewhere, books and accounts.
 
 Order is natural everywhere: SQL uses the `natsort` collation, which is
 `koma::natsort::compare_paths`.

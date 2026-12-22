@@ -1687,7 +1687,8 @@ fn run_op(library: &Path, data: &Path, catalog: &mut Catalog, accounts: &Account
 /// so that it outlives it.
 const TAKEN_UP: &str = "changes.last";
 
-fn taken_up(data: &Path) -> i64 {
+/// The newest change any catalogue of `data` took up; 0: none.
+pub(crate) fn taken_up(data: &Path) -> i64 {
     fs::read_to_string(data.join(TAKEN_UP))
         .ok()
         .and_then(|s| s.trim().parse().ok())
@@ -1704,6 +1705,13 @@ fn set_taken_up(data: &Path, id: i64) {
             &[("error", &e.to_string())],
         );
     }
+}
+
+/// Both databases were put back from one backup: the changes after `catalog`'s
+/// last are made again.
+pub(crate) fn restart_changes(data: &Path, catalog: &Catalog) -> Result<(), crate::catalog::Error> {
+    set_taken_up(data, catalog.last_op()?);
+    Ok(())
 }
 
 /// The queued changes `new` still to carry out. Those another catalogue
