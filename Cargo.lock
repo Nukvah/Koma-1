@@ -1371,7 +1371,7 @@ dependencies = [
 
 [[package]]
 name = "koma"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "argon2",
  "avif-decode",
@@ -1455,7 +1455,7 @@ dependencies = [
 
 [[package]]
 name = "koma-tray"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "koma-update",
  "windows-sys 0.61.2",
