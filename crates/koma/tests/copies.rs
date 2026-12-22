@@ -917,7 +917,7 @@ async fn copies_are_served_at_their_own_immutable_urls() {
                 "{headers}"
             );
             assert!(
-                headers.contains("cache-control: public, max-age=31536000, immutable"),
+                headers.contains("cache-control: private, max-age=31536000, immutable"),
                 "{headers}"
             );
             assert!(

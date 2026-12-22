@@ -1352,6 +1352,8 @@ fn direction_field(f: &DetailField<'_>) -> Markup {
 // Adding files.
 
 pub struct AddPage<'a> {
+    /// No worker runs: what that means.
+    pub notice: Option<String>,
     pub theme: Theme,
     pub follow: bool,
     pub back: (&'a str, &'a str),
@@ -1389,6 +1391,7 @@ pub fn add_page(p: &AddPage<'_>) -> Markup {
             aside: None,
             head: html! {},
             main: html! {
+                (super::parts::warning(p.notice.as_deref()))
                 div class="fl-choices" {
                     @for l in p.choices {
                         a class="fl-card fl-choice" href={ "/add?l=" (crate::libraries::encode_path_part(&l.folder)) } {
@@ -1413,6 +1416,7 @@ pub fn add_page(p: &AddPage<'_>) -> Markup {
         aside: None,
         head: html! { script type="module" src=(assets::add_js_url()) {} },
         main: html! {
+            (super::parts::warning(p.notice.as_deref()))
             section class="fl-drop" aria-label="Drop zone" data-add data-library=(p.library) data-library-name=(p.library_name)
                 data-series=[p.series] data-collection=[p.collection] data-to=(p.to) data-back=(p.back.0) {
                 span class="fl-dropicon" { (icon(Icon::Upload)) }

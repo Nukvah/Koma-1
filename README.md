@@ -34,17 +34,14 @@ git clone https://github.com/Nukvah/Koma-1.git
 cd Koma-1
 docker build -t koma .
 
-# Both are needed: the worker takes books in, serve answers the browser.
-docker run -d --name koma-worker --no-healthcheck --read-only --cap-drop ALL \
-    -v koma-data:/data koma worker
-docker run -d --name koma --read-only --cap-drop ALL \
-    -v koma-data:/data -p 8080:8080 koma serve
+docker run -d --name koma --restart unless-stopped --read-only --cap-drop ALL \
+    -v koma-data:/data -p 8080:8080 koma
 docker logs koma    # shows the setup code
 ```
 
 Open <http://localhost:8080>, enter the setup code, and make your account and
-your first library. To keep it running, use the Compose file in
-[Install](https://nukvah.github.io/koma1/docs/install/).
+your first library. [Install](https://nukvah.github.io/koma1/docs/install/) has a
+Compose file, which runs the server and its worker as two containers instead.
 
 ## Documentation
 

@@ -3,7 +3,7 @@
 # Koma-1: one static binary in an empty image.
 #   docker build -t koma .
 #   docker build --build-arg PROFILE=local -t koma .   # about twice as quick to build
-#   docker run --read-only --cap-drop ALL -p 8080:8080 koma serve
+#   docker run --read-only --cap-drop ALL -p 8080:8080 koma
 
 FROM rust:1.98-alpine AS build
 WORKDIR /src
@@ -37,4 +37,4 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --start-interval=1s \
     CMD ["/koma", "healthcheck"]
 ENTRYPOINT ["/koma"]
-CMD ["serve"]
+CMD ["run"]

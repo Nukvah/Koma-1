@@ -1,4 +1,4 @@
-//! Koma-1: one binary, three modes (`serve`, `worker`, `scrub`).
+//! Koma-1: one binary, three modes (`serve`, `worker`, `scrub`), the first two together as `run`.
 //!
 //! So far: `serve` serves the library and the readers to signed-in accounts; `worker` and
 //! `scan` index the library into the catalogue, and the worker keeps it up to date and applies
@@ -53,6 +53,7 @@ mod signal;
 pub mod staging;
 pub mod storage;
 pub mod takeout;
+pub mod together;
 pub mod ui;
 pub mod upload;
 pub mod uplog;
@@ -84,7 +85,19 @@ where
             listen,
             paths,
             auth,
-        }) => serve::run(listen, &paths, auth),
+        }) => serve::run(listen, &paths, auth, None),
+        Ok(Command::Run {
+            listen,
+            paths,
+            auth,
+            concurrency,
+        }) => {
+            let worker = together::Worker {
+                data: paths.data.clone(),
+                concurrency,
+            };
+            serve::run(listen, &paths, auth, Some(worker))
+        }
         Ok(Command::AccountLink { data, name }) => account_link(&data, &name),
         Ok(Command::Import {
             paths,
@@ -642,13 +655,23 @@ fn lock_data(paths: &cli::Paths) -> Result<std::fs::File, ()> {
         .write(true)
         .open(&lock_path)
         .and_then(|f| {
-            f.try_lock().map_err(|e| match e {
-                std::fs::TryLockError::WouldBlock => {
-                    io::Error::other("another koma worker or scan is using this data folder")
+            // The server takes it for a moment to see if a worker runs.
+            let mut tries = 0;
+            loop {
+                match f.try_lock() {
+                    Ok(()) => return Ok(f),
+                    Err(std::fs::TryLockError::WouldBlock) if tries < 10 => {
+                        tries += 1;
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    Err(std::fs::TryLockError::WouldBlock) => {
+                        return Err(io::Error::other(
+                            "another koma worker or scan is using this data folder",
+                        ));
+                    }
+                    Err(std::fs::TryLockError::Error(e)) => return Err(e),
                 }
-                std::fs::TryLockError::Error(e) => e,
-            })?;
-            Ok(f)
+            }
         });
     lock.map_err(|e| {
         log::error(
@@ -829,6 +852,9 @@ fn yield_to_serve() {
 /// stop is honoured between jobs; a job cut short by a kill runs again on
 /// the next start.
 fn worker(paths: cli::Paths) -> ExitCode {
+    if !together::follow_server() {
+        return ExitCode::FAILURE;
+    }
     yield_to_serve();
     let Ok((mut catalog, lock)) = open_for_writing(&paths) else {
         return ExitCode::FAILURE;

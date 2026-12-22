@@ -1198,6 +1198,7 @@ fn details_preview(theme: Theme) -> String {
 
 fn add_preview(theme: Theme) -> String {
     organise::add_page(&organise::AddPage {
+        notice: None,
         theme,
         follow: false,
         back: ("/l/manga", "Manga"),

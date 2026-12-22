@@ -2756,6 +2756,31 @@ impl Catalog {
         Ok(())
     }
 
+    /// Whether `sees` says yes to the series of any present book with this
+    /// page or video: asked of one series after another until it does.
+    pub fn page_seen(
+        &self,
+        hash: &blake3::Hash,
+        sees: impl Fn(&str) -> bool,
+    ) -> Result<bool, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT series.path FROM pages JOIN books ON books.id = pages.book_id
+               JOIN series ON series.id = books.series_id
+              WHERE pages.hash = ?1 AND books.gone IS NULL
+             UNION ALL
+             SELECT series.path FROM videos JOIN books ON books.id = videos.book_id
+               JOIN series ON series.id = books.series_id
+              WHERE videos.hash = ?1 AND books.gone IS NULL",
+        )?;
+        let mut rows = stmt.query([hash.as_bytes()])?;
+        while let Some(row) = rows.next()? {
+            if sees(row.get_ref(0)?.as_str()?) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Where to read a page with this hash, preferring one inside an archive.
     pub fn page_by_hash(&self, hash: &blake3::Hash) -> Result<Option<PageLocation>, Error> {
         self.conn

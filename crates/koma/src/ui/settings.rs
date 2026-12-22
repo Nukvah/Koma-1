@@ -8,7 +8,7 @@
 //! and devices, Appearance and Reading. The admin's are in
 //! [`super::admin`].
 
-use maud::{Markup, PreEscaped, html};
+use maud::{Markup, html};
 
 use super::icons::{Icon, icon};
 use super::library::{plural, tint};
@@ -430,9 +430,7 @@ pub fn account(p: &AccountPage<'_>) -> Markup {
     let now = crate::accounts::now();
     let a = p.account;
     html! {
-        @if let Some(n) = &p.notice {
-            div class="note warn" role="status" { (icon(Icon::TriangleAlert)) span class="grow" { (PreEscaped(n)) } }
-        }
+        (super::parts::warning(p.notice.as_deref()))
         (notes(p.done, p.error))
         section class="st-card st-who" {
             span class="avatar big" aria-hidden="true" { (initial(&a.name)) }

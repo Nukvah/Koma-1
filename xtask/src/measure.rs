@@ -69,7 +69,8 @@ pub fn image(image: &str, budgets: &Budgets, report: &mut Report) -> Result<(), 
     let shared = Shared::create()?;
     let measured =
         worker_container(image, &shared, budgets, report).and_then(|scanned| match scanned {
-            true => serve_container(image, &shared, budgets, report),
+            true => serve_container(image, &shared, budgets, report)
+                .and_then(|()| default_container(image, &shared, report)),
             false => Ok(()),
         });
     shared.remove();
@@ -376,6 +377,36 @@ fn worker_container(
     );
     stop_cleanly(&c, "koma worker stops on SIGTERM", report)?;
     Ok(ok)
+}
+
+/// The image with no command: the server and the worker together.
+fn default_container(image: &str, shared: &Shared, report: &mut Report) -> Result<(), String> {
+    eprintln!("starting the image's default command...");
+    let port = free_port()?;
+    let publish = format!("127.0.0.1:{port}:8080");
+    let mut args = vec![
+        "--publish",
+        &publish,
+        "--user",
+        &shared.user,
+        "--volume",
+        &shared.data,
+    ];
+    args.extend(LIMITS);
+    args.extend(HARDENING);
+    args.push(image);
+    let c = Container::start(&args)?;
+    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let up = wait_for(Duration::from_secs(30), || {
+        http::status(addr, "/healthz", Duration::from_millis(200)) == Ok(200)
+            && docker_logs(&c.id).contains("\"worker: idle\"")
+    });
+    report.check(
+        "The default command runs the server and the worker",
+        up,
+        if up { "both" } else { "not both within 30 s" },
+    );
+    stop_cleanly(&c, "Both stop on SIGTERM", report)
 }
 
 /// Pages of each book of the throughput measure, and their size: wide

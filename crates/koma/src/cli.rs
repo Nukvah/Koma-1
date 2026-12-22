@@ -13,7 +13,9 @@ pub const USAGE: &str = "\
 Usage: koma <command> [options]
 
 Commands:
-  serve        Serve the library over HTTP
+  run          The server and the worker together: all a home server needs.
+               The worker is started again if it stops
+  serve        Serve the library over HTTP, with koma worker beside it
   worker       Index the library once at start, then make page copies and
                carry out the changes made in the UI, until stopped
   scan         Index the library and make its page copies once, then exit
@@ -38,20 +40,20 @@ Commands:
   healthcheck  Exit 0 if the local server answers GET /healthz
 
 Options:
-  --listen <addr>   Address to listen on (serve) or probe (healthcheck).
+  --listen <addr>   Address to listen on (run, serve) or probe (healthcheck).
                     Default: $KOMA_LISTEN, else 0.0.0.0:8080
   --data <dir>      The catalogue, blobs and the library, <dir>/library (serve
                     reads; worker, scan, scrub and restore write).
                     Default: $KOMA_DATA, else /data
-  --concurrency <n> Pages made at once (worker, scan): a number, or auto for
+  --concurrency <n> Pages made at once (run, worker, scan): a number, or auto for
                     one per CPU koma may use. Default: $KOMA_CONCURRENCY,
                     else auto
   --trust-header <name>
-                    Sign in by this header from a sign-in proxy (serve),
+                    Sign in by this header from a sign-in proxy (run, serve),
                     e.g. Remote-User. Default: $KOMA_TRUST_HEADER, else off
   --trust-proxy <addresses>
                     The proxy's addresses or networks, comma-separated
-                    (serve). Default: $KOMA_TRUST_PROXY
+                    (run, serve). Default: $KOMA_TRUST_PROXY
   -h, --help        Show this help
   -V, --version     Show the version
 ";
@@ -62,6 +64,14 @@ pub enum Command {
         listen: SocketAddr,
         paths: Paths,
         auth: crate::auth::Config,
+    },
+    /// `koma run`: serve, with a worker kept beside it.
+    Run {
+        listen: SocketAddr,
+        paths: Paths,
+        auth: crate::auth::Config,
+        /// As for the worker.
+        concurrency: usize,
     },
     /// `koma account link <name>`.
     AccountLink {
@@ -172,11 +182,13 @@ where
     match command.as_str() {
         "-h" | "--help" | "help" => Ok(Command::Help),
         "-V" | "--version" => Ok(Command::Version),
-        "serve" => {
-            let opts = options(
-                rest,
-                &["--listen", "--data", "--trust-header", "--trust-proxy"],
-            )?;
+        "serve" | "run" => {
+            let both = command == "run";
+            let mut known = vec!["--listen", "--data", "--trust-header", "--trust-proxy"];
+            if both {
+                known.push("--concurrency");
+            }
+            let opts = options(rest, &known)?;
             let text =
                 |flag: &str, var: Option<OsString>, name: &str| -> Result<Option<String>, String> {
                     match (opts.get(flag), var) {
@@ -194,9 +206,20 @@ where
                 "KOMA_TRUST_HEADER",
             )?;
             let proxies = text("--trust-proxy", env.trust_proxy.clone(), "KOMA_TRUST_PROXY")?;
+            let listen = listen(opts.get("--listen"), env.listen.clone())?;
+            let auth = crate::auth::Config::parse(header.as_deref(), proxies.as_deref())?;
+            if both {
+                let concurrency = concurrency(opts.get("--concurrency"), env.concurrency.clone())?;
+                return Ok(Command::Run {
+                    listen,
+                    auth,
+                    concurrency,
+                    paths: paths_from(&opts, env)?,
+                });
+            }
             Ok(Command::Serve {
-                listen: listen(opts.get("--listen"), env.listen.clone())?,
-                auth: crate::auth::Config::parse(header.as_deref(), proxies.as_deref())?,
+                listen,
+                auth,
                 paths: paths_from(&opts, env)?,
             })
         }
@@ -368,6 +391,43 @@ mod tests {
             paths: Paths::in_data(DEFAULT_DATA.into()),
             auth: crate::auth::Config::default(),
         }
+    }
+
+    #[test]
+    fn run_takes_what_serve_and_the_worker_do() {
+        assert_eq!(
+            p(
+                &["run", "--data", "/d", "--concurrency", "3"],
+                Some("127.0.0.1:81")
+            ),
+            Ok(Command::Run {
+                listen: addr("127.0.0.1:81"),
+                paths: Paths::in_data("/d".into()),
+                auth: crate::auth::Config::default(),
+                concurrency: 3,
+            })
+        );
+        assert!(p(&["serve", "--concurrency", "3"], None).is_err());
+    }
+
+    #[test]
+    fn backups() {
+        assert_eq!(
+            p(&["backup"], None),
+            Ok(Command::Backup {
+                data: DEFAULT_DATA.into(),
+                into: None
+            })
+        );
+        assert_eq!(
+            p(&["backup", "/safe", "--data", "/d"], None),
+            Ok(Command::Backup {
+                data: "/d".into(),
+                into: Some("/safe".into())
+            })
+        );
+        assert!(p(&["restore"], None).is_err());
+        assert!(p(&["restore", "--data", "/d"], None).is_err());
     }
 
     #[test]

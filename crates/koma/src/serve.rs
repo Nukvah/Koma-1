@@ -220,6 +220,8 @@ pub enum Failure {
     /// A database of another version of Koma-1: one the worker is still to
     /// upgrade, or one from a newer version.
     Schema(crate::schema::Mismatch),
+    /// Too many passwords to check at once.
+    Busy,
     /// Signed in, but not allowed: why, for the refusal page.
     Forbidden(String),
     Internal(String),
@@ -260,7 +262,7 @@ impl IntoResponse for Failure {
                 StatusCode::SERVICE_UNAVAILABLE,
                 Html(crate::ui::gate::problem(
                     "Not ready yet",
-                    "The library has not been scanned yet. Start koma worker, then try again.",
+                    "The library is being made ready: try again in a moment. If this stays, the worker is not running: start Koma-1 with koma run, or koma worker beside koma serve.",
                     Icon::Clock,
                     Tone::Retry,
                 )),
@@ -285,6 +287,17 @@ impl IntoResponse for Failure {
                 )
                     .into_response()
             }
+            Failure::Busy => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                [(axum::http::header::RETRY_AFTER, "10")],
+                Html(crate::ui::gate::problem(
+                    "Too many sign-ins at once",
+                    "The server is checking as many passwords as it can. Wait a moment, then try again.",
+                    Icon::Clock,
+                    Tone::Retry,
+                )),
+            )
+                .into_response(),
             Failure::Forbidden(why) => {
                 (StatusCode::FORBIDDEN, Html(crate::ui::gate::refusal(&why))).into_response()
             }
@@ -487,7 +500,7 @@ async fn library(
     RawQuery(query): RawQuery,
 ) -> Result<Response, Failure> {
     let ask = ask_of(query.as_deref())?;
-    let notice = guest_notice(&state, &me).await?;
+    let notice = library_notice(&state, &me).await?;
     let reading = reading_of(&state, &me).await?;
     let note = done_note(&state, &me, query.as_deref()).await;
     let admin = me.is_admin();
@@ -551,6 +564,37 @@ async fn reading_of(
     ))
 }
 
+/// Leave to check or hash a password, once there is room for it.
+pub(crate) async fn password_turn() -> Result<crate::password::Turn, Failure> {
+    crate::password::turn().await.ok_or(Failure::Busy)
+}
+
+/// What to say while no worker runs: nothing added or changed is taken up.
+pub(crate) fn worker_notice(state: &AppState, me: &Viewer) -> Option<String> {
+    if crate::together::worker_runs(state.data()) {
+        return None;
+    }
+    let what = "The worker is not running: books added and changes made wait until it does.";
+    Some(if me.is_admin() {
+        format!(
+            "{what} Start Koma-1 with <code>koma run</code>, or <code>koma worker</code> beside \
+             <code>koma serve</code>; if it should be running, the server's log says why it stopped."
+        )
+    } else {
+        format!("{what} The admin can start it.")
+    })
+}
+
+/// What a library page says above its books: a guest's own notice first.
+async fn library_notice(state: &AppState, me: &Viewer) -> Result<Option<String>, Failure> {
+    let own = guest_notice(state, me).await?;
+    let guest = me.role == crate::accounts::Role::Guest;
+    Ok(own.or_else(|| {
+        // A guest adds and changes nothing.
+        (!guest).then(|| worker_notice(state, me)).flatten()
+    }))
+}
+
 /// For a guest whose private libraries went to the trash when it was made
 /// one: what it is told on `/` and `/account` (see [`crate::ui::settings::demotion_notice`]).
 pub(crate) async fn guest_notice(state: &AppState, me: &Viewer) -> Result<Option<String>, Failure> {
@@ -573,7 +617,7 @@ async fn named_library(
     RawQuery(query): RawQuery,
 ) -> Result<Response, Failure> {
     let ask = ask_of(query.as_deref())?;
-    let notice = guest_notice(&state, &me).await?;
+    let notice = library_notice(&state, &me).await?;
     let reading = reading_of(&state, &me).await?;
     let note = done_note(&state, &me, query.as_deref()).await;
     state
@@ -2181,10 +2225,13 @@ fn page_file(rest: &str) -> Option<(PageFile, &str)> {
 }
 
 /// `GET /p/<hash>.<ext>`: the page's bytes, from the archive in place or
-/// from the blob store, or one of its copies ([`PageFile`]). The URL names
-/// the content, so it is cached forever.
+/// from the blob store, or one of its copies ([`PageFile`]), for anyone who
+/// may read a book holding it. The URL names the content, so the browser
+/// keeps it for good; a shared cache, which could hand it to anyone, does
+/// not keep it.
 async fn page_bytes(
     State(state): State<AppState>,
+    Extension(me): Extension<Viewer>,
     UrlPath(file): UrlPath<String>,
     headers: HeaderMap,
 ) -> Result<Response, Failure> {
@@ -2207,6 +2254,9 @@ async fn page_bytes(
     let inner = Arc::clone(&state.inner);
     let bytes = state
         .query(move |c| {
+            if !c.page_seen(&hash, |series| me.sees(series))? {
+                return Err(Failure::NotFound);
+            }
             let copy = match want {
                 PageFile::Page => None,
                 PageFile::Copy(kind, width, version) => c
@@ -2247,7 +2297,7 @@ async fn page_bytes(
         (CONTENT_TYPE, HeaderValue::from_static(content_type)),
         (
             CACHE_CONTROL,
-            HeaderValue::from_static("public, max-age=31536000, immutable"),
+            HeaderValue::from_static("private, max-age=31536000, immutable"),
         ),
         (
             ETAG,
@@ -2424,7 +2474,13 @@ where
     .await
 }
 
-pub fn run(listen: SocketAddr, paths: &Paths, auth_config: auth::Config) -> ExitCode {
+/// `koma serve`, and `koma run`, which keeps `worker` beside it.
+pub fn run(
+    listen: SocketAddr,
+    paths: &Paths,
+    auth_config: auth::Config,
+    worker: Option<crate::together::Worker>,
+) -> ExitCode {
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -2454,7 +2510,22 @@ pub fn run(listen: SocketAddr, paths: &Paths, auth_config: auth::Config) -> Exit
                 ("data", &paths.data.to_string_lossy()),
             ],
         );
-        serve(listener, state, signal::shutdown()).await
+        let Some(worker) = worker else {
+            return serve(listener, state, signal::shutdown()).await;
+        };
+        let (over, serve_over) = tokio::sync::oneshot::channel::<()>();
+        let served = async {
+            let result = serve(listener, state, signal::shutdown()).await;
+            drop(over);
+            result
+        };
+        let stop = async {
+            tokio::select! {
+                () = signal::shutdown() => {}
+                _ = serve_over => {}
+            }
+        };
+        tokio::join!(served, worker.keep(stop)).0
     });
     match result {
         Ok(()) => {

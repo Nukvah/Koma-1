@@ -834,6 +834,7 @@ pub async fn add_page(
             })
             .collect();
         let page = add_page(&AddPage {
+            notice: crate::serve::worker_notice(&state, &me),
             theme: me.theme,
             follow: me.follow,
             back: ("/", "Library"),
@@ -875,6 +876,7 @@ pub async fn add_page(
         ),
     };
     let page = add_page(&AddPage {
+        notice: crate::serve::worker_notice(&state, &me),
         theme: me.theme,
         follow: me.follow,
         back: (&back, &to),
