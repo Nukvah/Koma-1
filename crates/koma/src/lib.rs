@@ -45,6 +45,7 @@ pub mod rename;
 pub mod restore;
 pub mod sandbox;
 pub mod scan;
+pub mod schema;
 pub mod scrub;
 pub mod search;
 pub mod serve;
@@ -664,6 +665,10 @@ fn lock_data(paths: &cli::Paths) -> Result<std::fs::File, ()> {
 /// lock so that only one process indexes into it. Errors are logged.
 fn open_for_writing(paths: &cli::Paths) -> Result<(catalog::Catalog, std::fs::File), ()> {
     let lock = lock_data(paths)?;
+    if let Err(e) = schema::none_newer(&paths.data) {
+        log::error("cannot start", &[("error", &e.to_string())]);
+        return Err(());
+    }
     let db = paths.data.join("koma.db");
     match catalog::Catalog::open(&db) {
         Ok(c) => Ok((c, lock)),

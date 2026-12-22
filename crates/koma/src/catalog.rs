@@ -880,6 +880,8 @@ pub struct StoredDetails {
 
 const TERM_KINDS: [&str; 4] = ["author", "publisher", "genre", "tag"];
 
+const FILE: &str = "koma.db";
+
 impl Catalog {
     /// The schema this build writes.
     pub const SCHEMA: i64 = SCHEMA_VERSION;
@@ -888,12 +890,10 @@ impl Catalog {
     /// schema is copied first ([`crate::backup::before_upgrade`]).
     pub fn open(path: &Path) -> Result<Self, Error> {
         let conn = Connection::open(path)?;
+        let version = crate::schema::not_newer(&conn, FILE, SCHEMA_VERSION)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         let catalog = Self::configure(conn)?;
-        let version: i64 = catalog
-            .conn
-            .pragma_query_value(None, "user_version", |r| r.get(0))?;
         if (1..SCHEMA_VERSION).contains(&version) {
             crate::backup::before_upgrade(path, &catalog.conn, version)?;
         }
@@ -911,13 +911,14 @@ impl Catalog {
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
         let catalog = Self::configure(conn)?;
-        let version: i64 = catalog
-            .conn
-            .pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version != SCHEMA_VERSION {
-            return Err(Error::InvalidQuery);
-        }
+        catalog.check()?;
         Ok(catalog)
+    }
+
+    /// Fails if the catalogue cannot be read, or its schema is not (or no
+    /// longer) this build's ([`crate::schema::Mismatch`]).
+    pub fn check(&self) -> Result<(), Error> {
+        crate::schema::same(&self.conn, FILE, SCHEMA_VERSION)
     }
 
     fn configure(conn: Connection) -> Result<Self, Error> {

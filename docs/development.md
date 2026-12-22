@@ -466,6 +466,22 @@ parameter into an ORDER BY or a join is planned again at every call.
   Either database is copied first, into `<data>/backups/before-upgrade-…`
   (the last three of each are kept); without the copy there is no upgrade.
 
+### Other versions' databases
+
+`schema.rs` says how a database's version differs. A newer one is refused
+before either database is opened for writing, so neither changes: the worker
+does not start, and the server answers its pages and `/healthz` with 503 and
+the reason. While the server waits for the worker to upgrade `koma.db`, they
+say that.
+
+`tests/releases/<version>/` keeps each release's two databases, with a small
+made-up library in them, and `tests/releases.rs` upgrades every one. For a
+new release, once its schemas are final:
+
+```sh
+cargo test -p koma --test releases -- --ignored make_a_release
+```
+
 ### Backups
 
 `koma backup` (`backup.rs`) copies `koma.db` and `accounts.db` with SQLite's
@@ -1180,7 +1196,7 @@ once.
 | `GET /p/{hash}.{ext}` | a page's bytes, `Cache-Control: public, max-age=31536000, immutable`, `ETag` = hash |
 | `GET /p/{hash}.{kind}.{width}.c{version}.jpg` | a page copy (`cover`, `thumb` or `screen`; `copies::url`), cached the same way; 404 if that copy was not made, or not with this version |
 | `GET /p/{hash}.{width}.v{version}.{format}` | a copy of the chain before schema 27, while `old_copies` lists it |
-| `GET /healthz` | health check |
+| `GET /healthz` | health check: 200, or 503 and why pages cannot be answered |
 
 Page bytes come from the book's original in the blob store at the recorded
 offset (stored pages), or from the page's own blob (pages that were

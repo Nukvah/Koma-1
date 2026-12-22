@@ -160,10 +160,16 @@ impl AppState {
                             .map_err(|e| Failure::Internal(format!("data folder: {e}")))?;
                     }
                     Accounts::open(&inner.accounts)
-                        .map_err(|e| Failure::Internal(format!("accounts.db: {e}")))?
+                        .map_err(|e| Failure::of(e, |e| format!("accounts.db: {e}")))?
                 }
             };
             let result = f(&conn);
+            if let Err(Failure::Internal(_)) = result
+                && let Err(e) = conn.check()
+                && crate::schema::mismatch(&e).is_some()
+            {
+                return Err(e.into());
+            }
             if let Ok(mut idle) = inner.accounts_idle.lock() {
                 idle.push(conn);
             }
@@ -189,6 +195,14 @@ impl AppState {
                 None => Catalog::open_read_only(&inner.db)?,
             };
             let result = f(&catalog);
+            // Upgraded (or put back) under this connection: not kept, and
+            // the answer says which.
+            if let Err(Failure::Internal(_)) = result
+                && let Err(e) = catalog.check()
+                && crate::schema::mismatch(&e).is_some()
+            {
+                return Err(e.into());
+            }
             if let Ok(mut idle) = inner.idle.lock() {
                 idle.push(catalog);
             }
@@ -203,6 +217,9 @@ impl AppState {
 pub enum Failure {
     NotFound,
     NotScanned,
+    /// A database of another version of Koma-1: one the worker is still to
+    /// upgrade, or one from a newer version.
+    Schema(crate::schema::Mismatch),
     /// Signed in, but not allowed: why, for the refusal page.
     Forbidden(String),
     Internal(String),
@@ -210,7 +227,19 @@ pub enum Failure {
 
 impl From<catalog::Error> for Failure {
     fn from(e: catalog::Error) -> Self {
-        Failure::Internal(e.to_string())
+        Failure::of(e, |e| e.to_string())
+    }
+}
+
+impl Failure {
+    /// What `e` comes to; `says` words it for the log.
+    fn of(e: catalog::Error, says: impl FnOnce(&catalog::Error) -> String) -> Self {
+        match crate::schema::mismatch(&e) {
+            // Made a moment ago, and still empty.
+            Some(m) if m.have == 0 => Failure::NotScanned,
+            Some(m) => Failure::Schema(m),
+            None => Failure::Internal(says(&e)),
+        }
     }
 }
 
@@ -237,6 +266,25 @@ impl IntoResponse for Failure {
                 )),
             )
                 .into_response(),
+            Failure::Schema(m) => {
+                let (title, text) = if m.newer() {
+                    (
+                        "Koma-1 is older than its library",
+                        "A newer Koma-1 upgraded this library, and this older one cannot read it. Nothing has been changed. Start the newer version again, or restore the backup it made before the upgrade.",
+                    )
+                } else {
+                    (
+                        "Upgrading the library",
+                        "Koma-1 was updated and is upgrading its library, which is soon done. If this stays, the worker (koma worker) is not running, or its log says why it stopped.",
+                    )
+                };
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    [(CACHE_CONTROL, "no-store")],
+                    Html(crate::ui::gate::problem(title, text, Icon::Clock, Tone::Retry)),
+                )
+                    .into_response()
+            }
             Failure::Forbidden(why) => {
                 (StatusCode::FORBIDDEN, Html(crate::ui::gate::refusal(&why))).into_response()
             }
@@ -408,8 +456,27 @@ async fn not_found() -> Failure {
     Failure::NotFound
 }
 
-async fn healthz() -> impl IntoResponse {
-    ([(CACHE_CONTROL, "no-store")], "ok\n")
+/// `GET /healthz`: 200 if pages can be answered, else 503 and why. A new
+/// server with no catalogue yet is well: it answers the setup page.
+async fn healthz(State(state): State<AppState>) -> Response {
+    let checked = match state.accounts(|a| Ok(a.check()?)).await {
+        Ok(()) => state.query(|c| Ok(c.check()?)).await,
+        Err(e) => Err(e),
+    };
+    let (status, says) = match checked {
+        Ok(()) | Err(Failure::NotScanned) => (StatusCode::OK, "ok\n".to_owned()),
+        Err(Failure::Schema(m)) => (StatusCode::SERVICE_UNAVAILABLE, format!("{m}\n")),
+        Err(f) => {
+            if let Failure::Internal(e) = f {
+                log::error("serve: not healthy", &[("error", &e)]);
+            }
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "the databases cannot be read: see the server's log\n".to_owned(),
+            )
+        }
+    };
+    (status, [(CACHE_CONTROL, "no-store")], says).into_response()
 }
 
 /// `GET /`: the first library with something in it (the default library
@@ -2371,6 +2438,10 @@ pub fn run(listen: SocketAddr, paths: &Paths, auth_config: auth::Config) -> Exit
     let state = AppState::with_auth(paths, auth_config);
     let result = runtime.block_on(async {
         let listener = TcpListener::bind(listen).await?;
+        // It goes on: the pages and /healthz say so too.
+        if let Err(e) = crate::schema::none_newer(&paths.data) {
+            log::error("serve: cannot answer pages", &[("error", &e.to_string())]);
+        }
         // No account yet: the code to make the admin, in the log from the start.
         if let Ok(0) = state.accounts(|a| Ok(a.count()?)).await {
             auth::setup_code(&state);

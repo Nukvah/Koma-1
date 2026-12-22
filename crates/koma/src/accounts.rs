@@ -378,6 +378,8 @@ pub struct Accounts {
     conn: Connection,
 }
 
+const FILE: &str = "accounts.db";
+
 impl Accounts {
     /// The schema this build writes.
     pub const SCHEMA: i64 = SCHEMA_VERSION;
@@ -387,13 +389,13 @@ impl Accounts {
     /// ([`crate::backup::before_upgrade`]).
     pub fn open(path: &Path) -> Result<Self, Error> {
         let conn = Connection::open(path)?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        let version = crate::schema::not_newer(&conn, FILE, SCHEMA_VERSION)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "foreign_keys", true)?;
         // No temporary files: the image has no /tmp (see the catalogue's).
         conn.pragma_update(None, "temp_store", "MEMORY")?;
-        conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         if (1..SCHEMA_VERSION).contains(&version) {
             crate::backup::before_upgrade(path, &conn, version)?;
         }
@@ -448,6 +450,12 @@ impl Accounts {
             return Ok(None);
         }
         Ok(Some(Self { conn }))
+    }
+
+    /// Fails if the accounts cannot be read, or their schema is no longer
+    /// this build's ([`crate::schema::Mismatch`]).
+    pub fn check(&self) -> Result<(), Error> {
+        crate::schema::same(&self.conn, FILE, SCHEMA_VERSION)
     }
 
     /// Numbers the changes queued from now on after `last`.

@@ -60,10 +60,6 @@ fn open(path: &Path) -> Result<Connection, String> {
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
-fn version(conn: &Connection) -> rusqlite::Result<i64> {
-    conn.pragma_query_value(None, "user_version", |r| r.get(0))
-}
-
 /// The state `from` sees, whole and in one step, into the database `to`.
 fn copy(from: &Connection, to: &mut Connection) -> rusqlite::Result<()> {
     Backup::new(from, to)?.run_to_completion(i32::MAX, Duration::from_millis(50), None)
@@ -205,7 +201,7 @@ pub fn restore(data: &Path, from: &Path) -> Result<Restored, String> {
         if check != "ok" {
             return Err(format!("{} is damaged: {check}", path.display()));
         }
-        let (have, ours) = (version(&conn).map_err(bad)?, ours(f));
+        let (have, ours) = (crate::schema::version(&conn).map_err(bad)?, ours(f));
         if have > ours {
             return Err(format!(
                 "{} is from a newer Koma-1 (version {have}; this one knows {ours}): \
