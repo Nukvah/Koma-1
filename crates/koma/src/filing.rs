@@ -148,7 +148,7 @@ fn damage(file: &File, e: &Entry) -> String {
     let mut read = 0u64;
     while left > 0 {
         let want = (left as usize).min(buf.len());
-        match std::os::unix::fs::FileExt::read_at(file, &mut buf[..want], at) {
+        match crate::system::read_at(file, &mut buf[..want], at) {
             Ok(0) | Err(_) => break,
             Ok(n) => {
                 crc.update(&buf[..n]);
@@ -262,8 +262,8 @@ pub(crate) fn hash(path: &Path) -> io::Result<blake3::Hash> {
 pub fn put(from: &Path, to: &Path) -> io::Result<()> {
     match fs::rename(from, to) {
         Ok(()) => Ok(()),
-        Err(e) if e.raw_os_error() == Some(18) => {
-            // EXDEV: the uploads folder is on another drive.
+        Err(e) if crate::system::different_drives(&e) => {
+            // The uploads folder is on another drive.
             let tmp = to.with_extension("koma-part");
             let copied = (|| {
                 let mut out = File::create(&tmp)?;

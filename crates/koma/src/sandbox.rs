@@ -2,10 +2,12 @@
 //! this binary run again as `koma decode <format> <file>`, so a crash, a
 //! hang or a blow-up in it fails that book, not the worker.
 //!
-//! The child opens its one file, then shuts itself in: memory, CPU time and
-//! file size capped (rlimits), and on Linux a seccomp filter that leaves it
+//! On Linux the child opens its one file, then shuts itself in: memory, CPU time and
+//! file size capped (rlimits), and a seccomp filter that leaves it
 //! reading, writing to its pipes and allocating; anything else (opening a
-//! file, a socket, running a program, signalling another process) fails. It
+//! file, a socket, running a program, signalling another process) fails. On
+//! Windows it is started shut in, its file already open
+//! ([`koma_windows::sandbox`]), with the same outcome. It
 //! streams the members it was asked for to its stdout, each framed with its
 //! name and size. The parent caps the wall-clock time (the child is killed
 //! past it), checks every frame against its own limits, and hands each
@@ -18,7 +20,9 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+#[cfg(unix)]
+use std::process::Stdio;
+use std::process::{Command, ExitCode};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -225,28 +229,20 @@ pub fn read_with(
         args.push("videos".into());
     }
     args.extend(extra.iter().map(OsString::from));
-    let mut child = Command::new(program().map_err(Error::Io)?)
-        .args(&args)
-        .env_clear()
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(Error::Io)?;
-    let pid = child.id();
+    let (child, out, err) = decoder::Decoder::start(&args, file, limits).map_err(Error::Io)?;
+    let child = Arc::new(child);
     let done = Arc::new(AtomicBool::new(false));
     let timed_out = Arc::new(AtomicBool::new(false));
     let watchdog = {
         let (done, timed_out, wall) = (done.clone(), timed_out.clone(), limits.wall);
+        let child = child.clone();
         std::thread::spawn(move || {
             let step = Duration::from_millis(50);
             let mut waited = Duration::ZERO;
             while !done.load(Ordering::Acquire) {
                 if waited >= wall {
                     timed_out.store(true, Ordering::Release);
-                    if let Some(pid) = rustix::process::Pid::from_raw(pid as i32) {
-                        let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
-                    }
+                    child.kill();
                     return;
                 }
                 std::thread::sleep(step);
@@ -256,16 +252,14 @@ pub fn read_with(
     };
     // Its stderr, read aside so a chatty child never blocks; the last line
     // says why it failed.
-    let stderr = child.stderr.take().expect("piped");
     let errors = std::thread::spawn(move || {
         let mut text = Vec::new();
-        let _ = stderr.take(64 * 1024).read_to_end(&mut text);
+        let _ = err.take(64 * 1024).read_to_end(&mut text);
         String::from_utf8_lossy(&text).into_owned()
     });
-    let stdout = child.stdout.take().expect("piped");
-    let got = frames(BufReader::new(stdout), videos, limits, &mut each);
+    let got = frames(BufReader::new(out), videos, limits, &mut each);
     if got.is_err() {
-        let _ = child.kill();
+        child.kill();
     }
     let status = child.wait().map_err(Error::Io);
     done.store(true, Ordering::Release);
@@ -278,33 +272,124 @@ pub fn read_with(
             limits.wall.as_secs()
         )));
     }
-    let status = status?;
+    let ended = status?;
     match got {
         Err(Error::Io(e)) => Err(Error::Io(e)),
-        Err(e) if status.success() => Err(e),
-        Err(_) | Ok(()) if !status.success() => Err(match status.code() {
-            Some(_) if !said.is_empty() => Error::Decoder(said),
-            Some(code) => Error::Decoder(format!("it failed ({code})")),
-            None => Error::Killed(killed_why(&status)),
+        Err(e) if ended == Ended::Well => Err(e),
+        Ok(()) if ended == Ended::Well => Ok(()),
+        _ => Err(match ended {
+            Ended::Killed(why) => Error::Killed(why),
+            _ if !said.is_empty() => Error::Decoder(said),
+            Ended::Failed(code) => Error::Decoder(format!("it failed ({code})")),
+            Ended::Well => unreachable!("handled above"),
         }),
-        other => other,
     }
 }
 
-fn killed_why(status: &std::process::ExitStatus) -> String {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        match status.signal() {
-            Some(9) => "out of memory or killed".into(),
-            Some(24) => "out of CPU time".into(),
-            Some(n) => format!("signal {n}"),
-            None => "no exit code".into(),
+/// How a child ended.
+#[derive(Debug, PartialEq, Eq)]
+enum Ended {
+    Well,
+    /// Its exit code.
+    Failed(i32),
+    /// Not by itself: why.
+    Killed(String),
+}
+
+/// The child, on Linux: it opens its file, then shuts itself in
+/// ([`confine`]).
+#[cfg(unix)]
+mod decoder {
+    use super::{Command, Ended, File, Limits, OsString, Path, Stdio, io, program};
+    use rustix::process::{Pid, Signal, kill_process};
+    use std::os::fd::OwnedFd;
+    use std::os::unix::process::ExitStatusExt;
+    use std::sync::Mutex;
+
+    pub struct Decoder {
+        pid: Pid,
+        child: Mutex<std::process::Child>,
+    }
+
+    impl Decoder {
+        pub fn start(args: &[OsString], _: &Path, _: &Limits) -> io::Result<(Self, File, File)> {
+            let mut child = Command::new(program()?)
+                .args(args)
+                .env_clear()
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()?;
+            let out = OwnedFd::from(child.stdout.take().expect("piped"));
+            let err = OwnedFd::from(child.stderr.take().expect("piped"));
+            Ok((
+                Self {
+                    pid: Pid::from_child(&child),
+                    child: Mutex::new(child),
+                },
+                out.into(),
+                err.into(),
+            ))
+        }
+
+        /// Ends it, waited for or not: the watchdog calls this while
+        /// another thread waits.
+        pub fn kill(&self) {
+            let _ = kill_process(self.pid, Signal::KILL);
+        }
+
+        pub fn wait(&self) -> io::Result<Ended> {
+            let status = self.child.lock().expect("not poisoned").wait()?;
+            Ok(match (status.code(), status.signal()) {
+                (Some(0), _) => Ended::Well,
+                (Some(code), _) => Ended::Failed(code),
+                (None, Some(9)) => Ended::Killed("out of memory or killed".into()),
+                (None, Some(24)) => Ended::Killed("out of CPU time".into()),
+                (None, Some(n)) => Ended::Killed(format!("signal {n}")),
+                (None, None) => Ended::Killed("no exit code".into()),
+            })
         }
     }
-    #[cfg(not(unix))]
-    {
-        format!("{status}")
+}
+
+/// The child, on Windows: started shut in, with its file open as its
+/// standard input ([`koma_windows::sandbox`]).
+#[cfg(windows)]
+mod decoder {
+    use super::{Ended, File, Limits, OsString, Path, io, program};
+    use koma_windows::sandbox::{self, KILLED};
+
+    /// How Windows ends a process past its CPU time: both seen.
+    const QUOTA: [u32; 2] = [1816, 0xC000_0044];
+
+    pub struct Decoder(sandbox::Child);
+
+    impl Decoder {
+        pub fn start(
+            args: &[OsString],
+            file: &Path,
+            limits: &Limits,
+        ) -> io::Result<(Self, File, File)> {
+            let cpu = limits.cpu.as_secs().max(1);
+            let file = File::open(file)?;
+            let (child, pipes) = sandbox::spawn(&program()?, args, &file, limits.memory, cpu)?;
+            Ok((Self(child), pipes.stdout, pipes.stderr))
+        }
+
+        pub fn kill(&self) {
+            self.0.kill();
+        }
+
+        pub fn wait(&self) -> io::Result<Ended> {
+            Ok(match self.0.wait()? {
+                0 => Ended::Well,
+                KILLED => Ended::Killed("out of memory or killed".into()),
+                code if QUOTA.contains(&code) => Ended::Killed("out of CPU time".into()),
+                // An error of the processor's or of Windows'.
+                code if code >= 0xC000_0000 => Ended::Killed(format!("error {code:#x}")),
+                code => Ended::Failed(code.cast_signed()),
+            })
+        }
     }
 }
 
@@ -379,7 +464,7 @@ fn child_run(args: &[OsString]) -> Result<(), String> {
         .ok_or("no memory limit")?;
     let cpu: u64 = arg(3).and_then(|a| a.parse().ok()).ok_or("no CPU limit")?;
     let videos = arg(4) == Some("videos");
-    let file = File::open(path).map_err(|e| format!("cannot open it: {e}"))?;
+    let file = given(path).map_err(|e| format!("cannot open it: {e}"))?;
     confine(memory, cpu)?;
     let mut out = BufWriter::with_capacity(1 << 20, io::stdout().lock());
     match format {
@@ -428,7 +513,12 @@ fn child_run(args: &[OsString]) -> Result<(), String> {
             let makes = File::create("koma-sandbox-check").is_ok();
             let connects = std::net::TcpStream::connect(("127.0.0.1", 9)).is_ok()
                 || std::net::UdpSocket::bind(("127.0.0.1", 0)).is_ok();
-            let runs = Command::new("/bin/true").status().is_ok();
+            let program = if cfg!(windows) {
+                r"C:\Windows\System32\whoami.exe"
+            } else {
+                "/bin/true"
+            };
+            let runs = Command::new(program).status().is_ok();
             let said = format!(
                 "<x opens=\"{opens}\" makes=\"{makes}\" connects=\"{connects}\" runs=\"{runs}\"/>"
             );
@@ -601,7 +691,28 @@ fn send(
     Ok(())
 }
 
+/// The file to read: opened while it still can be.
+#[cfg(unix)]
+fn given(path: &std::ffi::OsStr) -> io::Result<File> {
+    File::open(path)
+}
+
+/// The file to read: its standard input, opened by the parent.
+#[cfg(windows)]
+fn given(_: &std::ffi::OsStr) -> io::Result<File> {
+    use std::os::windows::io::AsHandle;
+    Ok(io::stdin().as_handle().try_clone_to_owned()?.into())
+}
+
+/// Gives up what the child was only lent to start: its limits are its
+/// parent's to set, and are.
+#[cfg(windows)]
+fn confine(_memory: u64, _cpu: u64) -> Result<(), String> {
+    koma_windows::sandbox::confine().map_err(|e| format!("cannot shut itself in: {e}"))
+}
+
 /// Shuts the child in: rlimits, then (Linux) seccomp.
+#[cfg(unix)]
 fn confine(memory: u64, cpu: u64) -> Result<(), String> {
     use rustix::process::{Resource, Rlimit, setrlimit};
     let cap = |r: Resource, n: u64, hard: u64| {

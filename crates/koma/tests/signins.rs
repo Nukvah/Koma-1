@@ -13,6 +13,7 @@ use koma::accounts::{Accounts, Role};
 const AT_ONCE: usize = 200;
 /// What the server may take at its peak: far under the 1 GB floor, which it
 /// shares with the worker. Two hundred checks at once would take 3.8 GB.
+#[cfg(unix)]
 const MOST_MIB: u64 = 250;
 
 fn ask(at: SocketAddr, request: &str) -> (u16, String) {
@@ -94,14 +95,8 @@ fn many_sign_ins_at_once_stay_small() {
         // Refused for its password, or told to try again.
         assert!(matches!(f.join().unwrap(), 401 | 503));
     }
-    let status = fs::read_to_string(format!("/proc/{}/status", server.0.id())).unwrap();
-    let peak: u64 = status
-        .lines()
-        .find_map(|l| l.strip_prefix("VmHWM:"))
-        .and_then(|l| l.split_whitespace().next()?.parse().ok())
-        .unwrap();
-    println!("peak: {} MiB", peak / 1024);
-    assert!(peak / 1024 < MOST_MIB, "{} MiB", peak / 1024);
+    #[cfg(unix)]
+    held_little(&server.0);
 
     // And then it signs in as ever.
     let (status, says) = sign_in(at, "mirelle", "starfall-moonforge");
@@ -109,4 +104,17 @@ fn many_sign_ins_at_once_stay_small() {
     assert!(says.to_lowercase().contains("set-cookie: koma="), "{says}");
     drop(server);
     let _ = fs::remove_dir_all(&d);
+}
+
+/// The most memory it ever held is within its bound.
+#[cfg(unix)]
+fn held_little(server: &std::process::Child) {
+    let status = fs::read_to_string(format!("/proc/{}/status", server.id())).unwrap();
+    let peak: u64 = status
+        .lines()
+        .find_map(|l| l.strip_prefix("VmHWM:"))
+        .and_then(|l| l.split_whitespace().next()?.parse().ok())
+        .unwrap();
+    println!("peak: {} MiB", peak / 1024);
+    assert!(peak / 1024 < MOST_MIB, "{} MiB", peak / 1024);
 }

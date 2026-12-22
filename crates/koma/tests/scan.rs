@@ -2,7 +2,6 @@
 //! byte for byte, and rescans, removals and broken files behave.
 
 use std::fs;
-use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -69,7 +68,7 @@ impl Setup {
             Some(offset) => {
                 let path = page.file.as_deref().unwrap_or(book_path);
                 let file = fs::File::open(self.library.join(path)).unwrap();
-                file.read_exact_at(&mut buf, offset).unwrap();
+                koma::system::read_exact_at(&file, &mut buf, offset).unwrap();
             }
             None => {
                 buf = fs::read(BlobStore::new(&self.data).path(&page.hash, &page.format)).unwrap();
@@ -495,6 +494,8 @@ fn hidden_files_and_symlinks_are_ignored() {
     let hidden = s.library.join(".trash");
     fs::create_dir_all(&hidden).unwrap();
     fs::copy(s.library.join("Lone Comet.cbz"), hidden.join("Old.cbz")).unwrap();
+    // Windows lets only an administrator make one.
+    #[cfg(unix)]
     std::os::unix::fs::symlink(
         s.library.join("Lone Comet.cbz"),
         s.library.join("Link to Lone Comet.cbz"),

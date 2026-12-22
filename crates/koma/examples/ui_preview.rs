@@ -902,7 +902,7 @@ fn gate_page(path: &str) -> Option<String> {
             "mirelle",
             "/",
         ),
-        "/setup" => gate::setup(None, ""),
+        "/setup" => gate::setup(None, "", ""),
         "/first" => gate::first_library(Role::Admin, None, true),
         "/join" => gate::join(&bram, None),
         "/dead" => gate::dead_link(),

@@ -5,7 +5,6 @@
 //! trash.
 
 use std::fs;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use koma::accounts::{Accounts, Role};
@@ -169,7 +168,7 @@ fn a_folder_is_planned_imported_by_hard_links_and_undone() {
     );
     // Hard links: the blob store's file is the folder's, no second copy;
     // nothing is put in the library folder.
-    let ino = |p: &Path| fs::metadata(p).unwrap().ino();
+    let ino = |p: &Path| koma::system::file_id(p).unwrap();
     let blobs = BlobStore::new(&data);
     let id = |path: &str| {
         catalog
@@ -291,8 +290,8 @@ fn a_copy_is_whole_or_not_there() {
     import::copy(&root.join("a.cbz"), &root.join("b.cbz")).unwrap();
     assert_eq!(fs::read(root.join("b.cbz")).unwrap(), b"the bytes");
     assert_ne!(
-        fs::metadata(root.join("a.cbz")).unwrap().ino(),
-        fs::metadata(root.join("b.cbz")).unwrap().ino()
+        koma::system::file_id(&root.join("a.cbz")).unwrap(),
+        koma::system::file_id(&root.join("b.cbz")).unwrap()
     );
     // A source that cannot be read leaves nothing behind.
     assert!(import::copy(&root.join("missing.cbz"), &root.join("c.cbz")).is_err());

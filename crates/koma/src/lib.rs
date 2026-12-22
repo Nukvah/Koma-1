@@ -23,6 +23,7 @@ pub mod download;
 pub mod drops;
 pub mod epub;
 pub mod filing;
+pub mod folder;
 pub mod health;
 pub mod html;
 pub mod import;
@@ -52,6 +53,7 @@ pub mod serve;
 mod signal;
 pub mod staging;
 pub mod storage;
+pub mod system;
 pub mod takeout;
 pub mod together;
 pub mod ui;
@@ -80,6 +82,12 @@ where
     if args.first().is_some_and(|a| a == "decode") {
         return sandbox::child(&args[1..]);
     }
+    // A worker whose server logs to a file does too.
+    if let Some(file) = std::env::var_os(log::FILE)
+        && let Err(e) = log::to_file(file.into())
+    {
+        eprintln!("koma: cannot log to a file: {e}");
+    }
     match cli::parse(args, env) {
         Ok(Command::Serve {
             listen,
@@ -87,17 +95,46 @@ where
             auth,
         }) => serve::run(listen, &paths, auth, None),
         Ok(Command::Run {
+            service,
             listen,
             paths,
             auth,
             concurrency,
         }) => {
+            let log = paths.data.join("logs").join("koma.log");
             let worker = together::Worker {
                 data: paths.data.clone(),
                 concurrency,
             };
+            if service {
+                return as_service(move || serve::run(listen, &paths, auth, Some(worker)), &log);
+            }
             serve::run(listen, &paths, auth, Some(worker))
         }
+        Ok(Command::Address) => match system::address() {
+            Some(at) => {
+                print!("{at}");
+                ExitCode::SUCCESS
+            }
+            None => ExitCode::FAILURE,
+        },
+        Ok(Command::FreePort) => {
+            let any = std::net::Ipv4Addr::UNSPECIFIED;
+            match (8080..8180).find(|p| std::net::TcpListener::bind((any, *p)).is_ok()) {
+                Some(port) => {
+                    print!("{port}");
+                    ExitCode::SUCCESS
+                }
+                None => ExitCode::FAILURE,
+            }
+        }
+        Ok(Command::CheckFolder { folder }) => match folder::check(&folder) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(why) => {
+                println!("{why}");
+                ExitCode::FAILURE
+            }
+        },
         Ok(Command::AccountLink { data, name }) => account_link(&data, &name),
         Ok(Command::Import {
             paths,
@@ -777,7 +814,7 @@ fn pass(
 ) -> Result<(), ()> {
     apply_settings(&paths.data, catalog);
     organise::run(&paths.library, &paths.data, catalog);
-    let started = (std::time::Instant::now(), scan::cpu_time());
+    let started = (std::time::Instant::now(), system::cpu_time());
     log::info(
         "scan: started",
         &[
@@ -821,6 +858,33 @@ fn pass(
     Ok(())
 }
 
+/// Runs `work` as a Windows service, logging to `log`.
+#[cfg(windows)]
+fn as_service(work: impl FnOnce() -> ExitCode + Send + 'static, log: &std::path::Path) -> ExitCode {
+    if let Err(e) = log::to_file(log.to_owned()) {
+        eprintln!("koma service: cannot log to {}: {e}", log.display());
+        return ExitCode::FAILURE;
+    }
+    let work = move || u8::from(work() != ExitCode::SUCCESS);
+    match koma_windows::service::run(signal::stop, work) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            log::error(
+                "service: Windows did not start this as a service; use koma run",
+                &[("error", &e.to_string())],
+            );
+            eprintln!("koma service is started by Windows; to start Koma-1 yourself: koma run");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Never asked for: `cli` knows no `koma service` here.
+#[cfg(not(windows))]
+fn as_service(_: impl FnOnce() -> ExitCode, _: &std::path::Path) -> ExitCode {
+    ExitCode::FAILURE
+}
+
 /// Lowers the worker's priority to nice 19 before it starts any thread
 /// (threads take their nice from the one that starts them), so that
 /// `koma serve`, and anything else on the machine, comes first. Linux takes
@@ -830,13 +894,10 @@ fn pass(
 /// CPU by their weight, not by nice: give the worker's a lower one
 /// (https://nukvah.github.io/koma1/docs/install/). A failure is logged, not fatal.
 fn yield_to_serve() {
-    match rustix::process::setpriority_process(None, 19) {
+    match system::lowest_priority() {
         Ok(()) => log::info(
             "worker: low priority",
-            &[
-                ("nice", "19"),
-                ("pages_at_once", &variants::workers().to_string()),
-            ],
+            &[("pages_at_once", &variants::workers().to_string())],
         ),
         Err(e) => log::error(
             "worker: cannot lower its priority",

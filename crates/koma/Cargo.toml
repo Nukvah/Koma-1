@@ -47,8 +47,6 @@ avif-parse = "2.1"
 # JPEG XL pages decoded in pure Rust (M11), on the worker's own threads.
 jxl-oxide = { version = "0.12.6", default-features = false }
 rusqlite = { version = "0.43", features = ["backup", "bundled", "collation"] }
-# The worker's priority (nice 19) and CPU time, without `unsafe`.
-rustix = { version = "1.1", default-features = false, features = ["std", "process", "time", "fs"] }
 # EPUB: container, package, contents and chapters are XML (tokenized only;
 # what the reader shows is written by Koma-1 from an allowlist).
 quick-xml = { version = "0.42", default-features = false, features = ["escape-html"] }
@@ -81,3 +79,11 @@ workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2.191"
 seccompiler = "0.5.0"
+
+# The worker's priority (nice 19) and CPU time, without `unsafe`.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1", default-features = false, features = ["std", "process", "time", "fs"] }
+
+# The same, the sandbox and the service, on Windows.
+[target.'cfg(windows)'.dependencies]
+koma-windows = { path = "../koma-windows" }

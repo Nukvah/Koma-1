@@ -12,7 +12,6 @@ use std::time::{Duration, Instant};
 use koma::accounts::{Accounts, Role};
 use koma_fixtures::png;
 use koma_fixtures::zip::{Compression, ZipWriter};
-use rustix::process::{Pid, Signal, kill_process, test_kill_process};
 
 /// A data folder with one book and the account `mirelle`.
 fn data(name: &str) -> PathBuf {
@@ -67,26 +66,26 @@ impl Koma {
         String::from_utf8_lossy(&out).into_owned()
     }
 
-    fn pid(&self) -> Pid {
-        Pid::from_child(&self.0)
-    }
-
-    /// Its worker, once there is one.
-    fn worker(&self) -> Pid {
+    /// Its worker's process id, once there are `nth` of them.
+    fn worker(&self, nth: usize) -> u32 {
         let mut found = None;
         until("a worker runs", || {
-            found = fs::read_dir("/proc")
-                .unwrap()
-                .flatten()
-                .filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok())
-                .find(|p| {
-                    let status = fs::read_to_string(format!("/proc/{p}/status"));
-                    let ours = format!("PPid:\t{}\n", self.0.id());
-                    status.is_ok_and(|s| s.contains(&ours) && !s.contains("State:\tZ"))
-                });
+            found = self
+                .log()
+                .lines()
+                .filter(|l| l.contains("run: worker started"))
+                .filter_map(|l| {
+                    l.split("\"pid\":\"")
+                        .nth(1)?
+                        .split('"')
+                        .next()?
+                        .parse()
+                        .ok()
+                })
+                .nth(nth - 1);
             found.is_some()
         });
-        Pid::from_raw(found.unwrap()).unwrap()
+        found.unwrap()
     }
 }
 
@@ -106,10 +105,29 @@ fn until(what: &str, mut done: impl FnMut() -> bool) {
 }
 
 /// Gone, or a zombie nobody has waited for.
-fn gone(pid: Pid) -> bool {
-    test_kill_process(pid).is_err()
-        || fs::read_to_string(format!("/proc/{}/status", pid.as_raw_nonzero()))
-            .map_or(true, |s| s.contains("State:\tZ"))
+#[cfg(unix)]
+fn gone(pid: u32) -> bool {
+    fs::read_to_string(format!("/proc/{pid}/status")).map_or(true, |s| s.contains("State:\tZ"))
+}
+
+#[cfg(windows)]
+fn gone(pid: u32) -> bool {
+    let out = Command::new("tasklist")
+        .args(["/NH", "/FI", &format!("PID eq {pid}")])
+        .output()
+        .unwrap();
+    !String::from_utf8_lossy(&out.stdout).contains("koma")
+}
+
+/// Ends a process at once.
+fn kill(pid: u32) {
+    let pid = pid.to_string();
+    let (program, args) = if cfg!(windows) {
+        ("taskkill", ["/F", "/PID", &pid])
+    } else {
+        ("sh", ["-c", "kill -9 $0", &pid])
+    };
+    assert!(Command::new(program).args(args).status().unwrap().success());
 }
 
 fn cookie(data: &Path) -> String {
@@ -122,6 +140,7 @@ fn cookie(data: &Path) -> String {
 #[test]
 fn one_command_runs_both_and_starts_the_worker_again() {
     let d = data("both");
+    #[cfg_attr(windows, allow(unused_mut))]
     let mut koma = Koma::start("run", &d);
     until("the library is read", || {
         koma.log().contains("worker: idle")
@@ -131,23 +150,29 @@ fn one_command_runs_both_and_starts_the_worker_again() {
     assert!(home.contains("Starfall"), "{home}");
     assert!(!home.contains("The worker is not running"));
 
-    let first = koma.worker();
-    kill_process(first, Signal::KILL).unwrap();
+    let first = koma.worker(1);
+    kill(first);
     until("the worker is started again", || {
         koma.log().matches("worker: idle").count() == 2
     });
-    let second = koma.worker();
+    let second = koma.worker(2);
     assert_ne!(first, second);
     assert!(koma.log().contains("run: the worker stopped"));
 
-    kill_process(koma.pid(), Signal::TERM).unwrap();
-    assert_eq!(koma.0.wait().unwrap().code(), Some(0), "{}", koma.log());
-    assert!(gone(second));
-    let log = koma.log();
-    assert!(
-        log.contains("worker: stopped") && log.contains("serve: stopped"),
-        "{log}"
-    );
+    // Windows has no such signal: its service is asked to stop another way
+    // (packaging/windows/check.ps1).
+    #[cfg(unix)]
+    {
+        let term = ["-c", "kill -TERM $0", &koma.0.id().to_string()].map(str::to_owned);
+        assert!(Command::new("sh").args(term).status().unwrap().success());
+        assert_eq!(koma.0.wait().unwrap().code(), Some(0), "{}", koma.log());
+        assert!(gone(second));
+        let log = koma.log();
+        assert!(
+            log.contains("worker: stopped") && log.contains("serve: stopped"),
+            "{log}"
+        );
+    }
     let _ = fs::remove_dir_all(&d);
 }
 
@@ -155,7 +180,7 @@ fn one_command_runs_both_and_starts_the_worker_again() {
 fn a_worker_does_not_outlive_a_killed_server() {
     let d = data("killed");
     let mut koma = Koma::start("run", &d);
-    let worker = koma.worker();
+    let worker = koma.worker(1);
     until("the worker works", || koma.log().contains("worker: idle"));
     koma.0.kill().unwrap();
     koma.0.wait().unwrap();

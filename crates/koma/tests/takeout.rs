@@ -285,7 +285,6 @@ async fn a_library_is_taken_out_in_chunks_made_while_downloaded() {
 /// so the books take no new space.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_takeout_imported_into_an_empty_koma_is_the_same_library() {
-    use std::os::unix::fs::MetadataExt;
     let root = temp_root("exit");
     let paths = Paths {
         library: root.join("data/library"),
@@ -435,8 +434,8 @@ async fn a_takeout_imported_into_an_empty_koma_is_the_same_library() {
             let (hash, ext) = c.original(b.id).unwrap().unwrap();
             let rest = b.path.split_once('/').unwrap().1;
             assert_eq!(
-                fs::metadata(blobs.path(&hash, &ext)).unwrap().ino(),
-                fs::metadata(moved.join("Comics").join(rest)).unwrap().ino(),
+                koma::system::file_id(&blobs.path(&hash, &ext)).unwrap(),
+                koma::system::file_id(&moved.join("Comics").join(rest)).unwrap(),
                 "{rest}"
             );
         }

@@ -10,8 +10,7 @@ use std::pin::pin;
 use std::process::ExitStatus;
 use std::time::{Duration, Instant};
 
-use rustix::process::{Pid, Signal};
-use tokio::process::{Child, Command};
+use tokio::process::{Child, ChildStdin, Command};
 
 use crate::log;
 
@@ -42,11 +41,18 @@ impl Worker {
         if self.concurrency > 0 {
             command.args(["--concurrency", &self.concurrency.to_string()]);
         }
+        if let Some(file) = log::file() {
+            command.env(log::FILE, file);
+        }
         command
             .env(PARENT, std::process::id().to_string())
-            .stdin(std::process::Stdio::null())
+            .stdin(lifeline())
             .kill_on_drop(true)
             .spawn()
+            .inspect(|child| {
+                let pid = child.id().unwrap_or_default().to_string();
+                log::info("run: worker started", &[("pid", &pid)]);
+            })
     }
 
     /// Runs the worker, again whenever it stops, until `stop`. Polled on the
@@ -57,10 +63,14 @@ impl Worker {
         loop {
             let started = Instant::now();
             let why = match self.start() {
-                Ok(mut child) => tokio::select! {
-                    ended = child.wait() => said(ended),
-                    () = &mut stop => return end(child).await,
-                },
+                Ok(mut child) => {
+                    // Kept apart: waiting for a child closes its input.
+                    let line = child.stdin.take();
+                    tokio::select! {
+                        ended = child.wait() => said(ended),
+                        () = &mut stop => return end(child, line).await,
+                    }
+                }
                 Err(e) => format!("cannot be started: {e}"),
             };
             if started.elapsed() >= WELL_AFTER {
@@ -83,10 +93,8 @@ fn said(ended: io::Result<ExitStatus>) -> String {
     ended.map_or_else(|e| e.to_string(), |s| s.to_string())
 }
 
-async fn end(mut child: Child) {
-    if let Some(pid) = child.id().and_then(|p| Pid::from_raw(p.cast_signed())) {
-        let _ = rustix::process::kill_process(pid, Signal::TERM);
-    }
+async fn end(mut child: Child, line: Option<ChildStdin>) {
+    ask_to_stop(&child, line);
     if tokio::time::timeout(STOP_WITHIN, child.wait())
         .await
         .is_err()
@@ -99,10 +107,49 @@ async fn end(mut child: Child) {
     }
 }
 
+/// The worker's standard input. On Windows, where nothing can send it a
+/// signal and it is not told when its parent ends, a pipe: closed, by the
+/// server or with it, it says stop.
+fn lifeline() -> std::process::Stdio {
+    if cfg!(windows) {
+        std::process::Stdio::piped()
+    } else {
+        std::process::Stdio::null()
+    }
+}
+
+#[cfg(unix)]
+fn ask_to_stop(child: &Child, _: Option<ChildStdin>) {
+    use rustix::process::{Pid, Signal};
+    if let Some(pid) = child.id().and_then(|p| Pid::from_raw(p.cast_signed())) {
+        let _ = rustix::process::kill_process(pid, Signal::TERM);
+    }
+}
+
+#[cfg(windows)]
+fn ask_to_stop(_: &Child, line: Option<ChildStdin>) {
+    drop(line);
+}
+
+/// For a worker: if `koma run` started it, it stops when that does, however
+/// it ends.
+#[cfg(windows)]
+pub fn follow_server() -> bool {
+    if std::env::var_os(PARENT).is_some() {
+        std::thread::spawn(|| {
+            let _ = io::copy(&mut io::stdin().lock(), &mut io::sink());
+            crate::signal::stop();
+        });
+    }
+    true
+}
+
 /// For a worker: if `koma run` started it, it stops when that does, however
 /// it ends, and is the first the system stops when memory runs out. Returns
 /// false if the server is gone already.
+#[cfg(unix)]
 pub fn follow_server() -> bool {
+    use rustix::process::Signal;
     let Some(parent) = std::env::var(PARENT)
         .ok()
         .and_then(|p| p.parse::<i32>().ok())

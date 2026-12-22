@@ -110,7 +110,7 @@ impl From<catalog::Error> for ScanError {
 /// not taken in yet ([`intake`]), and runs every queued job, writing
 /// inflated pages under `data`.
 pub fn scan(library: &Path, data: &Path, catalog: &mut Catalog) -> Result<ScanReport, ScanError> {
-    let started = (Instant::now(), cpu_time());
+    let started = (Instant::now(), crate::system::cpu_time());
     let mut report = intake(library, data, catalog, Check::Files)?;
     run_jobs(library, data, catalog, &mut report, &|| false)?;
     log_report(&report, started);
@@ -122,7 +122,7 @@ pub fn scan(library: &Path, data: &Path, catalog: &mut Catalog) -> Result<ScanRe
 /// folder whose time has not changed is not read twice), and how tests
 /// follow a folder they change.
 pub fn walk(library: &Path, data: &Path, catalog: &mut Catalog) -> Result<ScanReport, ScanError> {
-    let started = (Instant::now(), cpu_time());
+    let started = (Instant::now(), crate::system::cpu_time());
     let mut report = discover(library, catalog, Check::Files)?;
     store_missing_blobs(library, data, catalog)?;
     run_jobs(library, data, catalog, &mut report, &|| false)?;
@@ -157,17 +157,8 @@ pub fn intake(
     Ok(report)
 }
 
-/// The CPU time the process has used so far, all its threads together.
-pub fn cpu_time() -> std::time::Duration {
-    let t = rustix::time::clock_gettime(rustix::time::ClockId::ProcessCPUTime);
-    std::time::Duration::new(
-        t.tv_sec.max(0) as u64,
-        t.tv_nsec.clamp(0, 999_999_999) as u32,
-    )
-}
-
 /// Logs a finished scan, started at `started`: the time, and the process's
-/// CPU time then ([`cpu_time`]). `cpu_ms` over `ms` is how many CPUs the
+/// CPU time then ([`crate::system::cpu_time`]). `cpu_ms` over `ms` is how many CPUs the
 /// scan kept busy on average.
 pub fn log_report(report: &ScanReport, (started, cpu_started): (Instant, std::time::Duration)) {
     log::info(
@@ -184,7 +175,7 @@ pub fn log_report(report: &ScanReport, (started, cpu_started): (Instant, std::ti
             ("ms", &started.elapsed().as_millis().to_string()),
             (
                 "cpu_ms",
-                &cpu_time()
+                &crate::system::cpu_time()
                     .saturating_sub(cpu_started)
                     .as_millis()
                     .to_string(),

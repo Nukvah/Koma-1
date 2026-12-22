@@ -1462,7 +1462,7 @@ fn write_book(
                 _ => (p.hash, p.format.clone(), p.length),
             };
             let mut b = vec![0; e.uncompressed_size as usize];
-            std::os::unix::fs::FileExt::read_exact_at(&file, &mut b, e.data_offset)
+            crate::system::read_exact_at(&file, &mut b, e.data_offset)
                 .map_err(|e| e.to_string())?;
             if b.len() as u64 != length || blake3::hash(&b) != hash {
                 return Err(format!("page {} reads back wrong", p.number + 1));

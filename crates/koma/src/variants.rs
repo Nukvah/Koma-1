@@ -20,7 +20,6 @@
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Cursor};
-use std::os::unix::fs::FileExt;
 use std::path::{Component, Path};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -373,27 +372,7 @@ pub(crate) fn page_cost(pixels: Option<u64>, limits: &Limits) -> u64 {
 /// catalogue, the page cache and `koma serve` keep the rest. One page always
 /// runs, whatever it costs.
 pub(crate) fn memory_budget() -> u64 {
-    let limit = [
-        "/sys/fs/cgroup/memory.max",
-        "/sys/fs/cgroup/memory/memory.limit_in_bytes",
-    ]
-    .iter()
-    .filter_map(|p| fs::read_to_string(p).ok())
-    .find_map(|s| s.trim().parse::<u64>().ok());
-    let total = fs::read_to_string("/proc/meminfo").ok().and_then(|m| {
-        m.lines()
-            .find_map(|l| l.strip_prefix("MemTotal:"))
-            .and_then(|v| v.trim().trim_end_matches("kB").trim().parse::<u64>().ok())
-            .map(|kb| kb * 1024)
-    });
-    match (limit, total) {
-        (Some(l), Some(t)) => l.min(t),
-        (Some(l), None) => l,
-        (None, Some(t)) => t,
-        (None, None) => 1 << 30,
-    }
-    .max(1 << 20)
-        / 2
+    crate::system::memory().unwrap_or(1 << 30).max(1 << 20) / 2
 }
 
 /// A page's bytes, from its book's file or the blob store, checked
@@ -420,7 +399,7 @@ pub(crate) fn read_page(
             };
             let len = usize::try_from(place.length).map_err(io::Error::other)?;
             let mut buf = vec![0; len];
-            file.read_exact_at(&mut buf, offset)?;
+            crate::system::read_exact_at(&file, &mut buf, offset)?;
             buf
         }
         None => fs::read(blobs.path(hash, &place.format))?,
