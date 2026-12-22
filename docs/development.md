@@ -394,11 +394,11 @@ parameter into an ORDER BY or a join is planned again at every call.
 
 - A series is a folder, and each CBZ, ZIP, CB7, CBR, PDF or EPUB in it is a book. Books loose in
   the library root group by the series their file name names (see
-  [naming.md](naming.md)). Hidden files and symbolic links are skipped.
+  [naming.md](koma1/naming.md)). Hidden files and symbolic links are skipped.
 - Each book's details (title, number, chapter or volume, authors, genres,
   tags…) come from `metadata.json` over `ComicInfo.xml`, with gaps filled
   from the file name (`koma::meta`, `koma::names`; rules and every example in
-  [naming.md](naming.md), checked by `tests/naming_baseline.rs`). Authors,
+  [naming.md](koma1/naming.md), checked by `tests/naming_baseline.rs`). Authors,
   publishers, genres and tags are in `book_terms`.
 - A photo folder is a folder that holds page images and nothing else that is
   read (no archives, no subfolders): it is one book, named as the folder, in
@@ -926,7 +926,12 @@ docs/prototype/design (select, move, jobs, trash, details).
 
 ## Naming standard
 
-`koma::naming` (names and plans), `koma::rename` (pages); rules and examples in docs/naming.md, whose
+Every example in the tables of [koma1/naming.md](koma1/naming.md) is a test: `tests/naming_baseline.rs` reads
+that file and checks each row, so the tables and the code can't drift apart. Add a row there to pin a new
+case, and keep the headings and table layout. A new metadata format is one parser added to `PARSERS` in
+`crates/koma/src/meta.rs`, placed by strength.
+
+`koma::naming` (names and plans), `koma::rename` (pages); rules and examples in koma1/naming.md, whose
 "Naming standard" table `tests/naming_baseline.rs` checks: each name built, and read back by
 `names::book_name` as what it was made from.
 

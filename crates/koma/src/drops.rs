@@ -898,7 +898,7 @@ impl Job {
 }
 
 /// Gives every planned file its name under the naming standard
-/// (docs/naming.md), or a note saying why it keeps the one it was dropped
+/// (docs/koma1/naming.md), or a note saying why it keeps the one it was dropped
 /// with. `known` tells what the library has where a file lands.
 pub fn name_to_standard(plan: &mut Plan, drop: &Drop, known: &dyn Fn(&Place) -> Known) {
     let mut groups: Vec<(Place, Vec<usize>)> = Vec::new();

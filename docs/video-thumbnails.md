@@ -53,8 +53,7 @@ does today.
    reference pictures:
    - AV1: rav1d, already in the image for AVIF pages. No new decoder.
    - H.264 and HEVC: decoders taken from threers (MIT, see below), vendored
-     into a crate of Koma-1's own, with credit in the README's third-party
-     notices.
+     into a crate of Koma-1's own, with credit in THIRD-PARTY-NOTICES.md.
 3. **Make the tile like a page.** The YUV picture goes to RGB, then
    through the same resize and the same JPEG / WebP / AVIF copies as a
    photo. A thumbnail is made once by the worker, as a page copy is.
@@ -150,7 +149,7 @@ placeholder) is the plan to follow.
   `avif-decode`, see `variants::decode_avif`); feed it the `av1C` OBUs and
   the frame. H.264 and HEVC: a new workspace crate (say `crates/koma-h26x`)
   holding the vendored threers decoders, `#![forbid(unsafe_code)]`, MIT
-  notice kept, credited in the README's third-party notices. Untrusted
+  notice kept, credited in THIRD-PARTY-NOTICES.md. Untrusted
   bytes: run the decode in the M11 sandbox (`crate::sandbox`, a new
   `Format` whose child sends the frame's RGB as one framed member), like
   PDF pages (`crate::pdf`), so a decoder bug fails one video, not the

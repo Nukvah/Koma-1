@@ -752,7 +752,7 @@ fn pass(
 /// the lowest best-effort I/O priority; the idle I/O class would need a
 /// system call with no safe wrapper. Between containers the kernel shares
 /// CPU by their weight, not by nice: give the worker's a lower one
-/// (docs/running.md). A failure is logged, not fatal.
+/// (https://nukvah.github.io/koma1/docs/install/). A failure is logged, not fatal.
 fn yield_to_serve() {
     match rustix::process::setpriority_process(None, 19) {
         Ok(()) => log::info(

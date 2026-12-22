@@ -1,4 +1,4 @@
-//! A takeout restored from the browser (docs/running.md, "Takeout"): the
+//! A takeout restored from the browser (https://nukvah.github.io/koma1/docs/takeout/): the
 //! admin picks the takeout's ZIP parts on the takeout page, they arrive as
 //! uploads ([`crate::staging`]), and a `restore` change has the worker
 //! unpack them one at a time (each part deleted once it is unpacked),

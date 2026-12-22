@@ -198,7 +198,7 @@ What changes, in order:
   class is not set: `ioprio_set` has no safe wrapper (`rustix` lacks it, the
   `ioprio` crate pulls in `nix`), and with no class set Linux gives a nice 19
   thread the lowest best-effort I/O priority anyway. Between containers,
-  CPU goes by weight, not nice: docs/running.md gives the worker
+  CPU goes by weight, not nice: https://nukvah.github.io/koma1/docs/maintenance/ gives the worker
   `cpu_shares: 256`.
 - **Found: AVIF tiles followed the machine.** Without its `threading`
   feature, ravif still cut each picture into as many tiles as

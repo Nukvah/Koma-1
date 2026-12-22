@@ -1,0 +1,32 @@
+# Third-party notices
+
+This software is based in part on the work of the Independent JPEG Group
+(through jpegli, built with libjpeg's headers).
+It includes jpegli (from libjxl), Copyright (c) the JPEG XL Project Authors,
+and Highway, Copyright (c) the Highway Project Authors, both under the BSD
+3-Clause licence, for JPEG; libwebp, Copyright (c) 2010, Google Inc., under the BSD
+3-Clause licence; and libavif, Copyright (c) 2019 its authors, and libaom,
+Copyright (c) 2016, Alliance for Open Media, both under the BSD 2-Clause
+licence (libaom also under the Alliance for Open Media Patent License 1.0),
+for AVIF. AVIF pages are read with rav1d, Copyright (c) 2018-2024,
+VideoLAN, the dav1d authors and the Internet Security Research Group, under
+the BSD 2-Clause licence, and avif-decode, Copyright (c) 2021 its authors,
+under the BSD 3-Clause licence; avif-parse, which reads their boxes, is under
+the Mozilla Public License 2.0, its source unmodified on crates.io. Video
+thumbnails are decoded with rav1d (AV1) and with threers' H.264 and HEVC
+decoders, from threers-codec 0.1.2, under the MIT licence, vendored in
+`crates/koma-h26x` with their notice. PDF pages
+are drawn with hayro, which includes the standard PDF fonts from PDFium,
+Copyright 2014 PDFium Authors (original code Copyright 2014 Foxit Software
+Inc.), and Adobe's CMap resources, Copyright 1990-2023 Adobe, both under the
+BSD 3-Clause licence. Every
+other dependency is under the MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause,
+Zlib, Unicode-3.0 or CC0-1.0 licence; `cargo deny check` lists them.
+
+The interface's fonts, Inter Tight (Copyright 2022 The Inter Project
+Authors), Literata (Copyright 2017 The Literata Project Authors) and
+JetBrains Mono (Copyright 2020 The JetBrains Mono Project Authors), are under
+the SIL Open Font License 1.1. Its icons are Lucide's, Copyright (c) Lucide
+Icons and Contributors, under the ISC licence, some derived from the Feather
+project, under the MIT licence. Their licence texts and copyright notices
+are in `crates/koma/assets/ui/`.

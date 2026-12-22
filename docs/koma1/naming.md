@@ -1,17 +1,15 @@
-# Naming baseline and metadata
+# Names and metadata
 
-What Koma-1 reads from a book's file name and from the metadata files inside it. Every example in the tables
-below is a test: `crates/koma/tests/naming_baseline.rs` reads this file and checks each row, so the tables and
-the code can't drift apart. Add a row here to pin a new case.
-
-All names here are made up.
+What Koma-1 reads from a book's file name and from the metadata files inside it, and the standard it can
+rename books to. The examples in the tables are checked against the program with every change. All names here
+are made up.
 
 ## Where a book's details come from
 
 From strongest to weakest:
 
 1. Details edited in Koma-1 (and answers given in the fix-up queue).
-2. `<name>.metadata.json` next to the book: what Koma-1 writes when asked.
+2. `<name>.metadata.json` next to the book: what a [takeout](https://nukvah.github.io/koma1/docs/takeout/) writes.
 3. `metadata.json` inside the book.
 4. `ComicInfo.xml` inside the book.
 5. The file name, read by the rules below.
@@ -24,7 +22,7 @@ matched without case. One over 1 MiB, or one that does not parse, is ignored: me
 | `metadata.json` key | `ComicInfo.xml` field | Stored as |
 | --- | --- | --- |
 | `title` | `Title` | title |
-| `series` (else `title`) | `Series` | series, for future use (grouping is by folder, below) |
+| `series` (else `title`) | `Series` | series (books are grouped by folder, below) |
 | `number` | `Number` | chapter number |
 | | `Volume` | volume number, when there is no chapter number |
 | `summary` | `Summary` | summary |
@@ -40,11 +38,9 @@ matched without case. One over 1 MiB, or one that does not parse, is ignored: me
 A `metadata.json` tag can be a string or `{"tag": "…", "female": true, "male": false}`, which gives `tag ♀`
 and `tag ♂`. Lists in `ComicInfo.xml` are separated by commas or semicolons.
 
-Adding a format means adding one parser to `PARSERS` in `crates/koma/src/meta.rs`, placed by strength.
-
 ## Series
 
-A book's series is the folder it is in. A book loose in the library root goes in the series its file name
+A book's series is the folder it is in. A book with no folder goes in the series its file name
 names, so loose chapters of one series group together (`Starfall Academy - Ch. 01.cbz` and
 `Starfall Academy - Ch. 02.cbz` are one series); a loose file whose name is only a number goes in a series
 called "Unsorted"; a loose one-shot is a series of its own.
@@ -56,8 +52,8 @@ called "Unsorted"; a loose one-shot is a series of its own.
   to four digits is taken, without saying whether it is a chapter or a volume. No number: a one-shot.
 - The series is what comes before the number, without bracketed groups; a volume before a chapter
   (`Vol. 2 Ch. 10`) is not part of it.
-- `[Circle (Author)]` gives the author and the publisher. `[Author] - Series` (a ` - ` right after the
-  bracket) gives the author. A bare `[Name] Series Ch. 05` is more often a scanlation group, so a numbered
+- `[Circle (Author)]` gives the author and the publisher. `[Author] - Series` (a dash with a space on each side right after
+  the bracket) gives the author. A bare `[Name] Series Ch. 05` is more often a scanlation group, so a numbered
   book does not trust it; a one-shot does. Tags like `[English]`, `[Digital]`, `[1080p]` are never credits.
 - An event in front, `(SF12)`, and a language at the end, `[English]`, are ignored for now.
 
@@ -115,8 +111,8 @@ Each tidy is a journaled change; undone, it is not done again.
 
 `[Photographer / Publisher] Cosplayer - Set - Variant`, with or without the bracket. The bracket is metadata
 only (the circle); `[Circle(Cosplayer)]Set` names the cosplayer too, and `[(Cosplayer)] Set` alone. A second
-` - ` marks a variant (`Bonus`, `Normal`…). The cosplay tidy (above) places and names sets by it. A cosplayer
-whose name holds a ` - ` (`Orrin - 鏡`) is written in the bracket, where it reads whole: `[Seabird (Orrin -
+dash with spaces around it marks a variant (`Bonus`, `Normal`…). The cosplay tidy (above) places and names sets by it. A cosplayer
+whose name holds such a dash (`Orrin - 鏡`) is written in the bracket, where it reads whole: `[Seabird (Orrin -
 鏡)] Moon Pier`, `[(Orrin - 鏡)] Moon Pier`.
 
 A set moved to another cosplayer or renamed (Move, or its details) has its variants named after where it goes,
