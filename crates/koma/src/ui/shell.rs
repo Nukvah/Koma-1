@@ -88,12 +88,34 @@ pub fn page(s: Shell<'_>) -> Markup {
                 label for="nav" class="scrim" aria-hidden="true" {}
                 div class="main" {
                     (top(&s))
-                    main id="main" { (s.main) }
+                    main id="main" { (update_note(&s)) (s.main) }
                 }
             }
             (super::search::panel(s.libraries))
         },
     })
+}
+
+/// On the admin's library pages: there is a newer Koma-1, until hidden.
+fn update_note(s: &Shell<'_>) -> Markup {
+    let Some(u) = s.me.update.as_ref().filter(|u| !u.hidden) else {
+        return html! {};
+    };
+    if !matches!(s.here, Here::Library | Here::In(_)) {
+        return html! {};
+    }
+    html! {
+        div class="note info" role="status" {
+            (icon(Icon::Download))
+            span class="grow" { "Version " (u.version) " of Koma-1 is out." }
+            a href="/updates" { "Update…" }
+            form method="post" action="/updates/hide" {
+                input type="hidden" name="version" value=(u.version);
+                input type="hidden" name="back" value=(s.back);
+                button type="submit" { "Hide" }
+            }
+        }
+    }
 }
 
 /// The icon and the name, linking to the library: the shell's and the pages'
@@ -274,6 +296,7 @@ mod tests {
             owners: Default::default(),
             theme: Theme::Moss,
             follow: true,
+            update: None,
         }
     }
 

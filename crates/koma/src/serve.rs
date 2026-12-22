@@ -32,6 +32,7 @@
 //! | `GET /d/{book}` | the book's original file (a photo folder as a stored ZIP) |
 //! | `GET /p/{hash}.{ext}` | a page's bytes, cached for a year |
 //! | `GET /p/{hash}.{width}.v{version}.{format}` | a page variant (`jpg` or `webp`), cached for a year |
+//! | `GET /updates`, `POST /updates/…` | the newer Koma-1 there is (the admin's) |
 //! | `GET /healthz` | health check |
 
 use std::future::Future;
@@ -85,6 +86,7 @@ struct Inner {
     /// Where uploads wait for the worker, and those being written.
     staging: crate::staging::Staging,
     upload_busy: crate::upload::Busy,
+    updates: crate::update::Updates,
 }
 
 impl AppState {
@@ -94,6 +96,15 @@ impl AppState {
 
     /// With sign-in through a proxy as `auth` says.
     pub fn with_auth(paths: &Paths, auth: auth::Config) -> Self {
+        Self::with_updates(paths, auth, crate::update::Updates::new(false, None))
+    }
+
+    /// And looking for updates as `updates` says.
+    pub fn with_updates(
+        paths: &Paths,
+        auth: auth::Config,
+        updates: crate::update::Updates,
+    ) -> Self {
         Self {
             inner: Arc::new(Inner {
                 library: paths.library.clone(),
@@ -107,6 +118,7 @@ impl AppState {
                 setup_code: OnceLock::new(),
                 staging: crate::staging::Staging::new(&paths.data),
                 upload_busy: crate::upload::Busy::default(),
+                updates,
             }),
         }
     }
@@ -127,6 +139,10 @@ impl AppState {
 
     pub(crate) fn upload_busy(&self) -> &crate::upload::Busy {
         &self.inner.upload_busy
+    }
+
+    pub fn updates(&self) -> &crate::update::Updates {
+        &self.inner.updates
     }
 
     pub(crate) fn auth(&self) -> &auth::Config {
@@ -398,6 +414,9 @@ pub fn router(state: AppState) -> Router {
         .route("/storage", get(crate::storage::storage_page))
         .route("/storage/free", post(crate::storage::free))
         .route("/storage/keep", post(crate::storage::keep))
+        .route("/updates", get(crate::update::page))
+        .route("/updates/state", get(crate::update::state))
+        .route("/updates/{action}", post(crate::update::act))
         .route("/convert/preview", get(crate::optimise::preview_ready))
         .route("/convert/preview/part", get(crate::optimise::preview_bytes))
         .route("/jobs/{id}/{action}", post(curate::job_action))
@@ -2478,6 +2497,7 @@ pub fn run(
     listen: SocketAddr,
     paths: &Paths,
     auth_config: auth::Config,
+    updates: crate::update::Updates,
     worker: Option<crate::together::Worker>,
 ) -> ExitCode {
     let runtime = match tokio::runtime::Builder::new_multi_thread()
@@ -2490,7 +2510,7 @@ pub fn run(
             return ExitCode::FAILURE;
         }
     };
-    let state = AppState::with_auth(paths, auth_config);
+    let state = AppState::with_updates(paths, auth_config, updates);
     let result = runtime.block_on(async {
         let listener = TcpListener::bind(listen).await?;
         // It goes on: the pages and /healthz say so too.
@@ -2510,6 +2530,7 @@ pub fn run(
                 ("data", &paths.data.to_string_lossy()),
             ],
         );
+        tokio::spawn(crate::update::keep_looking(state.clone()));
         let Some(worker) = worker else {
             return serve(listener, state, signal::shutdown()).await;
         };

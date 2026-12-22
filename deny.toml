@@ -26,10 +26,15 @@ allow = [
     "BSD-3-Clause",
     # to_method (rav1d, AVIF decoding): public domain.
     "CC0-1.0",
+    # webpki-roots (the root certificates HTTPS trusts, Mozilla's list): data,
+    # to pass on with its licence, which `cargo xtask notices` does.
+    "CDLA-Permissive-2.0",
     # jpeg-encoder (test pages). Permissive; binaries must say they are
     # "based in part on the work of the Independent JPEG Group": THIRD-PARTY-NOTICES.md
     # does, for jpegli, built with libjpeg's headers.
     "IJG",
+    # ring, rustls-webpki, untrusted (HTTPS).
+    "ISC",
     "MIT",
     # avif-parse (AVIF decoding: reads the file's boxes). Weak copyleft, per
     # file: used unmodified from crates.io, where its source is.

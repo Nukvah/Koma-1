@@ -855,6 +855,7 @@ mod tests {
             owners: Default::default(),
             theme: Theme::default(),
             follow: false,
+            update: None,
         }
     }
 

@@ -72,6 +72,9 @@ pub const ORGANISE_JS: &str = include_str!("../../assets/ui/organise.js");
 /// Adding files: reading the drop, the review, sending with Pause.
 pub const ADD_JS: &str = include_str!("../../assets/ui/add.js");
 
+/// The updates page's script: an update's download, and its installation.
+pub const UPDATES_JS: &str = include_str!("../../assets/ui/updates.js");
+
 /// The passkey script: signing in with one, adding one, and bringing what
 /// this browser kept before accounts along with the sign-in form. Every
 /// form works without it; passkeys need it.
@@ -419,6 +422,14 @@ pub fn add_js_url() -> &'static str {
 static ACCOUNT_JS_URL: LazyLock<String> =
     LazyLock::new(|| named("account", "js", ACCOUNT_JS.as_bytes()));
 
+static UPDATES_JS_URL: LazyLock<String> =
+    LazyLock::new(|| named("updates", "js", UPDATES_JS.as_bytes()));
+
+/// The updates page's script's URL.
+pub fn updates_js_url() -> &'static str {
+    &UPDATES_JS_URL
+}
+
 /// The passkey script's URL.
 pub fn account_js_url() -> &'static str {
     &ACCOUNT_JS_URL
@@ -549,6 +560,7 @@ static ASSETS: LazyLock<HashMap<String, Asset>> = LazyLock::new(|| {
         script(organise_js_url(), ORGANISE_JS),
         script(add_js_url(), ADD_JS),
         script(account_js_url(), ACCOUNT_JS),
+        script(updates_js_url(), UPDATES_JS),
         Asset {
             url: manifest_url().to_owned(),
             content_type: "application/manifest+json",
@@ -616,7 +628,8 @@ mod tests {
         assert_eq!(get(organise_js_url()).unwrap().body, ORGANISE_JS.as_bytes());
         assert_eq!(get(add_js_url()).unwrap().body, ADD_JS.as_bytes());
         assert_eq!(get(account_js_url()).unwrap().body, ACCOUNT_JS.as_bytes());
-        assert_eq!(ASSETS.len(), FONTS.len() + 18);
+        assert_eq!(get(updates_js_url()).unwrap().body, UPDATES_JS.as_bytes());
+        assert_eq!(ASSETS.len(), FONTS.len() + 19);
         let m: serde_json::Value =
             serde_json::from_slice(get(manifest_url()).unwrap().body).unwrap();
         for icon in m["icons"].as_array().unwrap() {

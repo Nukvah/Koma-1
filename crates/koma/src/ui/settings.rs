@@ -35,6 +35,8 @@ pub enum Here {
     Storage,
     Trash,
     Uploads,
+    /// The admin's: the newer Koma-1 there is.
+    Updates,
     /// Takeout: reached from Account and Libraries, not in the menu.
     Takeout,
 }
@@ -53,6 +55,7 @@ impl Here {
             Here::Storage => "Storage",
             Here::Trash => "Trash",
             Here::Uploads => "Upload log",
+            Here::Updates => "Updates",
             Here::Takeout => "Takeout",
         }
     }
@@ -70,6 +73,7 @@ impl Here {
             Here::Storage => "/storage",
             Here::Trash => "/trash",
             Here::Uploads => "/uploads",
+            Here::Updates => "/updates",
             Here::Takeout => "/takeout",
         }
     }
@@ -113,6 +117,7 @@ pub fn groups(role: Role) -> Vec<(&'static str, Vec<Here>)> {
                     Here::Storage,
                     Here::Trash,
                     Here::Uploads,
+                    Here::Updates,
                 ],
             ),
         ],
@@ -180,6 +185,7 @@ pub fn page(f: Frame<'_>) -> String {
                                 a class="st-link" href=(h.url()) aria-current=[(h == f.here).then_some("page")] {
                                     span class="grow" { (h.label()) }
                                     @if let Some(n) = count(h, f.counts) { span class="st-n" { (n) } }
+                                    @if h == Here::Updates && let Some(u) = &f.me.update { span class="st-n" { (u.version) } }
                                 }
                             }
                         }
@@ -353,6 +359,7 @@ pub fn menu(me: &Viewer, counts: &Counts) -> Markup {
             Here::Users => Some(counts.accounts.to_string()),
             Here::Jobs if counts.jobs > 0 => Some(format!("{} going", counts.jobs)),
             Here::Trash if counts.trash > 0 => Some(counts.trash.to_string()),
+            Here::Updates => me.update.as_ref().map(|u| format!("{} is out", u.version)),
             _ => None,
         }
         .filter(|v| v != "0")
@@ -801,6 +808,7 @@ mod tests {
             owners: Default::default(),
             theme: Theme::Moss,
             follow: false,
+            update: None,
         }
     }
 

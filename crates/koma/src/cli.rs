@@ -61,6 +61,10 @@ Options:
   --trust-proxy <addresses>
                     The proxy's addresses or networks, comma-separated
                     (run, serve). Default: $KOMA_TRUST_PROXY
+  --update-check <on|off>
+                    Look on GitHub once a day for a newer Koma-1, to tell the
+                    admin (run, serve); it can be turned off on /updates too.
+                    Default: $KOMA_UPDATE_CHECK, else on
   -h, --help        Show this help
   -V, --version     Show the version
 ";
@@ -71,6 +75,8 @@ pub enum Command {
         listen: SocketAddr,
         paths: Paths,
         auth: crate::auth::Config,
+        /// Whether it may look for a newer Koma-1.
+        update_check: bool,
     },
     /// `koma run`: serve, with a worker kept beside it; or `koma service`,
     /// the same as a Windows service.
@@ -81,6 +87,8 @@ pub enum Command {
         auth: crate::auth::Config,
         /// As for the worker.
         concurrency: usize,
+        /// As for `serve`.
+        update_check: bool,
     },
     /// `koma account link <name>`.
     AccountLink {
@@ -163,6 +171,7 @@ pub struct Env {
     pub concurrency: Option<OsString>,
     pub trust_header: Option<OsString>,
     pub trust_proxy: Option<OsString>,
+    pub update_check: Option<OsString>,
 }
 
 impl Env {
@@ -173,6 +182,7 @@ impl Env {
             concurrency: std::env::var_os("KOMA_CONCURRENCY"),
             trust_header: std::env::var_os("KOMA_TRUST_HEADER"),
             trust_proxy: std::env::var_os("KOMA_TRUST_PROXY"),
+            update_check: std::env::var_os("KOMA_UPDATE_CHECK"),
         }
     }
 }
@@ -202,7 +212,13 @@ where
         "service" if !cfg!(windows) => Err("koma service is for Windows (try: koma run)".into()),
         "serve" | "run" | "service" => {
             let both = command != "serve";
-            let mut known = vec!["--listen", "--data", "--trust-header", "--trust-proxy"];
+            let mut known = vec![
+                "--listen",
+                "--data",
+                "--trust-header",
+                "--trust-proxy",
+                "--update-check",
+            ];
             if both {
                 known.push("--concurrency");
             }
@@ -226,6 +242,18 @@ where
             let proxies = text("--trust-proxy", env.trust_proxy.clone(), "KOMA_TRUST_PROXY")?;
             let listen = listen(opts.get("--listen"), env.listen.clone())?;
             let auth = crate::auth::Config::parse(header.as_deref(), proxies.as_deref())?;
+            let update_check = match pick(
+                opts.get("--update-check"),
+                env.update_check.clone(),
+                "KOMA_UPDATE_CHECK",
+                "on",
+            )?
+            .as_str()
+            {
+                "on" => true,
+                "off" => false,
+                other => return Err(format!("--update-check is on or off, not {other}")),
+            };
             if both {
                 let concurrency = concurrency(opts.get("--concurrency"), env.concurrency.clone())?;
                 return Ok(Command::Run {
@@ -233,12 +261,14 @@ where
                     listen,
                     auth,
                     concurrency,
+                    update_check,
                     paths: paths_from(&opts, env)?,
                 });
             }
             Ok(Command::Serve {
                 listen,
                 auth,
+                update_check,
                 paths: paths_from(&opts, env)?,
             })
         }
@@ -417,7 +447,33 @@ mod tests {
             listen: addr(listen),
             paths: Paths::in_data(DEFAULT_DATA.into()),
             auth: crate::auth::Config::default(),
+            update_check: true,
         }
+    }
+
+    #[test]
+    fn looking_for_updates_can_be_off() {
+        let on = |args: &[&str], env: Option<&str>| {
+            let env = Env {
+                update_check: env.map(OsString::from),
+                ..Env::default()
+            };
+            match parse(args.iter().map(OsString::from), env) {
+                Ok(Command::Serve { update_check, .. } | Command::Run { update_check, .. }) => {
+                    Ok(update_check)
+                }
+                other => Err(format!("{other:?}")),
+            }
+        };
+        assert_eq!(on(&["run"], None), Ok(true));
+        assert_eq!(on(&["run"], Some("off")), Ok(false));
+        assert_eq!(
+            on(&["serve", "--update-check", "on"], Some("off")),
+            Ok(true)
+        );
+        assert_eq!(on(&["serve", "--update-check=off"], None), Ok(false));
+        assert!(on(&["run"], Some("perhaps")).is_err());
+        assert!(on(&["worker", "--update-check", "off"], None).is_err());
     }
 
     #[test]
@@ -433,6 +489,7 @@ mod tests {
                 paths: Paths::in_data("/d".into()),
                 auth: crate::auth::Config::default(),
                 concurrency: 3,
+                update_check: true,
             })
         );
         assert!(p(&["serve", "--concurrency", "3"], None).is_err());

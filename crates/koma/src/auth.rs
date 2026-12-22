@@ -127,6 +127,8 @@ pub struct Viewer {
     pub theme: crate::ui::Theme,
     /// Follows the system's light and dark.
     pub follow: bool,
+    /// For the admin: the newer Koma-1 there is.
+    pub update: Option<crate::update::Notice>,
 }
 
 impl Viewer {
@@ -139,6 +141,7 @@ impl Viewer {
             owners: Default::default(),
             theme: a.theme,
             follow: a.follow,
+            update: None,
         }
     }
 
@@ -376,6 +379,9 @@ pub async fn gate(State(state): State<AppState>, mut req: Request, next: Next) -
                 Err(Failure::NotScanned) => Default::default(),
                 Err(f) => return f.into_response(),
             };
+            if v.is_admin() {
+                v.update = state.updates().notice();
+            }
             req.extensions_mut().insert(v);
             next.run(req).await
         }

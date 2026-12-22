@@ -12,6 +12,7 @@ name = "Koma-1"
 path = "src/main.rs"
 
 [target.'cfg(windows)'.dependencies]
+koma-update = { path = "../koma-update" }
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",

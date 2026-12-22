@@ -190,7 +190,7 @@ function measure() {
   }
   const word = 'star';
   add('/search?q=' + word);
-  for (const p of ['/settings', '/account', '/appearance', '/reading', '/libraries', '/users', '/jobs', '/trash', '/uploads', '/takeout', '/fixup', '/l/Library?select']) add(p);
+  for (const p of ['/settings', '/account', '/appearance', '/reading', '/libraries', '/users', '/jobs', '/trash', '/uploads', '/updates', '/takeout', '/fixup', '/l/Library?select']) add(p);
   const reader = pages.find(p => p.startsWith('/r/'));
   if (reader) add(reader.split('/').slice(0, 3).join('/') + '/end');
 

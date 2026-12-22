@@ -55,7 +55,7 @@ jobs:
           targets: ${{ env.TARGET }}
       - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mingw-w64 nasm
-      - run: cargo clippy --locked -p koma -p koma-windows -p koma-tray --all-targets --target "$TARGET" -- -D warnings
+      - run: cargo clippy --locked -p koma -p koma-windows -p koma-tray -p koma-update --all-targets --target "$TARGET" -- -D warnings
       - name: Build the tests, and the made-up library the installer is tried on
         run: |
           mkdir -p handed/tests

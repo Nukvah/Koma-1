@@ -614,3 +614,29 @@ form.st-seg > button { flex: none; }
   .st-liblist { grid-template-columns: minmax(0, 1fr); }
   .st-takeout .st-row .btn { width: 100%; }
 }
+
+/* Updates. */
+.st-update p { margin: 0; }
+.st-update ol { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
+.st-update .note { margin: 0; }
+.st-update pre {
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--bg), var(--surface) 30%);
+  overflow-x: auto;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.st-seg > form > button {
+  height: 38px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--dim);
+  font-size: 14px;
+  cursor: pointer;
+}
+.st-seg > form > button:hover { color: var(--text); }
+.st-seg > form > button[aria-pressed="true"] { background: var(--raised); color: var(--text); font-weight: 600; }

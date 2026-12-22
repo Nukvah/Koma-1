@@ -6,11 +6,14 @@
 ;
 ; Silently, for tests and for many computers:
 ;   Koma-1-1.0.0-setup.exe /S [/DATA=D:\Koma-1] [/ONLYHERE]
+; Started by Koma-1's icon to update it, already agreed to: it begins at once.
+;   Koma-1-1.1.0-setup.exe /UPDATE
 ;
 ; What it makes: the program in Program Files, a service named Koma-1 with an
 ; account of its own (NT SERVICE\Koma-1) that may write in the data folder and
 ; nowhere else, an icon by the clock, and a Start menu entry. Installed over
-; an older one it replaces the program and asks nothing.
+; an older one it replaces the program and asks nothing; if the new one does
+; not start, the old one is put back.
 
 Unicode true
 SetCompressor /SOLID lzma
@@ -46,6 +49,9 @@ VIAddVersionKey LegalCopyright "Koma-1 contributors"
 Var Data      ; the folder for the library
 Var Port
 Var Upgrade   ; 1: over an installed one
+Var Updating  ; 1: that, asked for by the icon
+Var OldServer ; while it is replaced: where the old koma.exe is
+Var OldIcon   ; and the old Koma-1.exe
 Var OnlyHere  ; 1: this computer only, no way through the firewall
 Var Elsewhere ; the last page: the address for other devices
 Var Check
@@ -55,6 +61,7 @@ Var Keep      ; uninstalling: 0 to delete the library too
 !define MUI_UNICON "..\..\crates\koma\assets\brand\koma.ico"
 !define MUI_ABORTWARNING
 
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfUpdating
 !define MUI_WELCOMEPAGE_TITLE "$(WelcomeTitle)"
 !define MUI_WELCOMEPAGE_TEXT "$(WelcomeText)"
 !insertmacro MUI_PAGE_WELCOME
@@ -134,6 +141,12 @@ Function .onInit
     StrCpy $Upgrade 1
   ${EndIf}
   ${GetParameters} $0
+  StrCpy $Updating 0
+  ClearErrors
+  ${GetOptions} $0 "/UPDATE" $1
+  ${IfNot} ${Errors}
+    StrCpy $Updating $Upgrade
+  ${EndIf}
   ${If} $Upgrade = 0
     ClearErrors
     ${GetOptions} $0 "/DATA=" $1
@@ -149,6 +162,12 @@ Function .onInit
   ${GetOptions} $0 "/ONLYHERE" $1
   ${IfNot} ${Errors}
     StrCpy $OnlyHere 1
+  ${EndIf}
+FunctionEnd
+
+Function SkipIfUpdating
+  ${If} $Updating = 1
+    Abort
   ${EndIf}
 FunctionEnd
 
@@ -218,17 +237,126 @@ FunctionEnd
   Sleep 1000
 !macroend
 
+; Renames a file, if it is there; tries for five seconds, as a virus scanner
+; may have it open. $R4 is 1 once a file could not be renamed, and then no
+; other is.
+!macro Move FROM TO
+  ${If} $R4 = 0
+  ${AndIf} ${FileExists} "${FROM}"
+    StrCpy $R4 1
+    ${ForEach} $R1 1 10 + 1
+      ClearErrors
+      Rename "${FROM}" "${TO}"
+      ${IfNot} ${Errors}
+        StrCpy $R4 0
+        ${Break}
+      ${EndIf}
+      Sleep 500
+    ${Next}
+  ${EndIf}
+!macroend
+!define Move "!insertmacro Move"
+
+; An update that did not work: says so, once Koma-1 runs as before.
+!macro NotUpdated WHY
+  DetailPrint "${WHY}"
+  SetErrorLevel 2
+  MessageBox MB_OK|MB_ICONEXCLAMATION "Koma-1 was not updated. The version you had is still installed.$\r$\n$\r$\n${WHY}" /SD IDOK
+  Abort
+!macroend
+!define NotUpdated "!insertmacro NotUpdated"
+
+; Puts the old program back in its place and starts it.
+Function PutBack
+  DetailPrint "Putting the version you had back"
+  !insertmacro StopKoma
+  StrCpy $R4 0
+  ${If} ${FileExists} "$OldServer"
+    Delete "$INSTDIR\koma.exe"
+    ${Move} "$OldServer" "$INSTDIR\koma.exe"
+  ${EndIf}
+  ${If} ${FileExists} "$OldIcon"
+    Delete "$INSTDIR\Koma-1.exe"
+    ${Move} "$OldIcon" "$INSTDIR\Koma-1.exe"
+  ${EndIf}
+  Delete "$INSTDIR\koma.new"
+  Delete "$INSTDIR\Koma-1.new"
+  ${Try} '"$SYSDIR\net.exe" start "${SERVICE}"'
+FunctionEnd
+
+; Over an installed one. The new files are unpacked beside the old while it
+; still runs; then it is stopped, they change places, and the new one has to
+; answer. Until it does, the old files are kept.
+Function Replace
+  Delete "$INSTDIR\koma.new"
+  Delete "$INSTDIR\Koma-1.new"
+  Delete "$INSTDIR\*.tmp"
+  SetOverwrite try
+  ClearErrors
+  File "/oname=koma.new" "${BIN}/koma.exe"
+  File "/oname=Koma-1.new" "${BIN}/Koma-1.exe"
+  ${If} ${Errors}
+    Delete "$INSTDIR\koma.new"
+    Delete "$INSTDIR\Koma-1.new"
+    ${NotUpdated} "Its files could not be written: the drive may be full."
+  ${EndIf}
+  SetOverwrite on
+  ; Names nothing has yet: an icon still open for someone else keeps its file.
+  GetTempFileName $OldServer "$INSTDIR"
+  Delete "$OldServer"
+  GetTempFileName $OldIcon "$INSTDIR"
+  Delete "$OldIcon"
+
+  !insertmacro StopKoma
+  StrCpy $R4 0
+  ${Move} "$INSTDIR\koma.exe" "$OldServer"
+  ${Move} "$INSTDIR\Koma-1.exe" "$OldIcon"
+  ${Move} "$INSTDIR\koma.new" "$INSTDIR\koma.exe"
+  ${Move} "$INSTDIR\Koma-1.new" "$INSTDIR\Koma-1.exe"
+  ${If} $R4 = 1
+    Call PutBack
+    ${NotUpdated} "Another program is using its files. Close it, or restart the computer, and try again."
+  ${EndIf}
+
+  DetailPrint "Starting Koma-1"
+  ${Try} '"$SYSDIR\net.exe" start "${SERVICE}"'
+  ${If} $0 = 0
+    ${ForEach} $R1 1 30 + 1
+      Sleep 1000
+      ${Try} '"$INSTDIR\koma.exe" healthcheck --listen 127.0.0.1:$Port'
+      ${If} $0 = 0
+        ${Break}
+      ${EndIf}
+    ${Next}
+  ${EndIf}
+  ${If} $0 != 0
+    ; A large library takes longer to upgrade: it runs, and says so on its
+    ; pages. sc fails for a service that does not run.
+    ${Try} '"$SYSDIR\sc.exe" interrogate "${SERVICE}"'
+    ${If} $0 != 0
+      Call PutBack
+      ${NotUpdated} "The new version did not start. The log in your library folder says why: $Data\logs\koma.log"
+    ${EndIf}
+  ${EndIf}
+  Delete /REBOOTOK "$OldServer"
+  Delete /REBOOTOK "$OldIcon"
+  SetRebootFlag false
+FunctionEnd
+
 Section "Koma-1"
   ${If} $Upgrade = 0
     ${If} ${Silent}
       Call CheckData
     ${EndIf}
   ${EndIf}
-  !insertmacro StopKoma
-
   SetOutPath "$INSTDIR"
-  File "${BIN}/koma.exe"
-  File "${BIN}/Koma-1.exe"
+  ${If} $Upgrade = 1
+    Call Replace
+  ${Else}
+    !insertmacro StopKoma
+    File "${BIN}/koma.exe"
+    File "${BIN}/Koma-1.exe"
+  ${EndIf}
   File /r "${BIN}/licences"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
@@ -288,7 +416,9 @@ Section "Koma-1"
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
   WriteRegDWORD HKLM "${UNINSTALL}" "EstimatedSize" $0
 
-  ${Must} "Starting Koma-1" '"$SYSDIR\net.exe" start "${SERVICE}"'
+  ${If} $Upgrade = 0
+    ${Must} "Starting Koma-1" '"$SYSDIR\net.exe" start "${SERVICE}"'
+  ${EndIf}
 
   ${If} $Upgrade = 0
   ${AndIf} $OnlyHere = 0
@@ -360,6 +490,8 @@ Section "Uninstall"
   Delete "$INSTDIR\koma.exe"
   Delete "$INSTDIR\Koma-1.exe"
   Delete "$INSTDIR\uninstall.exe"
+  ; Left by an update.
+  Delete "$INSTDIR\*.tmp"
   RMDir "$INSTDIR"
   ; Kept, the folder is offered again by the next installation.
   ${If} $Keep = 0

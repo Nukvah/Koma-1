@@ -4,11 +4,13 @@
 
 use std::net::{Ipv4Addr, TcpStream};
 use std::os::windows::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::os::windows::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use koma_update::Update;
 use windows_sys::Win32::Foundation::{
     ERROR_ALREADY_EXISTS, ERROR_SUCCESS, GetLastError, HWND, LPARAM, LRESULT, POINT, WPARAM,
 };
@@ -29,12 +31,12 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics, IMAGE_ICON, LR_SHARED,
-    LoadImageW, MB_ICONWARNING, MB_OK, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, MessageBoxW,
-    PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON,
-    SW_SHOWNORMAL, SetForegroundWindow, SetMenuDefaultItem, TPM_NONOTIFY, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONUP,
-    WM_RBUTTONUP, WNDCLASSW,
+    DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics, IDYES, IMAGE_ICON, LR_SHARED,
+    LoadImageW, MB_ICONQUESTION, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO,
+    MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, MessageBoxW, PostQuitMessage, RegisterClassW,
+    RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON, SW_SHOWNORMAL, SetForegroundWindow,
+    SetMenuDefaultItem, SetTimer, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
+    WM_APP, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
 };
 
 /// The service's name, as the installer registers it.
@@ -51,6 +53,11 @@ const START: usize = 2;
 const STOP: usize = 3;
 const LOG: usize = 4;
 const HIDE: usize = 5;
+const UPDATE: usize = 6;
+
+/// How often it is seen whether an update waits, in milliseconds: soon
+/// enough for someone who has just pressed the button.
+const LOOK_EVERY: u32 = 2000;
 
 fn wide(s: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
     s.as_ref().encode_wide().chain([0]).collect()
@@ -68,6 +75,8 @@ pub fn main(only_icon: bool) {
         GetLastError() == ERROR_ALREADY_EXISTS
     };
     if !shown {
+        // Left by an update started from here.
+        let _ = std::fs::remove_dir_all(own_folder());
         icon();
     }
 }
@@ -153,6 +162,109 @@ fn say(text: &str) {
             MB_OK | MB_ICONWARNING,
         )
     };
+}
+
+/// The update waiting to be installed, which the server downloaded because
+/// the admin asked: its signed text, read again here, and its folder.
+fn waiting() -> Option<(Update, PathBuf)> {
+    let folder = data()?.join(koma_update::FOLDER);
+    let text = std::fs::read_to_string(folder.join(koma_update::FILE)).ok()?;
+    let update = Update::read(&text, koma_update::KEYS).ok()?;
+    update
+        .newer_than(env!("CARGO_PKG_VERSION"))
+        .then_some((update, folder))
+}
+
+/// Asks about an update once: `Later` leaves it to the menu.
+fn look_for_update() {
+    static ASKED: Mutex<Option<Update>> = Mutex::new(None);
+    let update = waiting().map(|(u, _)| u);
+    let Ok(mut asked) = ASKED.lock() else { return };
+    if *asked == update {
+        return;
+    }
+    // Gone (downloaded again, perhaps): asked about when it is back.
+    asked.clone_from(&update);
+    if update.is_some() {
+        std::thread::spawn(install);
+    }
+}
+
+/// Asks, then starts the installer, which Windows asks about once more.
+fn install() {
+    // One question at a time.
+    static ASKING: Mutex<()> = Mutex::new(());
+    let Ok(_asking) = ASKING.try_lock() else {
+        return;
+    };
+    let Some((update, folder)) = waiting() else {
+        say("There is no update to install any more.");
+        return;
+    };
+    let question = format!(
+        "Version {} of Koma-1 is ready to install.\n\nKoma-1 stops for about a minute. Your books, accounts and reading places stay as they are.\n\nWindows then asks whether to allow an app from an unknown publisher. That is Koma-1's installer: choose Yes.\n\nInstall it now?",
+        update.version
+    );
+    // SAFETY: zero-ended texts.
+    let answer = unsafe {
+        MessageBoxW(
+            null_mut(),
+            wide(question).as_ptr(),
+            wide("Koma-1").as_ptr(),
+            MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST,
+        )
+    };
+    if answer != IDYES {
+        return;
+    }
+    if let Err(why) = start_installer(&update, &folder) {
+        say(&format!("Koma-1 was not updated. {why}"));
+    }
+}
+
+/// Where the installer is started from: a folder of this person's own.
+fn own_folder() -> PathBuf {
+    std::env::temp_dir().join("Koma-1 update")
+}
+
+/// Copies the installer to a new folder of this person's own, where the
+/// server (which answers the network) cannot put anything beside it, checks
+/// the copy, and starts it. Nobody can write to the copy from the check until
+/// it runs: it is kept open, for reading only.
+fn start_installer(update: &Update, from: &Path) -> Result<(), String> {
+    const FILE_SHARE_READ: u32 = 1;
+    let failed = |e: std::io::Error| format!("Its installer could not be read: {e}");
+    let own = own_folder();
+    let _ = std::fs::remove_dir_all(&own);
+    std::fs::create_dir(&own).map_err(failed)?;
+    let installer = own.join(update.installer());
+    std::fs::copy(from.join(update.installer()), &installer).map_err(failed)?;
+    let mut kept = std::fs::File::options()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(&installer)
+        .map_err(failed)?;
+    if !update.check(&mut kept).map_err(failed)? {
+        return Err("The downloaded file is damaged or not genuine. Open the Updates page in Koma-1 and download it again.".into());
+    }
+    // SAFETY: zero-ended texts. "runas": as administrator, once Windows has
+    // asked.
+    let said = unsafe {
+        ShellExecuteW(
+            null_mut(),
+            wide("runas").as_ptr(),
+            wide(&installer).as_ptr(),
+            wide("/UPDATE").as_ptr(),
+            wide(&own).as_ptr(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // As Windows has it: 32 or less is an error, 5 a No to its question.
+    match said as usize {
+        33.. => Ok(()),
+        5 => Err("Windows was not allowed to install it. To try again, right-click Koma-1's icon by the clock and choose “Install the update”.".into()),
+        n => Err(format!("Its installer could not be started (error {n}).")),
+    }
 }
 
 fn start_and_wait() -> Result<(), String> {
@@ -267,6 +379,7 @@ fn icon() {
             return;
         }
         show(window);
+        SetTimer(window, 1, LOOK_EVERY, None);
         let mut m = MSG::default();
         while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
             DispatchMessageW(&m);
@@ -318,6 +431,10 @@ unsafe extern "system" fn heard(window: HWND, what: u32, w: WPARAM, l: LPARAM) -
             }
             0
         }
+        WM_TIMER => {
+            look_for_update();
+            0
+        }
         WM_DESTROY => {
             // SAFETY: a window of ours.
             unsafe {
@@ -358,6 +475,10 @@ fn menu(window: HWND) -> usize {
         };
         add(MF_STRING | MF_GRAYED, 0, state);
         add(MF_SEPARATOR, 0, "");
+        if let Some((update, _)) = waiting() {
+            let text = format!("Install the update to {}…", update.version);
+            add(MF_STRING, UPDATE, &text);
+        }
         add(MF_STRING, OPEN, "Open Koma-1");
         add(MF_STRING, turn.0, turn.1);
         add(MF_STRING, LOG, "Show the log");
@@ -385,6 +506,9 @@ fn chosen(window: HWND, id: usize) {
     match id {
         OPEN => {
             std::thread::spawn(open);
+        }
+        UPDATE => {
+            std::thread::spawn(install);
         }
         START => {
             if let Some(s) = Service::get() {

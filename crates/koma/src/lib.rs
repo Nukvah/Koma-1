@@ -57,6 +57,7 @@ pub mod system;
 pub mod takeout;
 pub mod together;
 pub mod ui;
+pub mod update;
 pub mod upload;
 pub mod uplog;
 pub mod variants;
@@ -93,23 +94,34 @@ where
             listen,
             paths,
             auth,
-        }) => serve::run(listen, &paths, auth, None),
+            update_check,
+        }) => {
+            let updates = update::Updates::new(update_check, None);
+            serve::run(listen, &paths, auth, updates, None)
+        }
         Ok(Command::Run {
             service,
             listen,
             paths,
             auth,
             concurrency,
+            update_check,
         }) => {
+            // Installed by the Windows installer, it can run a newer one.
+            let folder = service.then(|| paths.data.join(koma_update::FOLDER));
+            let updates = update::Updates::new(update_check, folder);
             let log = paths.data.join("logs").join("koma.log");
             let worker = together::Worker {
                 data: paths.data.clone(),
                 concurrency,
             };
             if service {
-                return as_service(move || serve::run(listen, &paths, auth, Some(worker)), &log);
+                return as_service(
+                    move || serve::run(listen, &paths, auth, updates, Some(worker)),
+                    &log,
+                );
             }
-            serve::run(listen, &paths, auth, Some(worker))
+            serve::run(listen, &paths, auth, updates, Some(worker))
         }
         Ok(Command::Address) => match system::address() {
             Some(at) => {

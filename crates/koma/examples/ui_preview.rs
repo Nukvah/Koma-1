@@ -38,6 +38,7 @@ fn gallery(theme: Theme) -> String {
         owners: Default::default(),
         theme,
         follow: false,
+        update: None,
     };
     let libraries = [
         Library::from_folder("manga", 0, 214),
@@ -190,6 +191,7 @@ fn library_page(theme: Theme, query: &str) -> Option<String> {
         owners: Default::default(),
         theme,
         follow: false,
+        update: None,
     };
     let libraries = [
         Library::from_folder("manga", 0, 214),
@@ -352,6 +354,7 @@ fn series_preview(theme: Theme, query: &str) -> String {
         owners: Default::default(),
         theme,
         follow: false,
+        update: None,
     };
     let libraries = [
         Library::from_folder("manga", 0, 214),
@@ -475,6 +478,7 @@ fn cosplay_preview(theme: Theme, query: &str) -> String {
         owners: Default::default(),
         theme,
         follow: false,
+        update: None,
     };
     let libraries = [
         Library::from_folder("manga", 0, 214),
@@ -615,6 +619,7 @@ fn set_preview(theme: Theme, query: &str) -> String {
         owners: Default::default(),
         theme,
         follow: false,
+        update: None,
     };
     let libraries = [
         Library::from_folder("manga", 0, 214),
@@ -820,6 +825,7 @@ fn collections_page(theme: Theme, query: &str) -> String {
         owners: Default::default(),
         theme,
         follow: false,
+        update: None,
     };
     let libraries = [
         Library::from_folder("manga", 0, 214),
