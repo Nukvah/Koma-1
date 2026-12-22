@@ -10,10 +10,6 @@ own machine, and you read in the browser on a desktop, a tablet or a phone.
 
 <a href="https://nukvah.github.io/koma1/"><img src="docs/img/website.svg" alt="Visit the website" height="44"></a>
 
-> **Before 1.0:** the ready-made image and the Windows installer come with the
-> first release. Until then, [build the image yourself](#build-the-image) first;
-> the rest is the same.
-
 ## What it does
 
 - **Reads** CBZ, ZIP, CB7, CBR, PDF, EPUB and folders of images.
@@ -28,7 +24,7 @@ own machine, and you read in the browser on a desktop, a tablet or a phone.
 ## Try it
 
 **On Windows**, download the installer from the
-[releases](https://github.com/Nukvah/Koma-1/releases) and run it. It asks where
+[latest release](https://github.com/Nukvah/Koma-1/releases/latest) and run it. It asks where
 your library should go, then opens Koma-1 in your browser. Windows may say it
 does not know the publisher: choose **More info**, then **Run anyway**.
 
@@ -44,9 +40,9 @@ Open <http://localhost:9001>, enter the setup code, and make your account and
 your first library. [Install](https://nukvah.github.io/koma1/docs/install/) has a
 Compose file, which runs the server and its worker as two containers instead.
 
-### Build the image
+### Build the image yourself
 
-You need Git too. It takes minutes, and gives the image the name used above.
+Only to run a change of your own. You need Git too. It takes minutes, and gives the image the name used above.
 
 ```sh
 git clone https://github.com/Nukvah/Koma-1.git
