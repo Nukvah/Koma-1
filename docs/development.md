@@ -28,6 +28,23 @@ cargo deny check                        # licences, advisories, sources
 docker build -t koma:dev . && cargo xtask budgets --image koma:dev
 ```
 
+## Releasing
+
+1. In a pull request: set `version` in `crates/koma/Cargo.toml` (it is what
+   `koma --version` and the settings menu show), then keep the release's
+   databases, which later versions' tests upgrade:
+   `cargo test -p koma --test releases -- --ignored make_a_release`.
+   If a schema changes after that, run it again.
+2. Merge it, and wait for `ci` to pass on main.
+3. Tag that commit: `git tag v1.0.0 && git push origin v1.0.0`.
+
+`.github/workflows/release.yml` then checks those three things, builds the
+image on an x86_64 and an ARM64 machine, runs each, and publishes both as
+`ghcr.io/nukvah/koma-1:1.0.0`, `:1.0` and `:latest`. A version with a dash
+(`1.1.0-rc.1`) gets its own tag alone. It ends with a draft release on GitHub,
+for someone to read over and publish. The very first time, the package has to
+be made public in its settings on GitHub.
+
 ## Budgets
 
 [budgets.toml](../budgets.toml) holds the budgets: image size, idle memory, time
@@ -463,6 +480,41 @@ parameter into an ORDER BY or a join is planned again at every call.
 - The catalogue's schema version is in `PRAGMA user_version`. From 7 on, an
   older version is upgraded in place, one step at a time, since remaking page
   copies is costly; before 7 it is dropped and rebuilt by the next scan.
+  Either database is copied first, into `<data>/backups/before-upgrade-…`
+  (the last three of each are kept); without the copy there is no upgrade.
+
+### Other versions' databases
+
+`schema.rs` says how a database's version differs. A newer one is refused
+before either database is opened for writing, so neither changes: the worker
+does not start, and the server answers its pages and `/healthz` with 503 and
+the reason. While the server waits for the worker to upgrade `koma.db`, they
+say that.
+
+`tests/releases/<version>/` keeps each release's two databases, with a small
+made-up library in them, and `tests/releases.rs` upgrades every one. For a
+new release, once its schemas are final:
+
+```sh
+cargo test -p koma --test releases -- --ignored make_a_release
+```
+
+### Backups
+
+`koma backup` (`backup.rs`) copies `koma.db` and `accounts.db` with SQLite's
+backup, both reads begun together, into `koma-backup-<time>` (UTC), while
+serve and the worker go on. The folder has its name only once it is whole.
+The books are the files in `<data>/blobs`, never changed once written, so any
+tool copies them; after the databases, so that no book in the catalogue is
+missing its file.
+
+`koma restore` holds the worker's lock, but cannot tell if serve runs: stop
+both. It checks the backup first (damaged, or from a newer Koma-1: nothing is
+changed), copies what it replaces to `backups/before-restore-…`, and then
+makes the two databases agree: files the old catalogue had let go of are not
+freed, changes queued but not made at the time of the backup are made, and
+with only the accounts put back new changes are numbered after those already
+made. `tests/backup.rs` restores a library elsewhere, books and accounts.
 
 Order is natural everywhere: SQL uses the `natsort` collation, which is
 `koma::natsort::compare_paths`.
@@ -806,16 +858,20 @@ docs/prototype/design (signin, setup, join, account, users, settings).
   each account keeps (`kept`), and queued library-setting changes. Tokens
   (sessions, links) are 32 random bytes stored only as their BLAKE3 hash.
   Several `koma serve` can share it; the worker only reads it.
+- Passwords are checked or hashed two at a time in the whole process
+  (`password::turn`), as each takes 19 MiB: others wait without a thread or
+  that memory, and after 5 s are told to try again (`tests/signins.rs`).
 - **The gate** (`auth::gate`, a middleware on every route) works out who is
   asking: the sign-in proxy's header when the request comes from a trusted
   address (`--trust-header`, `--trust-proxy`), else the `koma` cookie,
   `<token>.<mac>` with the MAC a keyed BLAKE3 under a key kept in
-  accounts.db, so a forged cookie is refused before any lookup. Page images
-  (`/p/`), assets (`/a/`) and `/healthz` are public: a page's URL names its
-  content, and only someone who has the page can know it. The ways in
+  accounts.db, so a forged cookie is refused before any lookup. Only
+  assets (`/a/`) and `/healthz` are public. A page image, a cover (`/p/`) or
+  a video (`/v/`) goes to someone who may see a library with it
+  (`Catalog::page_seen`), and only the browser may cache it. The ways in
   (`/signin`, `/setup`, `/join/…`, passkey sign-in) are open. Anything else
   without an account goes to `/setup` (no account yet) or `/signin?next=…`;
-  data routes (`/b/`, `/kept`) and form posts get 401. A request that is
+  data routes (`/b/`, `/p/`, `/v/`, `/kept`) and form posts get 401. A request that is
   not a GET must come from Koma-1's own pages (`Origin`, else
   `Sec-Fetch-Site`), and the cookie is `SameSite=Lax`.
 - **Roles.** Reader, curator, admin (`accounts::Role`). The first account is
@@ -1081,6 +1137,20 @@ small helpers every page uses (escaping, sizes, dates).
   the page as inline SVG by `ui::icons::icon`. To add one, copy its file
   from the `lucide-static` package and name it in `icons!`.
 
+## Both together
+
+`koma run` (`together.rs`), the image's default, serves in its own process and
+keeps `koma worker` as a child: its low priority is a process's, and the
+system may stop it for its memory without taking the server along (it is made
+the first to go). A worker that stops is started again, after 1 s, then twice
+as long each time, up to 60 s. On SIGTERM it gets 8 s to finish its job. If
+the server is killed, the kernel tells the worker to stop. `koma serve` and
+`koma worker` in two containers work as before.
+
+The pages know whether a worker runs from its lock on `<data>/worker.lock`,
+tried for a moment; without one, the library pages, Add files, Jobs and
+Libraries say so. `tests/together.rs` kills each of the two.
+
 ## Serving
 
 `koma serve` (`koma::serve`) opens the catalogue read-only and answers with
@@ -1163,10 +1233,10 @@ once.
 | `GET /r/{book}/end` | the end of a book: what is next |
 | `GET /e/{book}/{n}` | an EPUB's chapter `n` (1-based): see EPUB |
 | `GET /b/{book}` | the reader's JSON: the book's pages with their sizes, screen copy and thumbnail |
-| `GET /p/{hash}.{ext}` | a page's bytes, `Cache-Control: public, max-age=31536000, immutable`, `ETag` = hash |
+| `GET /p/{hash}.{ext}` | a page's bytes, for who may see its library, `Cache-Control: private, max-age=31536000, immutable`, `ETag` = hash |
 | `GET /p/{hash}.{kind}.{width}.c{version}.jpg` | a page copy (`cover`, `thumb` or `screen`; `copies::url`), cached the same way; 404 if that copy was not made, or not with this version |
 | `GET /p/{hash}.{width}.v{version}.{format}` | a copy of the chain before schema 27, while `old_copies` lists it |
-| `GET /healthz` | health check |
+| `GET /healthz` | health check: 200, or 503 and why pages cannot be answered |
 
 Page bytes come from the book's original in the blob store at the recorded
 offset (stored pages), or from the page's own blob (pages that were

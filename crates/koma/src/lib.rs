@@ -1,15 +1,17 @@
-//! Koma-1: one binary, three modes (`serve`, `worker`, `scrub`).
+//! Koma-1: one binary, three modes (`serve`, `worker`, `scrub`), the first two together as `run`.
 //!
 //! So far: `serve` serves the library and the readers to signed-in accounts; `worker` and
 //! `scan` index the library into the catalogue, and the worker keeps it up to date and applies
 //! library settings changed in the UI; `account link` makes a sign-in link from the shell;
-//! `scrub` checks the stored books against their hashes.
+//! `scrub` checks the stored books against their hashes; `backup` and `restore` copy the
+//! databases and put a copy back.
 
 pub mod accounts;
 pub mod admin;
 pub mod archive;
 pub mod auth;
 pub mod b64;
+pub mod backup;
 pub mod blobs;
 pub mod catalog;
 pub mod cli;
@@ -43,6 +45,7 @@ pub mod rename;
 pub mod restore;
 pub mod sandbox;
 pub mod scan;
+pub mod schema;
 pub mod scrub;
 pub mod search;
 pub mod serve;
@@ -50,6 +53,7 @@ mod signal;
 pub mod staging;
 pub mod storage;
 pub mod takeout;
+pub mod together;
 pub mod ui;
 pub mod upload;
 pub mod uplog;
@@ -81,7 +85,19 @@ where
             listen,
             paths,
             auth,
-        }) => serve::run(listen, &paths, auth),
+        }) => serve::run(listen, &paths, auth, None),
+        Ok(Command::Run {
+            listen,
+            paths,
+            auth,
+            concurrency,
+        }) => {
+            let worker = together::Worker {
+                data: paths.data.clone(),
+                concurrency,
+            };
+            serve::run(listen, &paths, auth, Some(worker))
+        }
         Ok(Command::AccountLink { data, name }) => account_link(&data, &name),
         Ok(Command::Import {
             paths,
@@ -102,6 +118,20 @@ where
             }
         }
         Ok(Command::Scrub { paths }) => scrub(&paths),
+        Ok(Command::Backup { data, into }) => {
+            let into = into.unwrap_or_else(|| backup::folder(&data));
+            match backup::take(&data, &into) {
+                Ok(at) => {
+                    println!("{}", at.display());
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("koma backup: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Ok(Command::Restore { paths, from }) => restore_backup(&paths, &from),
         Ok(Command::Healthcheck { listen }) => {
             let target = health::probe_target(listen);
             match health::probe(target, Duration::from_secs(2)) {
@@ -576,9 +606,39 @@ fn tick(
     settings || changes
 }
 
-/// Opens the catalogue under `paths.data` for writing, holding the worker
-/// lock so that only one process indexes into it. Errors are logged.
-fn open_for_writing(paths: &cli::Paths) -> Result<(catalog::Catalog, std::fs::File), ()> {
+/// `koma restore <folder>`: holds the worker's lock, so it fails while a
+/// worker runs.
+fn restore_backup(paths: &cli::Paths, from: &std::path::Path) -> ExitCode {
+    let Ok(_lock) = lock_data(paths) else {
+        return ExitCode::FAILURE;
+    };
+    match backup::restore(&paths.data, from) {
+        Ok(done) => {
+            println!("Restored {}.", done.files.join(" and "));
+            if let Some(before) = done.before {
+                println!("What was there before: {}", before.display());
+            }
+            if done.missing > 0 {
+                println!(
+                    "Books with a file missing from {}: {}. Copy the files back there, or run \
+                     `koma scrub` for their names.",
+                    paths.data.join("blobs").display(),
+                    done.missing
+                );
+            }
+            println!("Start Koma-1 again to use it.");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("koma restore: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Takes the worker's lock on `paths.data`, made if there is none: only one
+/// process writes the catalogue. Errors are logged.
+fn lock_data(paths: &cli::Paths) -> Result<std::fs::File, ()> {
     let data = paths.data.to_string_lossy();
     // The library is in the data folder, and Koma-1's own.
     if let Err(e) = std::fs::create_dir_all(&paths.library) {
@@ -595,27 +655,43 @@ fn open_for_writing(paths: &cli::Paths) -> Result<(catalog::Catalog, std::fs::Fi
         .write(true)
         .open(&lock_path)
         .and_then(|f| {
-            f.try_lock().map_err(|e| match e {
-                std::fs::TryLockError::WouldBlock => {
-                    io::Error::other("another koma worker or scan is using this data folder")
+            // The server takes it for a moment to see if a worker runs.
+            let mut tries = 0;
+            loop {
+                match f.try_lock() {
+                    Ok(()) => return Ok(f),
+                    Err(std::fs::TryLockError::WouldBlock) if tries < 10 => {
+                        tries += 1;
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    Err(std::fs::TryLockError::WouldBlock) => {
+                        return Err(io::Error::other(
+                            "another koma worker or scan is using this data folder",
+                        ));
+                    }
+                    Err(std::fs::TryLockError::Error(e)) => return Err(e),
                 }
-                std::fs::TryLockError::Error(e) => e,
-            })?;
-            Ok(f)
+            }
         });
-    let lock = match lock {
-        Ok(lock) => lock,
-        Err(e) => {
-            log::error(
-                "scan: cannot lock the data folder",
-                &[
-                    ("path", &lock_path.to_string_lossy()),
-                    ("error", &e.to_string()),
-                ],
-            );
-            return Err(());
-        }
-    };
+    lock.map_err(|e| {
+        log::error(
+            "scan: cannot lock the data folder",
+            &[
+                ("path", &lock_path.to_string_lossy()),
+                ("error", &e.to_string()),
+            ],
+        );
+    })
+}
+
+/// Opens the catalogue under `paths.data` for writing, holding the worker
+/// lock so that only one process indexes into it. Errors are logged.
+fn open_for_writing(paths: &cli::Paths) -> Result<(catalog::Catalog, std::fs::File), ()> {
+    let lock = lock_data(paths)?;
+    if let Err(e) = schema::none_newer(&paths.data) {
+        log::error("cannot start", &[("error", &e.to_string())]);
+        return Err(());
+    }
     let db = paths.data.join("koma.db");
     match catalog::Catalog::open(&db) {
         Ok(c) => Ok((c, lock)),
@@ -776,6 +852,9 @@ fn yield_to_serve() {
 /// stop is honoured between jobs; a job cut short by a kill runs again on
 /// the next start.
 fn worker(paths: cli::Paths) -> ExitCode {
+    if !together::follow_server() {
+        return ExitCode::FAILURE;
+    }
     yield_to_serve();
     let Ok((mut catalog, lock)) = open_for_writing(&paths) else {
         return ExitCode::FAILURE;

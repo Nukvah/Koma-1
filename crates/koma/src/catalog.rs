@@ -880,13 +880,23 @@ pub struct StoredDetails {
 
 const TERM_KINDS: [&str; 4] = ["author", "publisher", "genre", "tag"];
 
+const FILE: &str = "koma.db";
+
 impl Catalog {
-    /// Opens (creating if needed) the catalogue for writing.
+    /// The schema this build writes.
+    pub const SCHEMA: i64 = SCHEMA_VERSION;
+
+    /// Opens (creating if needed) the catalogue for writing. One of an older
+    /// schema is copied first ([`crate::backup::before_upgrade`]).
     pub fn open(path: &Path) -> Result<Self, Error> {
         let conn = Connection::open(path)?;
+        let version = crate::schema::not_newer(&conn, FILE, SCHEMA_VERSION)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         let catalog = Self::configure(conn)?;
+        if (1..SCHEMA_VERSION).contains(&version) {
+            crate::backup::before_upgrade(path, &catalog.conn, version)?;
+        }
         catalog.migrate()?;
         // Tables added without a new schema version (each made if missing).
         catalog.conn.execute_batch(NAMING)?;
@@ -901,13 +911,14 @@ impl Catalog {
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
         let catalog = Self::configure(conn)?;
-        let version: i64 = catalog
-            .conn
-            .pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version != SCHEMA_VERSION {
-            return Err(Error::InvalidQuery);
-        }
+        catalog.check()?;
         Ok(catalog)
+    }
+
+    /// Fails if the catalogue cannot be read, or its schema is not (or no
+    /// longer) this build's ([`crate::schema::Mismatch`]).
+    pub fn check(&self) -> Result<(), Error> {
+        crate::schema::same(&self.conn, FILE, SCHEMA_VERSION)
     }
 
     fn configure(conn: Connection) -> Result<Self, Error> {
@@ -2745,6 +2756,31 @@ impl Catalog {
         Ok(())
     }
 
+    /// Whether `sees` says yes to the series of any present book with this
+    /// page or video: asked of one series after another until it does.
+    pub fn page_seen(
+        &self,
+        hash: &blake3::Hash,
+        sees: impl Fn(&str) -> bool,
+    ) -> Result<bool, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT series.path FROM pages JOIN books ON books.id = pages.book_id
+               JOIN series ON series.id = books.series_id
+              WHERE pages.hash = ?1 AND books.gone IS NULL
+             UNION ALL
+             SELECT series.path FROM videos JOIN books ON books.id = videos.book_id
+               JOIN series ON series.id = books.series_id
+              WHERE videos.hash = ?1 AND books.gone IS NULL",
+        )?;
+        let mut rows = stmt.query([hash.as_bytes()])?;
+        while let Some(row) = rows.next()? {
+            if sees(row.get_ref(0)?.as_str()?) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Where to read a page with this hash, preferring one inside an archive.
     pub fn page_by_hash(&self, hash: &blake3::Hash) -> Result<Option<PageLocation>, Error> {
         self.conn
@@ -2888,6 +2924,11 @@ impl Catalog {
             }
         }
         tx.commit()
+    }
+
+    /// Forgets every file let go of: none of them is freed.
+    pub fn forget_all_released(&self) -> Result<(), Error> {
+        self.conn.execute("DELETE FROM released", []).map(|_| ())
     }
 
     /// The hashes whose blob the catalogue says is in the store now (for

@@ -350,17 +350,18 @@ pub async fn account_password(
         return account_with(&state, &me, None, Some(e), StatusCode::BAD_REQUEST).await;
     }
     let (id, session) = (me.id, me.session);
+    let turn = crate::serve::password_turn().await?;
     let ok = state
         .accounts(move |a| {
             let account = a.by_id(id)?.ok_or(Failure::NotFound)?;
             if !account
                 .password
                 .as_deref()
-                .is_some_and(|p| password::verify(&current, p))
+                .is_some_and(|p| password::verify(&current, p, &turn))
             {
                 return Ok(false);
             }
-            a.set_password(id, &password::hash(&new), session.as_ref())?;
+            a.set_password(id, &password::hash(&new, &turn), session.as_ref())?;
             Ok(true)
         })
         .await?;
@@ -729,13 +730,14 @@ pub async fn users_handover(
     let to = field(&f, "to").to_owned();
     let pw = field(&f, "password").to_owned();
     let id = me.id;
+    let turn = crate::serve::password_turn().await?;
     let done = state
         .accounts(move |a| {
             let admin = a.by_id(id)?.ok_or(Failure::NotFound)?;
             if !admin
                 .password
                 .as_deref()
-                .is_some_and(|p| password::verify(&pw, p))
+                .is_some_and(|p| password::verify(&pw, p, &turn))
             {
                 return Ok(Err("That is not your password."));
             }
@@ -843,6 +845,7 @@ async fn settings_with(
         })
         .collect();
     let main = crate::ui::admin::libraries(&crate::ui::admin::LibrariesPage {
+        notice: crate::serve::worker_notice(state, me),
         me_id: me.id,
         admin: me.is_admin(),
         may_make: me.role >= Role::User,

@@ -184,7 +184,7 @@ impl<S: Send + Sync> axum::extract::FromRequestParts<S> for Peer {
 
 /// Requests anyone may make.
 fn public(path: &str) -> bool {
-    path == "/healthz" || path.starts_with("/a/") || path.starts_with("/p/")
+    path == "/healthz" || path.starts_with("/a/")
 }
 
 /// The ways in: open to anyone, signed in or not.
@@ -198,7 +198,9 @@ fn way_in(path: &str) -> bool {
 /// Answers that are data, not pages: an unknown visitor gets 401, not a
 /// sign-in page.
 fn data(path: &str) -> bool {
-    path.starts_with("/b/") || path == "/kept" || path.starts_with("/passkey/")
+    ["/b/", "/p/", "/v/"].iter().any(|p| path.starts_with(p))
+        || path == "/kept"
+        || path.starts_with("/passkey/")
 }
 
 const COOKIE_NAME: &str = "koma";
@@ -552,6 +554,7 @@ pub async fn signin(
     let addr = client_addr(&state, peer, &headers);
     let secure = https(&headers);
     let name = s.name.clone();
+    let turn = crate::serve::password_turn().await?;
     let result = state
         .accounts(move |a| {
             let wait = a.wait(&name)?;
@@ -565,7 +568,7 @@ pub async fn signin(
                 .as_ref()
                 .and_then(|x| x.password.as_deref())
                 .unwrap_or(password::decoy());
-            let good = password::verify(&password, phc)
+            let good = password::verify(&password, phc, &turn)
                 && account.as_ref().is_some_and(|x| x.password.is_some());
             let Some(account) = account.filter(|_| good) else {
                 a.failed(&name)?;
@@ -661,13 +664,14 @@ pub async fn setup(
     let agent = device(header(&headers, "user-agent").unwrap_or_default());
     let addr = client_addr(&state, peer, &headers);
     let secure = https(&headers);
+    let turn = crate::serve::password_turn().await?;
     let made = state
         .accounts(move |a| {
             if a.count()? > 0 {
                 return Ok(None);
             }
             let account = a
-                .create(&name, Role::Admin, Some(&password::hash(&pw)))
+                .create(&name, Role::Admin, Some(&password::hash(&pw, &turn)))
                 .map_err(|e| Failure::Internal(format!("{e:?}")))?;
             log::info("auth: admin account made", &[("name", &account.name)]);
             Ok(Some((
@@ -726,6 +730,7 @@ pub async fn join(
     let agent = device(header(&headers, "user-agent").unwrap_or_default());
     let addr = client_addr(&state, peer, &headers);
     let secure = https(&headers);
+    let turn = crate::serve::password_turn().await?;
     let done = state
         .accounts(move |a| {
             let Some(account) = a.link(&t)? else {
@@ -734,7 +739,7 @@ pub async fn join(
             if let Some(e) = error {
                 return Ok(Err(Some((account, e))));
             }
-            a.set_password(account.id, &password::hash(&pw), None)?;
+            a.set_password(account.id, &password::hash(&pw, &turn), None)?;
             Ok(Ok((
                 a.key()?,
                 a.new_session(account.id, true, &agent, &addr)?,

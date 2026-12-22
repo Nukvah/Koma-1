@@ -141,7 +141,7 @@ async fn made_up_library_reads_front_to_back() {
                     assert_eq!(image.header("content-type").as_deref(), Some("image/png"));
                     assert_eq!(
                         image.header("cache-control").as_deref(),
-                        Some("public, max-age=31536000, immutable")
+                        Some("private, max-age=31536000, immutable")
                     );
                     images.push(image.body);
                     at = rel_next(&html);
@@ -233,7 +233,7 @@ async fn page_urls_answer_not_modified_to_their_etag() {
         let mut stream = TcpStream::connect(addr).unwrap();
         write!(
             stream,
-            "GET /p/{hex}.png HTTP/1.1\r\nHost: x\r\nIf-None-Match: \"{hex}\"\r\nConnection: close\r\n\r\n"
+            "GET /p/{hex}.png HTTP/1.1\r\nHost: x\r\nRemote-User: mirelle\r\nIf-None-Match: \"{hex}\"\r\nConnection: close\r\n\r\n"
         )
         .unwrap();
         let mut raw = String::new();

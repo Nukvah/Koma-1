@@ -158,7 +158,7 @@ fn books(catalog: &Catalog, hash: &blake3::Hash) -> String {
 /// Every content blob under `root` (`ab/<hash>.<ext>`, one dot) with the
 /// hash it is named by. Page copies, the temporary folder and names that
 /// are not a hash are left out.
-fn content_blobs(root: &Path) -> io::Result<Vec<(PathBuf, blake3::Hash)>> {
+pub(crate) fn content_blobs(root: &Path) -> io::Result<Vec<(PathBuf, blake3::Hash)>> {
     let mut out = Vec::new();
     let dirs = match fs::read_dir(root) {
         Ok(d) => d,

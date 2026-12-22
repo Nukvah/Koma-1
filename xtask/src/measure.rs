@@ -48,6 +48,13 @@ pub fn image(image: &str, budgets: &Budgets, report: &mut Report) -> Result<(), 
     let root = user.is_empty() || user == "root" || user == "0" || user.starts_with("0:");
     report.check("Image runs as non-root", !root, format!("user {user:?}"));
 
+    let licences = licences(image);
+    report.check(
+        "The image has every licence",
+        licences.is_ok(),
+        licences.err().unwrap_or_else(|| "in /licenses".into()),
+    );
+
     eprintln!("measuring cold start ({COLD_START_RUNS} runs)...");
     let binary = extract_binary(image)?;
     let mut starts = (0..COLD_START_RUNS)
@@ -69,7 +76,8 @@ pub fn image(image: &str, budgets: &Budgets, report: &mut Report) -> Result<(), 
     let shared = Shared::create()?;
     let measured =
         worker_container(image, &shared, budgets, report).and_then(|scanned| match scanned {
-            true => serve_container(image, &shared, budgets, report),
+            true => serve_container(image, &shared, budgets, report)
+                .and_then(|()| default_container(image, &shared, report)),
             false => Ok(()),
         });
     shared.remove();
@@ -378,6 +386,36 @@ fn worker_container(
     Ok(ok)
 }
 
+/// The image with no command: the server and the worker together.
+fn default_container(image: &str, shared: &Shared, report: &mut Report) -> Result<(), String> {
+    eprintln!("starting the image's default command...");
+    let port = free_port()?;
+    let publish = format!("127.0.0.1:{port}:8080");
+    let mut args = vec![
+        "--publish",
+        &publish,
+        "--user",
+        &shared.user,
+        "--volume",
+        &shared.data,
+    ];
+    args.extend(LIMITS);
+    args.extend(HARDENING);
+    args.push(image);
+    let c = Container::start(&args)?;
+    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let up = wait_for(Duration::from_secs(30), || {
+        http::status(addr, "/healthz", Duration::from_millis(200)) == Ok(200)
+            && docker_logs(&c.id).contains("\"worker: idle\"")
+    });
+    report.check(
+        "The default command runs the server and the worker",
+        up,
+        if up { "both" } else { "not both within 30 s" },
+    );
+    stop_cleanly(&c, "Both stop on SIGTERM", report)
+}
+
 /// Pages of each book of the throughput measure, and their size: wide
 /// enough for every width of copy. Books, not pages, are made one after
 /// another, so a book has many pages, as real ones do.
@@ -666,6 +704,30 @@ fn stop_cleanly(c: &Container, name: &str, report: &mut Report) -> Result<(), St
     Ok(())
 }
 
+/// Whether `/licenses` has Koma-1's licences and those of what is built in.
+fn licences(image: &str) -> Result<(), String> {
+    let id = docker::run(&["create", image])?;
+    let dir = std::env::temp_dir().join(format!("koma-licences-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let copied = docker::run(&["cp", &format!("{id}:/licenses"), &dir.to_string_lossy()]);
+    let _ = docker::run(&["rm", &id]);
+    copied?;
+    let found = [
+        ("LICENSE-MIT", "MIT License"),
+        ("LICENSE-APACHE", "Apache License"),
+        ("THIRD-PARTY-NOTICES.md", "Independent JPEG Group"),
+        ("THIRD-PARTY-LICENCES.txt", "Alliance for Open Media"),
+    ]
+    .iter()
+    .try_for_each(|(file, says)| match fs::read_to_string(dir.join(file)) {
+        Ok(text) if text.contains(says) => Ok(()),
+        Ok(_) => Err(format!("{file} does not say “{says}”")),
+        Err(e) => Err(format!("{file}: {e}")),
+    });
+    let _ = fs::remove_dir_all(&dir);
+    found
+}
+
 /// Copies `/koma` out of the image so its start-up can be timed without
 /// Docker's own overhead.
 fn extract_binary(image: &str) -> Result<PathBuf, String> {
@@ -679,13 +741,18 @@ fn extract_binary(image: &str) -> Result<PathBuf, String> {
     Ok(target)
 }
 
-/// Time from spawning `koma serve` to its first successful health check.
+/// Time from spawning `koma serve` to its first successful health check, on
+/// a new data folder: without one it can write to, koma is not healthy.
 fn cold_start(binary: &Path) -> Result<Duration, String> {
+    let data = std::env::temp_dir().join(format!("koma-cold-start-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&data);
+    fs::create_dir_all(&data).map_err(|e| e.to_string())?;
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, free_port()?));
     let start = Instant::now();
     let mut child = Command::new(binary)
         .arg("serve")
         .env("KOMA_LISTEN", addr.to_string())
+        .env("KOMA_DATA", &data)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -704,6 +771,7 @@ fn cold_start(binary: &Path) -> Result<Duration, String> {
     };
     let _ = child.kill();
     let _ = child.wait();
+    let _ = fs::remove_dir_all(&data);
     result
 }
 

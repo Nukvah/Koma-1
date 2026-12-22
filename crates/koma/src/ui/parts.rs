@@ -2,7 +2,7 @@
 //! empty and error states, and the note after a change. Buttons, pills,
 //! chips, bars and sheets are classes, written where they are used.
 
-use maud::{Markup, html};
+use maud::{Markup, PreEscaped, html};
 
 use super::icons::{Icon, icon};
 
@@ -55,6 +55,18 @@ pub fn state(s: State<'_>) -> Markup {
             h2 { (s.title) }
             p { (s.text) }
             div class="row" { (s.next) }
+        }
+    }
+}
+
+/// A warning above a page's content; `html` is HTML.
+pub fn warning(html: Option<&str>) -> Markup {
+    html! {
+        @if let Some(n) = html {
+            div class="note warn" role="status" {
+                (icon(Icon::TriangleAlert))
+                span class="grow" { (PreEscaped(n)) }
+            }
         }
     }
 }

@@ -7,7 +7,7 @@
 //! (assets/ui/library.js); without it the chunks are pages with a link to
 //! the next.
 
-use maud::{Markup, PreEscaped, html};
+use maud::{Markup, html};
 
 use super::assets;
 use super::icons::{Icon, icon};
@@ -1528,9 +1528,7 @@ pub fn shelf(s: &Shelf<'_>) -> String {
     }
     let main = html! {
         (library_pills(s))
-        @if let Some(n) = s.notice {
-            div class="note warn" role="status" { (icon(Icon::TriangleAlert)) span class="grow" { (PreEscaped(n)) } }
-        }
+        (super::parts::warning(s.notice))
         @if let Some(n) = s.note { (super::series::note(n)) }
         @if let Some(p) = s.head { (pile_head(p)) }
         @if let Some((first, rest)) = s.reading.split_first() {

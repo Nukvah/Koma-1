@@ -2391,6 +2391,7 @@ pub async fn jobs_page(
         .as_deref()
         .is_some_and(|q| q.split('&').any(|p| p == "copies"));
     let main = crate::ui::admin::jobs(&JobsPage {
+        notice: crate::serve::worker_notice(&state, &me),
         converter,
         retried,
         admin: me.is_admin(),

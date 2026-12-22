@@ -160,10 +160,16 @@ impl AppState {
                             .map_err(|e| Failure::Internal(format!("data folder: {e}")))?;
                     }
                     Accounts::open(&inner.accounts)
-                        .map_err(|e| Failure::Internal(format!("accounts.db: {e}")))?
+                        .map_err(|e| Failure::of(e, |e| format!("accounts.db: {e}")))?
                 }
             };
             let result = f(&conn);
+            if let Err(Failure::Internal(_)) = result
+                && let Err(e) = conn.check()
+                && crate::schema::mismatch(&e).is_some()
+            {
+                return Err(e.into());
+            }
             if let Ok(mut idle) = inner.accounts_idle.lock() {
                 idle.push(conn);
             }
@@ -189,6 +195,14 @@ impl AppState {
                 None => Catalog::open_read_only(&inner.db)?,
             };
             let result = f(&catalog);
+            // Upgraded (or put back) under this connection: not kept, and
+            // the answer says which.
+            if let Err(Failure::Internal(_)) = result
+                && let Err(e) = catalog.check()
+                && crate::schema::mismatch(&e).is_some()
+            {
+                return Err(e.into());
+            }
             if let Ok(mut idle) = inner.idle.lock() {
                 idle.push(catalog);
             }
@@ -203,6 +217,11 @@ impl AppState {
 pub enum Failure {
     NotFound,
     NotScanned,
+    /// A database of another version of Koma-1: one the worker is still to
+    /// upgrade, or one from a newer version.
+    Schema(crate::schema::Mismatch),
+    /// Too many passwords to check at once.
+    Busy,
     /// Signed in, but not allowed: why, for the refusal page.
     Forbidden(String),
     Internal(String),
@@ -210,7 +229,19 @@ pub enum Failure {
 
 impl From<catalog::Error> for Failure {
     fn from(e: catalog::Error) -> Self {
-        Failure::Internal(e.to_string())
+        Failure::of(e, |e| e.to_string())
+    }
+}
+
+impl Failure {
+    /// What `e` comes to; `says` words it for the log.
+    fn of(e: catalog::Error, says: impl FnOnce(&catalog::Error) -> String) -> Self {
+        match crate::schema::mismatch(&e) {
+            // Made a moment ago, and still empty.
+            Some(m) if m.have == 0 => Failure::NotScanned,
+            Some(m) => Failure::Schema(m),
+            None => Failure::Internal(says(&e)),
+        }
     }
 }
 
@@ -231,7 +262,37 @@ impl IntoResponse for Failure {
                 StatusCode::SERVICE_UNAVAILABLE,
                 Html(crate::ui::gate::problem(
                     "Not ready yet",
-                    "The library has not been scanned yet. Start koma worker, then try again.",
+                    "The library is being made ready: try again in a moment. If this stays, the worker is not running: start Koma-1 with koma run, or koma worker beside koma serve.",
+                    Icon::Clock,
+                    Tone::Retry,
+                )),
+            )
+                .into_response(),
+            Failure::Schema(m) => {
+                let (title, text) = if m.newer() {
+                    (
+                        "Koma-1 is older than its library",
+                        "A newer Koma-1 upgraded this library, and this older one cannot read it. Nothing has been changed. Start the newer version again, or restore the backup it made before the upgrade.",
+                    )
+                } else {
+                    (
+                        "Upgrading the library",
+                        "Koma-1 was updated and is upgrading its library, which is soon done. If this stays, the worker (koma worker) is not running, or its log says why it stopped.",
+                    )
+                };
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    [(CACHE_CONTROL, "no-store")],
+                    Html(crate::ui::gate::problem(title, text, Icon::Clock, Tone::Retry)),
+                )
+                    .into_response()
+            }
+            Failure::Busy => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                [(axum::http::header::RETRY_AFTER, "10")],
+                Html(crate::ui::gate::problem(
+                    "Too many sign-ins at once",
+                    "The server is checking as many passwords as it can. Wait a moment, then try again.",
                     Icon::Clock,
                     Tone::Retry,
                 )),
@@ -408,8 +469,27 @@ async fn not_found() -> Failure {
     Failure::NotFound
 }
 
-async fn healthz() -> impl IntoResponse {
-    ([(CACHE_CONTROL, "no-store")], "ok\n")
+/// `GET /healthz`: 200 if pages can be answered, else 503 and why. A new
+/// server with no catalogue yet is well: it answers the setup page.
+async fn healthz(State(state): State<AppState>) -> Response {
+    let checked = match state.accounts(|a| Ok(a.check()?)).await {
+        Ok(()) => state.query(|c| Ok(c.check()?)).await,
+        Err(e) => Err(e),
+    };
+    let (status, says) = match checked {
+        Ok(()) | Err(Failure::NotScanned) => (StatusCode::OK, "ok\n".to_owned()),
+        Err(Failure::Schema(m)) => (StatusCode::SERVICE_UNAVAILABLE, format!("{m}\n")),
+        Err(f) => {
+            if let Failure::Internal(e) = f {
+                log::error("serve: not healthy", &[("error", &e)]);
+            }
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "the databases cannot be read: see the server's log\n".to_owned(),
+            )
+        }
+    };
+    (status, [(CACHE_CONTROL, "no-store")], says).into_response()
 }
 
 /// `GET /`: the first library with something in it (the default library
@@ -420,7 +500,7 @@ async fn library(
     RawQuery(query): RawQuery,
 ) -> Result<Response, Failure> {
     let ask = ask_of(query.as_deref())?;
-    let notice = guest_notice(&state, &me).await?;
+    let notice = library_notice(&state, &me).await?;
     let reading = reading_of(&state, &me).await?;
     let note = done_note(&state, &me, query.as_deref()).await;
     let admin = me.is_admin();
@@ -484,6 +564,37 @@ async fn reading_of(
     ))
 }
 
+/// Leave to check or hash a password, once there is room for it.
+pub(crate) async fn password_turn() -> Result<crate::password::Turn, Failure> {
+    crate::password::turn().await.ok_or(Failure::Busy)
+}
+
+/// What to say while no worker runs: nothing added or changed is taken up.
+pub(crate) fn worker_notice(state: &AppState, me: &Viewer) -> Option<String> {
+    if crate::together::worker_runs(state.data()) {
+        return None;
+    }
+    let what = "The worker is not running: books added and changes made wait until it does.";
+    Some(if me.is_admin() {
+        format!(
+            "{what} Start Koma-1 with <code>koma run</code>, or <code>koma worker</code> beside \
+             <code>koma serve</code>; if it should be running, the server's log says why it stopped."
+        )
+    } else {
+        format!("{what} The admin can start it.")
+    })
+}
+
+/// What a library page says above its books: a guest's own notice first.
+async fn library_notice(state: &AppState, me: &Viewer) -> Result<Option<String>, Failure> {
+    let own = guest_notice(state, me).await?;
+    let guest = me.role == crate::accounts::Role::Guest;
+    Ok(own.or_else(|| {
+        // A guest adds and changes nothing.
+        (!guest).then(|| worker_notice(state, me)).flatten()
+    }))
+}
+
 /// For a guest whose private libraries went to the trash when it was made
 /// one: what it is told on `/` and `/account` (see [`crate::ui::settings::demotion_notice`]).
 pub(crate) async fn guest_notice(state: &AppState, me: &Viewer) -> Result<Option<String>, Failure> {
@@ -506,7 +617,7 @@ async fn named_library(
     RawQuery(query): RawQuery,
 ) -> Result<Response, Failure> {
     let ask = ask_of(query.as_deref())?;
-    let notice = guest_notice(&state, &me).await?;
+    let notice = library_notice(&state, &me).await?;
     let reading = reading_of(&state, &me).await?;
     let note = done_note(&state, &me, query.as_deref()).await;
     state
@@ -2114,10 +2225,13 @@ fn page_file(rest: &str) -> Option<(PageFile, &str)> {
 }
 
 /// `GET /p/<hash>.<ext>`: the page's bytes, from the archive in place or
-/// from the blob store, or one of its copies ([`PageFile`]). The URL names
-/// the content, so it is cached forever.
+/// from the blob store, or one of its copies ([`PageFile`]), for anyone who
+/// may read a book holding it. The URL names the content, so the browser
+/// keeps it for good; a shared cache, which could hand it to anyone, does
+/// not keep it.
 async fn page_bytes(
     State(state): State<AppState>,
+    Extension(me): Extension<Viewer>,
     UrlPath(file): UrlPath<String>,
     headers: HeaderMap,
 ) -> Result<Response, Failure> {
@@ -2140,6 +2254,9 @@ async fn page_bytes(
     let inner = Arc::clone(&state.inner);
     let bytes = state
         .query(move |c| {
+            if !c.page_seen(&hash, |series| me.sees(series))? {
+                return Err(Failure::NotFound);
+            }
             let copy = match want {
                 PageFile::Page => None,
                 PageFile::Copy(kind, width, version) => c
@@ -2180,7 +2297,7 @@ async fn page_bytes(
         (CONTENT_TYPE, HeaderValue::from_static(content_type)),
         (
             CACHE_CONTROL,
-            HeaderValue::from_static("public, max-age=31536000, immutable"),
+            HeaderValue::from_static("private, max-age=31536000, immutable"),
         ),
         (
             ETAG,
@@ -2357,7 +2474,13 @@ where
     .await
 }
 
-pub fn run(listen: SocketAddr, paths: &Paths, auth_config: auth::Config) -> ExitCode {
+/// `koma serve`, and `koma run`, which keeps `worker` beside it.
+pub fn run(
+    listen: SocketAddr,
+    paths: &Paths,
+    auth_config: auth::Config,
+    worker: Option<crate::together::Worker>,
+) -> ExitCode {
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -2371,6 +2494,10 @@ pub fn run(listen: SocketAddr, paths: &Paths, auth_config: auth::Config) -> Exit
     let state = AppState::with_auth(paths, auth_config);
     let result = runtime.block_on(async {
         let listener = TcpListener::bind(listen).await?;
+        // It goes on: the pages and /healthz say so too.
+        if let Err(e) = crate::schema::none_newer(&paths.data) {
+            log::error("serve: cannot answer pages", &[("error", &e.to_string())]);
+        }
         // No account yet: the code to make the admin, in the log from the start.
         if let Ok(0) = state.accounts(|a| Ok(a.count()?)).await {
             auth::setup_code(&state);
@@ -2383,7 +2510,22 @@ pub fn run(listen: SocketAddr, paths: &Paths, auth_config: auth::Config) -> Exit
                 ("data", &paths.data.to_string_lossy()),
             ],
         );
-        serve(listener, state, signal::shutdown()).await
+        let Some(worker) = worker else {
+            return serve(listener, state, signal::shutdown()).await;
+        };
+        let (over, serve_over) = tokio::sync::oneshot::channel::<()>();
+        let served = async {
+            let result = serve(listener, state, signal::shutdown()).await;
+            drop(over);
+            result
+        };
+        let stop = async {
+            tokio::select! {
+                () = signal::shutdown() => {}
+                _ = serve_over => {}
+            }
+        };
+        tokio::join!(served, worker.keep(stop)).0
     });
     match result {
         Ok(()) => {

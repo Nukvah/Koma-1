@@ -34,6 +34,8 @@ pub struct LibraryRow {
 
 /// What `/libraries` shows.
 pub struct LibrariesPage<'a> {
+    /// No worker runs: what that means.
+    pub notice: Option<String>,
     pub me_id: i64,
     pub admin: bool,
     /// Whether the viewer may make libraries (a user or the admin).
@@ -91,6 +93,7 @@ pub fn libraries(p: &LibrariesPage<'_>) -> Markup {
                 button class="btn primary" type="button" popovertarget="new-library" { (icon(Icon::Plus)) "New library" }
             }
         }))
+        (super::parts::warning(p.notice.as_deref()))
         (notes(p.done, p.error))
         @for r in p.rows.iter().filter(|r| r.queued) {
             div class="note info" role="status" {
@@ -522,6 +525,8 @@ impl Who {
 
 /// What `/jobs` shows.
 pub struct JobsPage<'a> {
+    /// No worker runs: what that means.
+    pub notice: Option<String>,
     pub admin: bool,
     pub now_running: &'a [JobRow<'a>],
     pub journal: &'a [JobRow<'a>],
@@ -650,6 +655,7 @@ pub fn jobs(p: &JobsPage<'_>) -> Markup {
     html! {
         (head(Here::Jobs, html! { "Long changes run here and go on after a restart. Every change is journaled, so it can be undone while its files are as it left them." },
             html! { span class="st-live" data-live hidden { span class="dot" {} "Live" } }))
+        (super::parts::warning(p.notice.as_deref()))
         @if let Some(d) = &p.done { (d) }
         section class="st-card" data-jobs {
             h2 { "Now" }
