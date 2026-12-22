@@ -41,6 +41,7 @@ ManifestDPIAware true
 BrandingText "Koma-1 ${VERSION}"
 VIProductVersion "${NUMBER}.0"
 VIAddVersionKey ProductName "Koma-1"
+VIAddVersionKey CompanyName "Koma-1"
 VIAddVersionKey FileDescription "Koma-1 installer"
 VIAddVersionKey ProductVersion "${VERSION}"
 VIAddVersionKey FileVersion "${VERSION}"
@@ -128,9 +129,6 @@ Function .onInit
   ${EndIf}
   SetRegView 64
   SetShellVarContext all
-  InitPluginsDir
-  ; It checks the folder before anything is installed.
-  File "/oname=$PLUGINSDIR\koma.exe" "${BIN}/koma.exe"
 
   StrCpy $Upgrade 0
   ReadRegStr $0 HKLM "${UNINSTALL}" "UninstallString"
@@ -183,6 +181,10 @@ Function CheckData
   ${If} $0 == "\"
     StrCpy $Data $Data -1
   ${EndIf}
+  ; Unpacked only now that a folder is chosen: an installer that puts a program
+  ; in the temporary folder as soon as it opens is what virus scanners distrust.
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\koma.exe" "${BIN}/koma.exe"
   nsExec::ExecToStack '"$PLUGINSDIR\koma.exe" check-folder "$Data"'
   Pop $0
   Pop $1

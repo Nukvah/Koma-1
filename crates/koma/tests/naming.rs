@@ -398,9 +398,20 @@ async fn fix_ups_and_the_cosplay_tidy() {
     .await
     .unwrap();
     // The worker's tidy (after each scan, and after changes): the two
-    // named sets, and the beach set once named.
-    let mut c = Catalog::open(&paths.data.join("koma.db")).unwrap();
-    koma::organise::tidy(&paths.library, &paths.data, &mut c);
+    // named sets, and the beach set once named. Waited for, as a second tidy
+    // beside the worker's own would get in its way.
+    tokio::task::spawn_blocking(move || {
+        for _ in 0..1000 {
+            let jobs = request(addr, "GET", "/jobs", "").body;
+            if jobs.matches("action=\"/jobs/-").count() == 2 {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("the worker did not tidy both times");
+    })
+    .await
+    .unwrap();
     assert!(taken(
         &data,
         "cosplay/Mirelle/Starfall Bunny/[Lumen Studio] Mirelle - Starfall Bunny - Bonus.zip"
@@ -413,7 +424,6 @@ async fn fix_ups_and_the_cosplay_tidy() {
         &data,
         "cosplay/Solene/Summer Beach/Solene - Summer Beach.zip"
     ));
-    drop(c);
 
     // The tidy is on /jobs, and undone it is not done again.
     tokio::task::spawn_blocking(move || {

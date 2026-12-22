@@ -1,6 +1,6 @@
 [package]
 name = "koma-tray"
-version = "1.0.0"
+version = "1.0.1"
 description = "Koma-1's icon by the clock on Windows: opens it in the browser, starts and stops it"
 edition.workspace = true
 rust-version.workspace = true

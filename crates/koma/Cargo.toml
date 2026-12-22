@@ -1,6 +1,6 @@
 [package]
 name = "koma"
-version = "1.0.0"
+version = "1.0.1"
 description = "Koma-1: a self-hosted manga server in one binary (serve, worker, scrub)"
 edition.workspace = true
 rust-version.workspace = true
@@ -78,6 +78,10 @@ zune-jpegxl = { version = "0.5.3", default-features = false, features = ["std"] 
 zune-core = "0.5"
 koma-fixtures = { path = "../koma-fixtures" }
 tokio = { version = "1.54", features = ["sync"] }
+
+# Its icon and version on Windows, compiled with windres.
+[build-dependencies]
+winresource = { version = "0.1", default-features = false }
 
 [lints]
 workspace = true

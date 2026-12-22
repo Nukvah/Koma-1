@@ -53,6 +53,17 @@ installs it on Windows. It ends with a draft release on GitHub, the installer
 and its SHA-256 attached, with the signed text below, for someone to read over
 and publish: from then on, installed Koma-1s find it.
 
+### When a virus scanner flags the installer
+
+The installer has no Windows code signature, and it is new to every scanner
+each time, so one that guesses may call it a trojan (names that end in `!ml`
+or `ml.score` are guesses). First make sure that it is the file the release
+workflow built: its SHA-256 is in `koma-update.txt`, signed. Then report it to
+the scanner's maker: [Microsoft](https://www.microsoft.com/en-us/wdsi/filesubmission)
+first, as Defender is on every Windows computer, and the others through
+[VirusTotal's list](https://docs.virustotal.com/docs/false-positive-contacts).
+A report clears that one file, not the next release's.
+
 ### The update key
 
 A server looks once a day for `koma-update.txt` in the last release

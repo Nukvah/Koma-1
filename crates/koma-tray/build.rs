@@ -24,6 +24,7 @@ fn main() -> std::io::Result<()> {
     winresource::WindowsResource::new()
         .set_icon(ICON)
         .set("ProductName", "Koma-1")
+        .set("CompanyName", "Koma-1")
         .set("FileDescription", "Koma-1")
         .set("LegalCopyright", "Koma-1 contributors")
         .set_manifest(MANIFEST)
