@@ -120,7 +120,7 @@ where
         },
         Ok(Command::FreePort) => {
             let any = std::net::Ipv4Addr::UNSPECIFIED;
-            match (8080..8180).find(|p| std::net::TcpListener::bind((any, *p)).is_ok()) {
+            match (9001..9101).find(|p| std::net::TcpListener::bind((any, *p)).is_ok()) {
                 Some(port) => {
                     print!("{port}");
                     ExitCode::SUCCESS
@@ -561,7 +561,7 @@ fn account_link(data: &std::path::Path, name: &str) -> ExitCode {
     match made {
         Ok((account, token)) => {
             println!(
-                "A sign-in link for {} ({}), good once, for 24 hours. Open it on your server:\n\n  /join/{}\n\nfor example http://localhost:8080/join/{}",
+                "A sign-in link for {} ({}), good once, for 24 hours. Open it on your server:\n\n  /join/{}\n\nfor example http://localhost:9001/join/{}",
                 account.name,
                 account.role.as_str(),
                 b64::encode(&token),

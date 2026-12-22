@@ -93,7 +93,7 @@ fn setting(name: &str) -> Option<String> {
 }
 
 fn port() -> u16 {
-    setting("Port").and_then(|p| p.parse().ok()).unwrap_or(8080)
+    setting("Port").and_then(|p| p.parse().ok()).unwrap_or(9001)
 }
 
 fn data() -> Option<PathBuf> {

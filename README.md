@@ -36,11 +36,11 @@ does not know the publisher: choose **More info**, then **Run anyway**.
 
 ```sh
 docker run -d --name koma --restart unless-stopped --read-only --cap-drop ALL \
-    -v koma-data:/data -p 8080:8080 ghcr.io/nukvah/koma-1
+    -v koma-data:/data -p 9001:9001 ghcr.io/nukvah/koma-1
 docker logs koma    # shows the setup code
 ```
 
-Open <http://localhost:8080>, enter the setup code, and make your account and
+Open <http://localhost:9001>, enter the setup code, and make your account and
 your first library. [Install](https://nukvah.github.io/koma1/docs/install/) has a
 Compose file, which runs the server and its worker as two containers instead.
 

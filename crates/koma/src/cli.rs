@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
-pub const DEFAULT_LISTEN: &str = "0.0.0.0:8080";
+pub const DEFAULT_LISTEN: &str = "0.0.0.0:9001";
 pub const DEFAULT_DATA: &str = "/data";
 
 pub const USAGE: &str = "\
@@ -40,7 +40,7 @@ Commands:
   check-folder <folder>
                Say whether a new Koma-1 can keep its data in a folder (what
                the Windows installer asks): exit 0, or 1 and why not
-  free-port    Print a port nothing listens on, 8080 or the next (the same)
+  free-port    Print a port nothing listens on, 9001 or the next (the same)
   address      Print this computer's address on its network (the same)
   service      As run, for Windows to start as a service: it logs to
                <data>/logs/koma.log
@@ -48,7 +48,7 @@ Commands:
 
 Options:
   --listen <addr>   Address to listen on (run, serve) or probe (healthcheck).
-                    Default: $KOMA_LISTEN, else 0.0.0.0:8080
+                    Default: $KOMA_LISTEN, else 0.0.0.0:9001
   --data <dir>      The catalogue, blobs and the library, <dir>/library (serve
                     reads; worker, scan, scrub and restore write).
                     Default: $KOMA_DATA, else /data
@@ -626,7 +626,7 @@ mod tests {
         assert!(p(&["dance"], None).is_err());
         assert!(p(&["worker", "--fast"], None).is_err());
         assert!(p(&["serve", "--listen"], None).is_err());
-        assert!(p(&["serve", "--listen", "8080"], None).is_err());
+        assert!(p(&["serve", "--listen", "9001"], None).is_err());
         assert!(p(&["serve"], Some("nope")).is_err());
     }
 }

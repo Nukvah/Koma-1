@@ -237,7 +237,7 @@ Section "Koma-1"
     Pop $0
     Pop $Port
     ${If} $0 != 0
-      StrCpy $Port 8080
+      StrCpy $Port 9001
     ${EndIf}
 
     CreateDirectory "$Data"

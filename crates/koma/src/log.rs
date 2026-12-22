@@ -75,7 +75,7 @@ pub fn error(msg: &str, fields: &[(&str, &str)]) {
     say("error", msg, fields);
 }
 
-/// Formats one log line, e.g. `{"level":"info","msg":"listening","addr":"[::]:8080"}`.
+/// Formats one log line, e.g. `{"level":"info","msg":"listening","addr":"[::]:9001"}`.
 pub fn line(level: &str, msg: &str, fields: &[(&str, &str)]) -> String {
     let mut out = String::with_capacity(64);
     out.push('{');

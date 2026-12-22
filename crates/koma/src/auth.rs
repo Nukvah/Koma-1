@@ -489,7 +489,7 @@ pub fn device(agent: &str) -> String {
 }
 
 /// The site's address as the browser asked for it, for links shown to be
-/// copied: `http://koma.local:8080`.
+/// copied: `http://koma.local:9001`.
 pub fn site(headers: &HeaderMap) -> String {
     let host = header(headers, "host").unwrap_or("localhost");
     let scheme = if https(headers) { "https" } else { "http" };
@@ -1080,9 +1080,9 @@ mod tests {
     #[test]
     fn origins() {
         let mut h = HeaderMap::new();
-        h.insert("host", HeaderValue::from_static("koma.local:8080"));
+        h.insert("host", HeaderValue::from_static("koma.local:9001"));
         assert!(same_origin(&h), "no Origin: an old browser or a script");
-        h.insert("origin", HeaderValue::from_static("http://koma.local:8080"));
+        h.insert("origin", HeaderValue::from_static("http://koma.local:9001"));
         assert!(same_origin(&h));
         h.insert("origin", HeaderValue::from_static("https://evil.example"));
         assert!(!same_origin(&h));

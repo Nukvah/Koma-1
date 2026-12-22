@@ -126,7 +126,7 @@ left out. Any text too faint fails the budgets, named with its theme, page,
 element and colours.
 
 To run either locally against any server: `NODE_PATH=<where playwright is>
-node xtask/speed/speed.cjs http://127.0.0.1:8080 Remote-User <account>` (or
+node xtask/speed/speed.cjs http://127.0.0.1:9001 Remote-User <account>` (or
 `contrast.cjs`), with `--trust-header Remote-User` and the library from
 `cargo xtask fixtures <dir> --speed` scanned.
 
