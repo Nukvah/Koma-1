@@ -12,6 +12,8 @@ own machine, and you read in the browser on a desktop, a tablet or a phone.
 <a href="https://nukvah.github.io/koma1/demo/"><img src="docs/img/demo.svg" alt="Try the demo" height="44"></a>
 <a href="https://nukvah.github.io/koma1/"><img src="docs/img/website.svg" alt="Visit the website" height="44"></a>
 
+[![Listed on Rustyard](https://rustyard.store/badge.svg)](https://rustyard.store/apps/koma-1/)
+
 ## What it does
 
 - **Reads** CBZ, ZIP, CB7, CBR, PDF, EPUB and folders of images.
