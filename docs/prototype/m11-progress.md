@@ -36,6 +36,8 @@ binary stays one static file with nothing new to install:
 HEIC has no pure-Rust decoder: `libheif` with `libde265` is C under
 LGPL-3.0, which a static binary can only use if it ships its object files for
 relinking. The owner decided against it for now: HEIC pages are not read.
+(Since then they are, through heic-tracer, which is pure Rust:
+[development.md](../development.md#page-copies).)
 
 ## How wave 1 works
 
@@ -111,7 +113,8 @@ M11's exit is met.
 ## Decisions already taken
 
 - **No HEIC for now** (M11): no pure-Rust decoder exists, and the C one
-  would bring LGPL relinking duties to the static binary.
+  would bring LGPL relinking duties to the static binary. (Lifted: heic-tracer
+  is pure Rust, under MIT or Apache-2.0.)
 - **Extracted once, the file kept** (M9): a CBR's or a PDF's pages are put in
   the blob store at ingest, so serving them is as fast as a CBZ's; the file
   itself stays the book's original.

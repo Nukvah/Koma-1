@@ -251,7 +251,8 @@ pub fn preview_part(
 /// decoding and checking it, as page copies count it, and for AVIF the
 /// encoder ([`AVIF_BYTES_PER_PIXEL`]).
 fn page_cost(preset: Preset, pixels: Option<u64>, limits: &Limits) -> u64 {
-    let page = variants::page_cost(pixels, limits);
+    // Whatever its format: what the encoder is given below leaves room.
+    let page = variants::page_cost(pixels, "", limits);
     match preset {
         Preset::Default => page.saturating_add(
             pixels

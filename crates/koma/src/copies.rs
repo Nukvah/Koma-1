@@ -182,7 +182,7 @@ impl Screen {
 }
 
 /// Formats every browser Koma-1 serves shows as they are. Others (JPEG XL,
-/// BMP) are read through their copies.
+/// HEIC, BMP) are read through their copies.
 pub fn shown_by_browsers(format: &str) -> bool {
     matches!(format, "jpg" | "png" | "webp" | "gif" | "avif")
 }
@@ -800,7 +800,7 @@ pub fn run_job(
                     break;
                 };
                 let cost = match catalog.page_pixels(&task.hash) {
-                    Ok(p) => variants::page_cost(p, &limits),
+                    Ok(p) => variants::page_cost(p, &task.place.format, &limits),
                     Err(e) => {
                         failed = Some(e.into());
                         break;

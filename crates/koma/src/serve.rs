@@ -2461,6 +2461,7 @@ fn content_type(ext: &str) -> Option<&'static str> {
         "avif" => "image/avif",
         "bmp" => "image/bmp",
         "jxl" => "image/jxl",
+        "heic" => "image/heic",
         _ => return None,
     })
 }

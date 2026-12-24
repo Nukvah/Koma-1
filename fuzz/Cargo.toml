@@ -101,6 +101,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "heic"
+path = "fuzz_targets/heic.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "epub_picture"
 path = "fuzz_targets/epub_picture.rs"
 test = false

@@ -1,4 +1,4 @@
-//! Page sizes from image headers: JPEG (EXIF), PNG, GIF, WebP, BMP, AVIF, JXL.
+//! Page sizes from image headers: JPEG (EXIF), PNG, GIF, WebP, BMP, AVIF, HEIC, JXL.
 #![no_main]
 
 use koma::archive::size::read_size;

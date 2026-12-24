@@ -1665,13 +1665,18 @@ fn inflate_to_blob(
     Ok(hash)
 }
 
-/// The page's file extension, lower case; `jpeg` becomes `jpg`.
+/// The page's file extension, lower case; `jpeg` becomes `jpg`, and `heif`
+/// and `hif` (some cameras') become `heic`.
 fn format_of(name: &str) -> String {
     let ext = name
         .rsplit_once('.')
         .map_or("", |(_, e)| e)
         .to_ascii_lowercase();
-    if ext == "jpeg" { "jpg".into() } else { ext }
+    match ext.as_str() {
+        "jpeg" => "jpg".into(),
+        "heif" | "hif" => "heic".into(),
+        _ => ext,
+    }
 }
 
 /// Hashes everything written while writing it on.

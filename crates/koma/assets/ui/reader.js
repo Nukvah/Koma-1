@@ -93,7 +93,7 @@ let avif = false;
   probe.onload = () => { avif = probe.width === 1; };
   probe.src = 'data:image/avif;base64,AAAAHGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZgAAAOltZXRhAAAAAAAAACFoZGxyAAAAAAAAAABwaWN0AAAAAAAAAAAAAAAAAAAAAA5waXRtAAAAAAABAAAAHmlsb2MAAAAARAAAAQABAAAAAQAAAQ0AAAAYAAAAKGlpbmYAAAAAAAEAAAAaaW5mZQIAAAAAAQAAYXYwMUNvbG9yAAAAAGhpcHJwAAAASWlwY28AAAAUaXNwZQAAAAAAAAABAAAAAQAAAA5waXhpAAAAAAEKAAAADGF2MUOBAFwAAAAAE2NvbHJuY2x4AAIAAgAGgAAAABdpcG1hAAAAAAAAAAEAAQQBAoMEAAAAIG1kYXQSAAoHGAAGuBAQNTILGUYhiaZoJJA/q6A=';
 }
-// A page browsers cannot show (JPEG XL, BMP): its copy stands in for it.
+// A page browsers cannot show (JPEG XL, HEIC, BMP): its copy stands in for it.
 const itself = p => ['jpg', 'png', 'webp', 'gif', 'avif'].includes(p.f) || !p.s;
 const srcset = p => {
   if (p.v) return '';

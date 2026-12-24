@@ -13,7 +13,7 @@
 //! - [`speed`]: that library with what the browser speed run also needs (a
 //!   collection, a longer book, an EPUB, a cosplay set);
 //! - [`seeds`]: first inputs for the fuzz targets of the newer parsers (RAR,
-//!   PDF, JPEG XL, EPUB pages, the sandbox's frames).
+//!   PDF, JPEG XL, HEIC, EPUB pages, the sandbox's frames).
 //!
 //! Every title and name here is invented.
 

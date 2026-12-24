@@ -41,7 +41,7 @@ what the fluid pages already do.
   placeholder tile.
 - Hostile formats and integrity (M11, done: [prototype/m11-progress.md](prototype/m11-progress.md)): CBR, PDF (pages extracted once,
   the file kept as the original) and fixed-layout EPUB in a sandbox; JPEG XL
-  (HEIC not for now); `koma scrub`.
+  (HEIC since, through heic-tracer); `koma scrub`.
 - Sync and offline (M12): a change feed, the download API, OPDS, offline
   chapters.
 - Ship 1.0 (M13): metrics and alerts, load and chaos tests, browser tests,

@@ -160,7 +160,7 @@ impl PageImage {
     }
 
     /// Whether a browser may load the page itself: always, but for a page
-    /// browsers cannot show (JPEG XL) with a copy, which stands in for it.
+    /// browsers cannot show (JPEG XL, HEIC) with a copy, which stands in for it.
     fn shows_itself(&self) -> bool {
         copies::shown_by_browsers(&self.format) || self.screen.is_none()
     }

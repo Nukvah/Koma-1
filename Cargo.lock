@@ -971,6 +971,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
+name = "heic-tracer"
+version = "0.1.0"
+source = "git+https://github.com/Xzpy909/heic-tracer?rev=fc7fef4412e5c31556b816839caf7171c36d86e9#fc7fef4412e5c31556b816839caf7171c36d86e9"
+
+[[package]]
 name = "hmac"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1385,6 +1390,7 @@ dependencies = [
  "flate2",
  "getrandom 0.4.3",
  "hayro",
+ "heic-tracer",
  "http-body",
  "image",
  "jpeg-encoder",
