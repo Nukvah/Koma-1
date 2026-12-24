@@ -11,8 +11,8 @@
 //!
 //! Pages are hostile input: the size is checked against [`Limits`] before
 //! the pixels are decoded, and the decoder's allocations are capped too.
-//! JPEG, PNG, WebP, GIF (first frame), BMP, AVIF (through rav1d,
-//! [`decode_avif`]) and JPEG XL (through jxl-oxide) pages are decoded.
+//! JPEG, PNG, GIF (first frame), BMP, WebP (through webp-tracer,
+//! [`decode_webp`]), AVIF (through rav1d, [`decode_avif`]) and JPEG XL (through jxl-oxide) pages are decoded.
 //!
 //! (The module is named for the page variants it made before schema 27:
 //! JPEG, WebP and AVIF copies at three widths, replaced by crate::copies.)
@@ -23,7 +23,9 @@ use std::io::{self, Cursor};
 use std::path::{Component, Path};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
+use image::metadata::Orientation;
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbImage, RgbaImage};
+use webp_tracer::ColorType;
 
 use crate::blobs::BlobStore;
 use crate::catalog::PageLocation;
@@ -97,8 +99,9 @@ pub struct Pixels {
 /// transparency onto white and turning neutral-gray pages into 8-bit gray.
 pub fn decode(bytes: &[u8], limits: &Limits) -> Result<Pixels, Error> {
     let format = match image::guess_format(bytes) {
-        Ok(f @ (ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::WebP)) => f,
+        Ok(f @ (ImageFormat::Jpeg | ImageFormat::Png)) => f,
         Ok(f @ (ImageFormat::Gif | ImageFormat::Bmp)) => f,
+        Ok(ImageFormat::WebP) => return decode_webp(bytes, limits).map(flatten),
         Ok(ImageFormat::Avif) => return decode_avif(bytes, limits),
         Ok(_) | Err(_) => {
             // JPEG XL has no magic number `image` knows.
@@ -128,6 +131,51 @@ pub fn decode(bytes: &[u8], limits: &Limits) -> Result<Pixels, Error> {
     let mut image = DynamicImage::from_decoder(decoder).map_err(decode_error)?;
     image.apply_orientation(orientation);
     Ok(flatten(image))
+}
+
+/// What webp-tracer takes to decode a page, per pixel: its working pixels
+/// and those it returns, four bytes each.
+const WEBP_DECODER_BYTES: u64 = 8;
+
+/// A WebP page's picture, through webp-tracer, its EXIF orientation applied;
+/// an animation's first frame. Its size is read from the header first, so
+/// that a page over [`Limits`] is refused before anything is decoded; a
+/// panic is the page's error, as for [`decode_avif`].
+pub(crate) fn decode_webp(bytes: &[u8], limits: &Limits) -> Result<DynamicImage, Error> {
+    let error = |e: webp_tracer::DecodeError| Error::Decode(e.to_string());
+    std::panic::catch_unwind(|| {
+        let info = webp_tracer::read_info(bytes).map_err(error)?;
+        let pixels = u64::from(info.width) * u64::from(info.height);
+        if pixels > limits.max_pixels {
+            return Err(Error::Limit("too many pixels"));
+        }
+        if pixels * WEBP_DECODER_BYTES > limits.max_alloc {
+            return Err(Error::Limit("decoder memory"));
+        }
+        let (alpha, data) = if info.is_animated {
+            let animation = webp_tracer::Animation::open(bytes).map_err(error)?;
+            let first = animation.frames().next();
+            let first = first.ok_or_else(|| Error::Decode("no frames".into()))?;
+            (true, first.map_err(error)?.pixels)
+        } else {
+            let page = webp_tracer::decode(bytes).map_err(error)?;
+            (page.color_type == ColorType::Rgba8, page.pixels)
+        };
+        let (w, h) = (info.width, info.height);
+        let mut image = if alpha {
+            RgbaImage::from_raw(w, h, data).map(DynamicImage::ImageRgba8)
+        } else {
+            RgbImage::from_raw(w, h, data).map(DynamicImage::ImageRgb8)
+        }
+        .ok_or_else(|| Error::Decode("WebP pixels do not fit its size".into()))?;
+        // Metadata cut off after the picture leaves the page as stored.
+        let exif = webp_tracer::read_metadata(bytes).ok().and_then(|m| m.exif);
+        if let Some(turn) = exif.and_then(|e| Orientation::from_exif_chunk(&e)) {
+            image.apply_orientation(turn);
+        }
+        Ok(image)
+    })
+    .unwrap_or_else(|_| Err(Error::Decode("the WebP decoder failed".into())))
 }
 
 /// An AVIF page's pixels, through rav1d. Its size is read from the AV1
@@ -173,7 +221,7 @@ pub fn is_jxl(bytes: &[u8]) -> bool {
 /// [`Limits::max_alloc`], a panic the page's error. Its first frame,
 /// oriented, in the colour space its header asks for.
 fn decode_jxl(bytes: &[u8], limits: &Limits) -> Result<Pixels, Error> {
-    use image::{GrayAlphaImage, GrayImage, RgbImage, RgbaImage};
+    use image::{GrayAlphaImage, GrayImage};
     let decoded = std::panic::catch_unwind(|| -> Result<DynamicImage, Error> {
         let tracker = jxl_oxide::AllocTracker::with_limit(
             usize::try_from(limits.max_alloc).unwrap_or(usize::MAX),
@@ -415,6 +463,7 @@ pub(crate) fn read_page(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use webp_tracer::Effort;
 
     /// A JPEG `w` x `h` of `pixel(x, y)` RGB, with an EXIF orientation if given.
     fn jpeg(
@@ -555,6 +604,76 @@ mod tests {
         // The stored left half (black) is now the top.
         assert!(p.data[(100 * 1000 + 500) as usize] < 50);
         assert!(p.data[(1400 * 1000 + 500) as usize] > 200);
+    }
+
+    /// `w` x `h` RGB pixels, black on the left half and red on the right.
+    fn halves(w: u32, h: u32) -> Vec<u8> {
+        let half = |x| if x < w / 2 { [0, 0, 0] } else { [200, 0, 0] };
+        (0..h).flat_map(|_| (0..w).flat_map(half)).collect()
+    }
+
+    fn webp(w: u32, h: u32) -> Vec<u8> {
+        webp_tracer::encode(&halves(w, h), w, h, ColorType::Rgb8, Effort::Fast).unwrap()
+    }
+
+    #[test]
+    fn a_webp_page_decodes_and_its_orientation_is_applied() {
+        let page = webp(60, 40);
+        let p = decode(&page, &Limits::default()).unwrap();
+        assert_eq!((p.width, p.height, p.gray), (60, 40, false));
+        assert_eq!(p.data, halves(60, 40));
+
+        // Big-endian TIFF, one entry: orientation 6, a quarter clockwise.
+        let exif = b"MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
+        let turned = webp_tracer::Metadata {
+            exif: Some(exif.to_vec()),
+            ..Default::default()
+        };
+        let turned = webp_tracer::write_metadata(&page, &turned).unwrap();
+        let p = decode(&turned, &Limits::default()).unwrap();
+        assert_eq!((p.width, p.height), (40, 60));
+        // The stored left half (black) is now the top.
+        assert_eq!(p.data[..3], [0, 0, 0]);
+        assert_eq!(p.data[p.data.len() - 3..], [200, 0, 0]);
+    }
+
+    #[test]
+    fn an_animated_webp_page_is_its_first_frame() {
+        use webp_tracer::{AnimationEncoder, Compression};
+        let mut e = AnimationEncoder::new(8, 6, 0).unwrap();
+        for frame in [[0, 160, 0, 255], [0, 0, 160, 255]] {
+            e.add_frame(
+                &frame.repeat(8 * 6),
+                100,
+                Compression::Lossless,
+                Effort::Fast,
+            )
+            .unwrap();
+        }
+        let p = decode(&e.finish().unwrap(), &Limits::default()).unwrap();
+        assert_eq!((p.width, p.height), (8, 6));
+        assert_eq!(p.data, [0, 160, 0].repeat(8 * 6));
+    }
+
+    #[test]
+    fn a_webp_page_over_the_limits_or_damaged_is_refused() {
+        let page = webp(60, 40);
+        let limits = |max_pixels, max_alloc| Limits {
+            max_pixels,
+            max_alloc,
+        };
+        let refused = |page: &[u8], l: Limits| decode(page, &l).map(|_| ()).unwrap_err();
+        assert!(decode(&page, &limits(2400, 2400 * 8)).is_ok());
+        assert_eq!(
+            refused(&page, limits(2399, u64::MAX)),
+            Error::Limit("too many pixels")
+        );
+        assert_eq!(
+            refused(&page, limits(2400, 2400 * 8 - 1)),
+            Error::Limit("decoder memory")
+        );
+        let cut = refused(&page[..page.len() - 8], Limits::default());
+        assert!(matches!(cut, Error::Decode(_)), "{cut:?}");
     }
 
     #[test]

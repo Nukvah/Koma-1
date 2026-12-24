@@ -7,9 +7,9 @@
 //! sandbox's child (`koma::sandbox`), and why it runs on one thread here:
 //! the child may not start any.
 //!
-//! With koma-avif and koma-webp, the only crates of the workspace that use
-//! `unsafe`: the calls into rav1d. Every picture and buffer it hands out is
-//! released by a guard, whatever happens; the planes are copied out before.
+//! One of the workspace's few crates that use `unsafe`, for the calls into
+//! rav1d. Every picture and buffer it hands out is released by a
+//! guard, whatever happens; the planes are copied out before.
 
 use std::fmt;
 use std::mem::MaybeUninit;
