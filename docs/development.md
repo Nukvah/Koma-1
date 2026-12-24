@@ -493,10 +493,11 @@ cannot be shown (`koma::copies`; the plan and the measurements are in
   `storage.rs`, catalogue schemas 25 and 31) in
   [Estimates and storage as built](prototype/m9-progress.md#estimates-and-storage-as-built).
 - The Lossless preset's WebP is made with `webp-tracer`, a pure-Rust crate
-  taken from its repository at a pinned commit. It takes about 70 to 80
-  bytes a pixel (a 3.8 MP page: about 300 MB; libwebp took about 30), and
-  the converter counts 80 when it runs pages side by side. The memory
-  warning above is for Default only.
+  taken from its repository at a pinned commit. It takes 13 to 17
+  bytes a pixel from 1 MP up (a 3.8 MP page: about 50 MB), and the
+  converter counts 20 when it runs pages side by side; a smaller page can
+  take up to about 3 MB more than that. The memory warning above is for
+  Default only.
 - Animated pages (a GIF of more than one frame, an animated WebP, an APNG;
   `motion.rs`, catalogue schema 32, `page_motion` by page content) are left
   as they are by the converter, whose still AVIF would keep only their

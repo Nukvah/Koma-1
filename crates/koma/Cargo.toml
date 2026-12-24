@@ -33,7 +33,7 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg", "pn
 koma-jpegli = { path = "../koma-jpegli" }
 # WebP: pages read, and the converter's lossless ones made. Pure Rust, no
 # `unsafe`, not on crates.io: pinned to a commit (deny.toml allows its source).
-webp-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/webp-tracer", rev = "ae275094aa4b63eefd0cbb92506577ce4f9f024a" }
+webp-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/webp-tracer", rev = "87c4f08bbc173b9a86f17e03ae599528ade3f96b" }
 # AVIF through libaom (the converter's Default preset), in koma-avif.
 koma-avif = { path = "../koma-avif" }
 # Video thumbnails: one AV1 frame, through rav1d on one thread (in the
