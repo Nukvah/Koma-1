@@ -1,28 +1,27 @@
 # Third-party notices
 
 This software is based in part on the work of the Independent JPEG Group
-(through jpegli, built with libjpeg's headers).
-It includes jpegli (from libjxl), Copyright (c) the JPEG XL Project Authors,
-and Highway, Copyright (c) the Highway Project Authors, both under the BSD
-3-Clause licence, for JPEG; libwebp, Copyright (c) 2010, Google Inc., under the BSD
-3-Clause licence; and libavif, Copyright (c) 2019 its authors, and libaom,
-Copyright (c) 2016, Alliance for Open Media, both under the BSD 2-Clause
-licence (libaom also under the Alliance for Open Media Patent License 1.0),
-for AVIF. AVIF pages are read with rav1d, Copyright (c) 2018-2024,
-VideoLAN, the dav1d authors and the Internet Security Research Group, under
-the BSD 2-Clause licence, and avif-decode, Copyright (c) 2021 its authors,
-under the BSD 3-Clause licence; avif-parse, which reads their boxes, is under
-the Mozilla Public License 2.0, its source unmodified on crates.io. Video
-thumbnails are decoded with rav1d (AV1) and with threers' H.264 and HEVC
-decoders, from threers-codec 0.1.2, under the MIT licence, vendored in
-`crates/koma-h26x` with their notice. PDF pages
-are drawn with hayro, which includes the standard PDF fonts from PDFium,
-Copyright 2014 PDFium Authors (original code Copyright 2014 Foxit Software
-Inc.), and Adobe's CMap resources, Copyright 1990-2023 Adobe, both under the
-BSD 3-Clause licence. Every
-other dependency is under the MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause,
-Zlib, Unicode-3.0 or CC0-1.0 licence; `cargo deny check` lists them. SQLite is
-in the public domain.
+(through jpegli, built with libjpeg's headers). It includes jpegli (from
+libjxl), Copyright (c) the JPEG XL Project Authors, and Highway, Copyright (c)
+the Highway Project Authors, both under the BSD 3-Clause licence, for JPEG; and
+libavif, Copyright (c) 2019 its authors, and libaom, Copyright (c) 2016,
+Alliance for Open Media, both under the BSD 2-Clause licence (libaom also under
+the Alliance for Open Media Patent License 1.0), for AVIF. WebP is read and made
+with webp-tracer, under the MIT or Apache-2.0 licence, some of its tables and
+its quality curve from libwebp, Copyright (c) 2010, Google Inc., under the BSD
+3-Clause licence. AVIF pages are read with rav1d, Copyright (c) 2018-2024,
+VideoLAN, the dav1d authors and the Internet Security Research Group, under the
+BSD 2-Clause licence, and avif-decode, Copyright (c) 2021 its authors, under the
+BSD 3-Clause licence; avif-parse, which reads their boxes, is under the Mozilla
+Public License 2.0, its source unmodified on crates.io. Video thumbnails are
+decoded with rav1d (AV1) and with threers' H.264 and HEVC decoders, from
+threers-codec 0.1.2, under the MIT licence, vendored in `crates/koma-h26x` with
+their notice. PDF pages are drawn with hayro, which includes the standard PDF
+fonts from PDFium, Copyright 2014 PDFium Authors (original code Copyright 2014
+Foxit Software Inc.), and Adobe's CMap resources, Copyright 1990-2023 Adobe,
+both under the BSD 3-Clause licence. Every other dependency is under the MIT,
+Apache-2.0, BSD-2-Clause, BSD-3-Clause, Zlib, Unicode-3.0 or CC0-1.0 licence;
+`cargo deny check` lists them. SQLite is in the public domain.
 
 The published binary also holds Rust's standard library (MIT or Apache-2.0),
 musl, Copyright (c) 2005-2020 Rich Felker, et al., under the MIT licence, and

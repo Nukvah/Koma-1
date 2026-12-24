@@ -10,7 +10,6 @@
 | `crates/koma-av1` | One AV1 frame decoded for a video's thumbnail: rav1d on one thread behind one safe function, run only in the sandbox's child |
 | `crates/koma-h26x` | One H.264 or HEVC key frame decoded for a video's thumbnail: threers' decoders (MIT, `LICENSE-threers`), vendored, safe Rust without threads, run only in the sandbox's child |
 | `crates/koma-avif` | AVIF encoding (the converter's Default preset): one safe function over libavif 1.4 and libaom 3.15 (C, built with CMake and nasm; libaom's build also runs Perl, so `perl` must be installed) |
-| `crates/koma-webp` | WebP encoding, lossless (the converter's Lossless preset): safe functions over libwebp |
 | `crates/koma-windows` | What the server asks of Windows: the sandbox, the service, the machine's figures. Empty elsewhere |
 | `crates/koma-tray` | `Koma-1.exe`: the icon by the clock on Windows |
 | `crates/koma-update` | Whether an update is genuine: a release's signed text and its installer |
@@ -20,7 +19,7 @@
 | `budgets.toml` | The budgets: image, memory, latency, worker, and the UI's speed |
 
 Only the crates that call C or Windows are allowed `unsafe`: koma-av1,
-koma-avif, koma-webp, koma-windows and koma-tray.
+koma-avif, koma-windows and koma-tray.
 
 ## Checks
 
@@ -396,9 +395,10 @@ cannot be shown (`koma::copies`; the plan and the measurements are in
   differs from the default this check costs two lookups.
 - A page that becomes a book's cover (a new cover page chosen, a book
   added) is made again with its cover copy.
-- Pages are decoded in Rust (`image`: JPEG, PNG, WebP, GIF's first frame,
-  BMP; `avif-decode` on rav1d, a Rust port of dav1d: AVIF, 8 to 12 bits,
-  gray, alpha) and resized with Lanczos3 (`fast_image_resize`). An AVIF
+- Pages are decoded in Rust (`image`: JPEG, PNG, GIF's first frame, BMP;
+  `webp-tracer`: WebP, an animation's first frame, its size read before
+  anything is decoded; `avif-decode` on rav1d, a Rust port of dav1d: AVIF,
+  8 to 12 bits, gray, alpha) and resized with Lanczos3 (`fast_image_resize`). An AVIF
   page's size is read from its AV1 sequence header (`avif-parse`) before
   anything is decoded; its `irot` and `imir` boxes are not applied. rav1d
   builds its assembly on x86_64 with `nasm`, tests included, so `nasm` is
@@ -479,6 +479,11 @@ cannot be shown (`koma::copies`; the plan and the measurements are in
   its bits per pixel and preview, and the Storage page (wave 4, `preview.rs`,
   `storage.rs`, catalogue schemas 25 and 31) in
   [Estimates and storage as built](prototype/m9-progress.md#estimates-and-storage-as-built).
+- The Lossless preset's WebP is made with `webp-tracer`, a pure-Rust crate
+  taken from its repository at a pinned commit. It takes about 70 to 80
+  bytes a pixel (a 3.8 MP page: about 300 MB; libwebp took about 30), and
+  the converter counts 80 when it runs pages side by side. The memory
+  warning above is for Default only.
 - Animated pages (a GIF of more than one frame, an animated WebP, an APNG;
   `motion.rs`, catalogue schema 32, `page_motion` by page content) are left
   as they are by the converter, whose still AVIF would keep only their
