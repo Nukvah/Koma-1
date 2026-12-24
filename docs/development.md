@@ -297,7 +297,7 @@ of pages); encrypted ones fail. `tests/pdf.rs` checks a scan, a drawn page
 and broken files, on PDFs `koma_fixtures::pdf` writes by hand.
 
 Pages are image members (`jpg`, `jpeg`, `png`, `webp`, `gif`, `avif`, `bmp`,
-`jxl`), skipping directories, encrypted members, hidden files and `__MACOSX`.
+`jxl`, `heic`, `heif`, `hif`), skipping directories, encrypted members, hidden files and `__MACOSX`.
 They are put in reading order with `koma::natsort`: numbers by value
 (`2 < 10`, full-width digits too), letters case-insensitively, folder by
 folder, with the extension only breaking ties.
@@ -312,7 +312,7 @@ its allowlist of tags and attributes) and `webauthn` (what a browser sends
 to add or use a passkey: client data, CBOR, COSE keys, DER signatures). The
 formats of M11 have theirs too: `rar` (the sandbox child's RAR reader, its
 frames read back by the parent), `pdf` (read through, and small inputs
-drawn), `jxl` (JPEG XL pages), `epub_picture` (whether a fixed-layout page
+drawn), `jxl` (JPEG XL pages), `heic` (HEIC pages: their size and pixels), `epub_picture` (whether a fixed-layout page
 is one picture) and `sandbox_frames` (the parent's reader of what a child
 sends). CI runs each for 60 seconds on every pull request, seeded with the
 made-up library and `cargo xtask fixtures <dir> --fuzz` (a folder of seeds
@@ -331,8 +331,8 @@ A crash is saved under `fuzz/artifacts/<target>/`; `cargo +nightly fuzz run
 `koma::archive::size` reads every page's width and height from its header at
 ingest, without decoding it: JPEG (frame header, with the EXIF orientation:
 5 to 8 swap width and height), PNG, GIF, WebP (lossy, lossless, extended),
-BMP, AVIF (the largest `ispe`, turned by `irot`) and JPEG XL (codestream or
-container). Sizes are stored as displayed (`pages.width`, `pages.height`), so
+BMP, AVIF (the largest `ispe`, turned by `irot`), HEIC (as its decoder reads
+it, from the `meta` box) and JPEG XL (codestream or container). Sizes are stored as displayed (`pages.width`, `pages.height`), so
 the reader can lay pages out before they load. A header that can't be read
 gives no size (NULL); the reader falls back to a default shape. A page wider
 than 1.2 times its height is a spread (`Size::is_spread`); one at least three
@@ -349,7 +349,7 @@ cannot be shown (`koma::copies`; the plan and the measurements are in
 |---|---|---|---|---|
 | cover | a present book's cover page | fills 600 x 900 | quality 91, speed 6, 10-bit, tune IQ | 90 (1.0), for browsers without AVIF |
 | thumbnail | every page | fills 240 x 360 | quality 85, speed 6, 10-bit, tune IQ | 90 (1.0), for browsers without AVIF |
-| screen | a page whose long edge is over the library's threshold, or that browsers cannot show (JPEG XL, BMP) | the library's edge, long side | none | 96 (0.46) |
+| screen | a page whose long edge is over the library's threshold, or that browsers cannot show (JPEG XL, HEIC, BMP) | the library's edge, long side | none | 96 (0.46) |
 
 - Covers and thumbnails (copies version 2) are AVIF through `koma-avif`, at
   the owner's settings (`copies::COVER_AVIF`, `THUMB_AVIF`), each with a
@@ -409,6 +409,19 @@ cannot be shown (`koma::copies`; the plan and the measurements are in
   a page always gets a screen copy, and the reader shows it in the page's
   place (`PageImage::url`, `itself` in `reader.js`); the book converter
   offers to make such pages AVIF.
+- HEIC pages (`heic`; `heif` and `hif` are stored as `heic`) are decoded with
+  [heic-tracer](https://github.com/Xzpy909/heic-tracer) (pure Rust, no
+  `unsafe`, no dependencies), on one thread, as the worker decodes a page per
+  CPU already. It is not on crates.io: `crates/koma/Cargo.toml` names the
+  commit, and it changes only when that line does. The decoder applies the
+  file's rotation, mirroring and cropping, so the orientation in the EXIF is
+  left alone: applying it too would turn photos twice. It takes up to 10
+  bytes a pixel, counted before decoding and against the worker's memory
+  budget. HDR gain maps are ignored (the standard picture is shown), colour
+  profiles are not applied, as for other formats, and image sequences and
+  AVC-coded files are left without copies. Most browsers cannot show HEIC
+  either: such a page always gets a screen copy. The test pictures in
+  `crates/koma/tests/heic` are made-up ones from heic-tracer.
 - EXIF orientation is applied, so copies have none; transparency is
   flattened onto white. A page whose every pixel has its channels within 8 of
   each other is neutral gray and is encoded as 8-bit gray; a tinted page

@@ -46,7 +46,9 @@ impl ReadAt for std::fs::File {
 }
 
 /// File extensions treated as pages.
-const PAGE_EXTENSIONS: [&str; 8] = ["jpg", "jpeg", "png", "webp", "gif", "avif", "bmp", "jxl"];
+const PAGE_EXTENSIONS: [&str; 11] = [
+    "jpg", "jpeg", "png", "webp", "gif", "avif", "bmp", "jxl", "heic", "heif", "hif",
+];
 
 /// Whether an archive member is a page: an image, not a directory, not
 /// encrypted, stored or deflated, and not hidden or macOS metadata.

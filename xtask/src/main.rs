@@ -32,7 +32,7 @@ Usage: cargo xtask budgets --image <tag>
 fixtures writes a made-up library of CBZ and CB7 files for testing and trying koma;
 with --speed, the library the browser speed run reads (it adds a collection, an
 EPUB and a cosplay set); with --fuzz, seeds for the fuzz targets of RAR, PDF,
-JPEG XL, EPUB pages and the sandbox's frames, a folder each.
+JPEG XL, HEIC, EPUB pages and the sandbox's frames, a folder each.
 
 notices prints the licences of everything built into koma for a target.
 ";

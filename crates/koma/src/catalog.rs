@@ -534,7 +534,7 @@ pub struct CopyStatus {
     pub waiting: i64,
     /// Failed: tried again after a while, or when the admin asks.
     pub failed: i64,
-    /// Of a format Koma-1 does not decode yet (JPEG XL): served as they are.
+    /// Of a format Koma-1 does not decode: served as they are.
     pub unsupported: i64,
     /// No wider than the smallest copy: served as they are.
     pub narrow: i64,

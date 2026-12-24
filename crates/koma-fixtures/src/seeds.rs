@@ -1,6 +1,6 @@
 //! Seeds for the fuzz targets of the formats read since M11, one folder per
-//! target under the folder given: `rar`, `pdf`, `jxl`, `epub_picture` and
-//! `sandbox_frames`. Small on purpose: the fuzzer grows its own corpus from
+//! target under the folder given: `rar`, `pdf`, `jxl`, `heic`, `epub_picture`
+//! and `sandbox_frames`. Small on purpose: the fuzzer grows its own corpus from
 //! them.
 
 use std::fs;
@@ -66,6 +66,26 @@ pub fn write(root: &Path) -> io::Result<usize> {
 
     put("jxl", "gray.jxl", &jxl(24, 36, true))?;
     put("jxl", "rgb.jxl", &jxl(36, 24, false))?;
+
+    // Made-up pictures of the tests: one, one in tiles, one with alpha.
+    let heic: [(&str, &[u8]); 3] = [
+        (
+            "plain.heic",
+            include_bytes!("../../koma/tests/heic/plain.heic"),
+        ),
+        (
+            "grid.heic",
+            include_bytes!("../../koma/tests/heic/grid_10bit_rotated.heic"),
+        ),
+        (
+            "alpha.heic",
+            include_bytes!("../../koma/tests/heic/alpha.heic"),
+        ),
+    ];
+    for (name, bytes) in heic {
+        put("heic", name, bytes)?;
+        put("page_size", name, bytes)?;
+    }
 
     let page = |body: &str| {
         format!(

@@ -12,7 +12,8 @@
 //! Pages are hostile input: the size is checked against [`Limits`] before
 //! the pixels are decoded, and the decoder's allocations are capped too.
 //! JPEG, PNG, GIF (first frame), BMP, WebP (through webp-tracer,
-//! [`decode_webp`]), AVIF (through rav1d, [`decode_avif`]) and JPEG XL (through jxl-oxide) pages are decoded.
+//! [`decode_webp`]), AVIF (through rav1d, [`decode_avif`]), JPEG XL (through
+//! jxl-oxide) and HEIC (through heic-tracer) pages are decoded.
 //!
 //! (The module is named for the page variants it made before schema 27:
 //! JPEG, WebP and AVIF copies at three widths, replaced by crate::copies.)
@@ -104,9 +105,12 @@ pub fn decode(bytes: &[u8], limits: &Limits) -> Result<Pixels, Error> {
         Ok(ImageFormat::WebP) => return decode_webp(bytes, limits).map(flatten),
         Ok(ImageFormat::Avif) => return decode_avif(bytes, limits),
         Ok(_) | Err(_) => {
-            // JPEG XL has no magic number `image` knows.
+            // Formats `image` does not know.
             if is_jxl(bytes) {
                 return decode_jxl(bytes, limits);
+            }
+            if is_heic(bytes) {
+                return decode_heic(bytes, limits);
             }
             return Err(Error::Unsupported("this kind of"));
         }
@@ -253,6 +257,83 @@ fn decode_jxl(bytes: &[u8], limits: &Limits) -> Result<Pixels, Error> {
         })
     })
     .unwrap_or_else(|_| Err(Error::Decode("the JPEG XL decoder failed".into())))?;
+    Ok(flatten(decoded))
+}
+
+/// A HEIC file (photos of phones and cameras): HEIF whose brands, the main
+/// one or those it is compatible with, name HEVC pictures.
+pub fn is_heic(bytes: &[u8]) -> bool {
+    let Some(size) = bytes.first_chunk::<4>().map(|b| u32::from_be_bytes(*b)) else {
+        return false;
+    };
+    let end = bytes.len().min(size as usize).min(256);
+    let Some((b"ftyp", brands)) = bytes.get(4..end).and_then(|b| b.split_first_chunk()) else {
+        return false;
+    };
+    // The second is the main one's version: not a brand, and never like one.
+    let brands = brands.as_chunks::<4>().0;
+    brands
+        .iter()
+        .any(|b| matches!(b, b"heic" | b"heix" | b"heim" | b"heis"))
+}
+
+/// Bytes heic-tracer takes for a pixel while it decodes: the planes, then
+/// RGB, and both again to turn it.
+const HEIC_BYTES_PER_PIXEL: u64 = 10;
+
+/// A HEIC page's pixels, through heic-tracer (pure Rust): its size read
+/// from the header first, a panic the page's error. The file's own rotation,
+/// mirroring and cropping are applied by the decoder, so the orientation in
+/// its EXIF, which says the same again, is not. HDR gain maps are ignored.
+fn decode_heic(bytes: &[u8], limits: &Limits) -> Result<Pixels, Error> {
+    use heic_tracer::Error as E;
+    use image::{RgbImage, RgbaImage};
+    let error = |e| match e {
+        E::TooLarge => Error::Limit("too many pixels"),
+        E::Unsupported(_) => Error::Unsupported("this kind of HEIC"),
+        e => Error::Decode(e.to_string()),
+    };
+    let decoded = std::panic::catch_unwind(|| -> Result<DynamicImage, Error> {
+        let info = heic_tracer::read_info(bytes).map_err(error)?;
+        let pixels = u64::from(info.width) * u64::from(info.height);
+        if pixels > limits.max_pixels {
+            return Err(Error::Limit("too many pixels"));
+        }
+        if pixels * HEIC_BYTES_PER_PIXEL > limits.max_alloc {
+            return Err(Error::Limit("decoder memory"));
+        }
+        let mut options = heic_tracer::Options::default();
+        // A picture inside may be larger than the size in the header.
+        let most = limits
+            .max_pixels
+            .min(limits.max_alloc / HEIC_BYTES_PER_PIXEL);
+        options.max_pixels = usize::try_from(most).unwrap_or(usize::MAX);
+        options.eight_bit = true;
+        // The worker decodes a page per CPU already.
+        options.threads = 1;
+        let image = heic_tracer::decode_with(bytes, &options).map_err(error)?;
+        let wrong = || Error::Decode("HEIC pixels do not fit its size".into());
+        let (w, h) = (image.width, image.height);
+        let heic_tracer::Pixels::U8(mut data) = image.pixels else {
+            return Err(wrong());
+        };
+        if image.channels == 3 {
+            return Ok(DynamicImage::ImageRgb8(
+                RgbImage::from_raw(w, h, data).ok_or_else(wrong)?,
+            ));
+        }
+        if image.premultiplied_alpha {
+            // Already multiplied: what is left to add is the white.
+            for p in data.as_chunks_mut::<4>().0 {
+                let white = 255 - p[3];
+                *p = [p[0], p[1], p[2], 255].map(|v| v.saturating_add(white));
+            }
+        }
+        Ok(DynamicImage::ImageRgba8(
+            RgbaImage::from_raw(w, h, data).ok_or_else(wrong)?,
+        ))
+    })
+    .unwrap_or_else(|_| Err(Error::Decode("the HEIC decoder failed".into())))?;
     Ok(flatten(decoded))
 }
 
@@ -410,9 +491,16 @@ pub fn workers() -> usize {
 
 /// What making a page in flight may cost in memory: twice its decoded
 /// pixels (the decoded page, and the resized copy and encoder buffers next
-/// to it). A page of unknown size counts as the largest allowed.
-pub(crate) fn page_cost(pixels: Option<u64>, limits: &Limits) -> u64 {
-    pixels.unwrap_or(limits.max_pixels).saturating_mul(3 * 2)
+/// to it), or for a HEIC what its decoder takes, which is more. A page of
+/// unknown size counts as the largest allowed.
+pub(crate) fn page_cost(pixels: Option<u64>, format: &str, limits: &Limits) -> u64 {
+    let per_pixel = match format {
+        "heic" => HEIC_BYTES_PER_PIXEL,
+        _ => 3 * 2,
+    };
+    pixels
+        .unwrap_or(limits.max_pixels)
+        .saturating_mul(per_pixel)
 }
 
 /// The memory pages in flight may take together: half of what the process
@@ -803,6 +891,90 @@ mod tests {
             decode(&page[..page.len() / 2], &Limits::default()),
             Err(Error::Decode(_))
         ));
+    }
+
+    #[test]
+    fn heic_pages_are_decoded_upright_and_get_a_screen_copy() {
+        // Made-up pictures (heic-tracer's test files).
+        let plain = include_bytes!("../tests/heic/plain.heic");
+        let turned = include_bytes!("../tests/heic/rotate1.heic");
+        assert!(is_heic(plain) && !is_jxl(plain));
+        let p = decode(plain, &Limits::default()).unwrap();
+        assert!(!p.gray);
+        assert_eq!(p.data.len(), (p.width * p.height * 3) as usize);
+        // The same picture, turned a quarter to the left by its file: once.
+        let t = decode(turned, &Limits::default()).unwrap();
+        assert_eq!((t.width, t.height), (p.height, p.width));
+        let at = |p: &Pixels, x: u32, y: u32| {
+            let i = ((y * p.width + x) * 3) as usize;
+            [p.data[i], p.data[i + 1], p.data[i + 2]]
+        };
+        for (x, y) in [(3, 5), (40, 20), (p.width - 1, 0)] {
+            assert_eq!(at(&t, y, p.width - 1 - x), at(&p, x, y), "{x}, {y}");
+        }
+        // Browsers cannot show it: a screen copy at its own size.
+        let cs = copies(plain, "heic");
+        let screen = cs
+            .iter()
+            .find(|c| c.kind == crate::copies::Kind::Screen)
+            .expect("a screen copy");
+        assert_eq!((screen.width, screen.height), (p.width, p.height));
+        let (want, got) = (mean_rgb(plain), mean_rgb(&screen.bytes));
+        for i in 0..3 {
+            assert!((want[i] - got[i]).abs() < 4.0, "{got:?} != {want:?}");
+        }
+    }
+
+    #[test]
+    fn heic_pages_in_ten_bits_and_with_alpha() {
+        let ten = include_bytes!("../tests/heic/grid_10bit_rotated.heic");
+        assert_eq!(heic_tracer::read_info(ten).unwrap().bit_depth, 10);
+        let p = decode(ten, &Limits::default()).unwrap();
+        assert_eq!(p.data.len(), (p.width * p.height * 3) as usize);
+        // Transparency on white, like paper.
+        let clear = include_bytes!("../tests/heic/alpha.heic");
+        let raw = heic_tracer::decode(clear).unwrap();
+        let heic_tracer::Pixels::U8(rgba) = &raw.pixels else {
+            panic!("8 bits")
+        };
+        assert_eq!((raw.channels, raw.premultiplied_alpha), (4, false));
+        let p = decode(clear, &Limits::default()).unwrap();
+        for (got, px) in p
+            .data
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .zip(rgba.as_chunks::<4>().0)
+        {
+            assert_eq!(*got, [px[0], px[1], px[2]].map(|v| over_white(v, px[3])));
+        }
+    }
+
+    #[test]
+    fn heic_limits_come_before_decoding() {
+        let page = include_bytes!("../tests/heic/plain.heic");
+        let info = heic_tracer::read_info(page).unwrap();
+        let pixels = u64::from(info.width) * u64::from(info.height);
+        let limits = |max_pixels, max_alloc| Limits {
+            max_pixels,
+            max_alloc,
+        };
+        assert_eq!(
+            decode(page, &limits(pixels - 1, 1 << 29)).err(),
+            Some(Error::Limit("too many pixels"))
+        );
+        assert_eq!(
+            decode(page, &limits(pixels, pixels * 5)).err(),
+            Some(Error::Limit("decoder memory"))
+        );
+        // Cut short: an error, not a panic.
+        assert!(matches!(
+            decode(&page[..page.len() / 2], &Limits::default()),
+            Err(Error::Decode(_))
+        ));
+        // AVIF and other files with the same boxes are not taken for HEIC.
+        assert!(!is_heic(&avif(8, 8, 8, |_, _| [9, 9, 9, 255])));
+        assert!(!is_heic(b"\0\0\0\x14ftypisom\0\0\0\0mp42"));
     }
 
     #[test]

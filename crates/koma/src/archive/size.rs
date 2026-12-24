@@ -5,8 +5,8 @@
 //! Only headers are read: a few small reads per page, never the pixels.
 //!
 //! Sizes are as a browser shows the image: a JPEG whose EXIF orientation
-//! turns it on its side (5 to 8), or an AVIF rotated by 90 or 270 degrees,
-//! has width and height swapped.
+//! turns it on its side (5 to 8), or an AVIF or HEIC rotated by 90 or 270
+//! degrees, has width and height swapped.
 //!
 //! Headers are hostile input: every length is checked, every loop is
 //! bounded, and a header that makes no sense gives `None`, never a panic.
@@ -72,7 +72,10 @@ pub fn read_size(src: &(impl ReadAt + ?Sized), offset: u64, len: u64) -> Option<
     } else if head.starts_with(&[0xFF, 0x0A]) {
         jxl_codestream(&r, 2)
     } else if head.get(4..8) == Some(b"ftyp") {
-        avif(&r)
+        // A HEIC's boxes hold more pictures than the photo (a thumbnail, an
+        // HDR gain map), some larger or turned otherwise: its decoder knows
+        // which one is shown.
+        heic(&r).or_else(|| avif(&r))
     } else if head.get(4..12) == Some(b"JXL \r\n\x87\n") {
         jxl_container(&r)
     } else {
@@ -297,6 +300,40 @@ fn avif<R: ReadAt + ?Sized>(r: &Region<'_, R>) -> Option<Size> {
         }
     }
     best.map(|s| s.turned(turn))
+}
+
+/// HEIC: the size its decoder will give, from the `meta` box alone. `None`
+/// for other files with a `ftyp` box.
+fn heic<R: ReadAt + ?Sized>(r: &Region<'_, R>) -> Option<Size> {
+    let mut at = 0u64;
+    for _ in 0..MAX_STEPS {
+        let h = r.bytes(at, 8)?;
+        let mut size = u64::from(be32(&h, 0)?);
+        if size == 1 {
+            size = u64::from_be_bytes(r.bytes(at + 8, 8)?.try_into().ok()?);
+        } else if size == 0 {
+            size = r.len.checked_sub(at)?;
+        }
+        if size < 8 {
+            return None;
+        }
+        match h.get(4..8)? {
+            b"ftyp" if at == 0 => {
+                if !crate::variants::is_heic(&r.bytes(0, size.min(256) as usize)?) {
+                    return None;
+                }
+            }
+            b"meta" => {
+                let mut boxes = b"\0\0\0\x08ftyp".to_vec();
+                boxes.extend(r.bytes(at, usize::try_from(size).ok()?)?);
+                let info = std::panic::catch_unwind(|| heic_tracer::read_info(&boxes)).ok()?;
+                return info.ok().and_then(|i| Size::new(i.width, i.height));
+            }
+            _ => {}
+        }
+        at = at.checked_add(size)?;
+    }
+    None
 }
 
 /// A JPEG XL container: the size header is at the start of the `jxlc` box
@@ -532,6 +569,26 @@ mod tests {
         assert_eq!(size(&build(&[])), Some((1280, 1920)));
         assert_eq!(size(&build(&bx(b"irot", &[1]))), Some((1920, 1280)));
         assert_eq!(size(&build(&bx(b"irot", &[2]))), Some((1280, 1920)));
+    }
+
+    #[test]
+    fn heic_is_the_size_it_is_shown_at() {
+        // Made-up pictures (heic-tracer's test files): tiles on their side
+        // in the file, and a primary picture whose thumbnail comes first.
+        let turned = include_bytes!("../../tests/heic/grid_10bit_rotated.heic");
+        let thumb = include_bytes!("../../tests/heic/primary_thumbnail.heic");
+        for file in [&turned[..], thumb] {
+            let shown = heic_tracer::decode(file).unwrap();
+            assert_eq!(size(file), Some((shown.width, shown.height)));
+        }
+        let plain = include_bytes!("../../tests/heic/plain.heic");
+        let quarter = include_bytes!("../../tests/heic/rotate1.heic");
+        let (w, h) = size(plain).unwrap();
+        assert_eq!(size(quarter), Some((h, w)));
+        // Cut anywhere: a size or none, never a panic.
+        for n in 0..plain.len() {
+            size(&plain[..n]);
+        }
     }
 
     #[test]

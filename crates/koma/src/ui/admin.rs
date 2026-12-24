@@ -766,7 +766,7 @@ fn copies(c: &crate::catalog::CopyStatus, retried: bool) -> Markup {
                         (as_they_are)
                         span class="dim" {
                             @if c.narrow > 0 { " · " (c.narrow) " small enough already" }
-                            @if c.unsupported > 0 { " · " (c.unsupported) " JPEG XL, not read yet" }
+                            @if c.unsupported > 0 { " · " (c.unsupported) " of a kind not read yet" }
                         }
                     }
                 }

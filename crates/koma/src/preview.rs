@@ -50,7 +50,7 @@ pub const LEAST_PIXELS: i64 = 250_000;
 /// The page formats a preset converts.
 pub fn formats(preset: Preset) -> &'static [&'static str] {
     match preset {
-        Preset::Default => &["jpg", "jpeg", "png", "webp", "gif", "bmp"],
+        Preset::Default => &["jpg", "jpeg", "png", "webp", "gif", "bmp", "heic"],
         Preset::Lossless => &["png", "bmp"],
     }
 }

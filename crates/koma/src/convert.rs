@@ -261,7 +261,8 @@ fn page_cost(preset: Preset, pixels: Option<u64>, limits: &Limits) -> u64 {
         Preset::Default => AVIF_BYTES_PER_PIXEL,
         Preset::Lossless => WEBP_BYTES_PER_PIXEL,
     };
-    variants::page_cost(pixels, limits)
+    // Whatever its format: what the encoder is given leaves room.
+    variants::page_cost(pixels, "", limits)
         .saturating_add(pixels.unwrap_or(limits.max_pixels).saturating_mul(encoder))
 }
 
