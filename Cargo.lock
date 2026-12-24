@@ -814,12 +814,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "glob"
-version = "0.3.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
-
-[[package]]
 name = "group"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1108,22 +1102,11 @@ dependencies = [
  "byteorder-lite",
  "color_quant",
  "gif",
- "image-webp",
  "moxcms",
  "num-traits",
  "png",
  "zune-core",
  "zune-jpeg",
-]
-
-[[package]]
-name = "image-webp"
-version = "0.2.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "525e9ff3e1a4be2fbea1fdf0e98686a6d98b4d8f937e1bf7402245af1909e8c3"
-dependencies = [
- "byteorder-lite",
- "quick-error",
 ]
 
 [[package]]
@@ -1401,7 +1384,6 @@ dependencies = [
  "koma-h26x",
  "koma-jpegli",
  "koma-update",
- "koma-webp",
  "koma-windows",
  "libc",
  "maud",
@@ -1417,6 +1399,7 @@ dependencies = [
  "sha2",
  "tokio",
  "ureq",
+ "webp-tracer",
  "winresource",
  "zune-core",
  "zune-jpegxl",
@@ -1474,13 +1457,6 @@ version = "0.0.0"
 dependencies = [
  "ed25519-dalek",
  "sha2",
-]
-
-[[package]]
-name = "koma-webp"
-version = "0.0.0"
-dependencies = [
- "libwebp-sys",
 ]
 
 [[package]]
@@ -1543,17 +1519,6 @@ dependencies = [
  "cc",
  "pkg-config",
  "vcpkg",
-]
-
-[[package]]
-name = "libwebp-sys"
-version = "0.14.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b3a87b44e34d17161e4f17d92a463d596cb13825dcd1758ed18fd3a721e189c"
-dependencies = [
- "cc",
- "glob",
- "pkg-config",
 ]
 
 [[package]]
@@ -2775,6 +2740,11 @@ checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
 dependencies = [
  "unicode-ident",
 ]
+
+[[package]]
+name = "webp-tracer"
+version = "0.1.0"
+source = "git+https://github.com/Xzpy909/webp-tracer?rev=ae275094aa4b63eefd0cbb92506577ce4f9f024a#ae275094aa4b63eefd0cbb92506577ce4f9f024a"
 
 [[package]]
 name = "webpki-roots"

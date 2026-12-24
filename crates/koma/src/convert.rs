@@ -38,6 +38,7 @@ use std::sync::{Mutex, mpsc};
 
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
+use webp_tracer::{ColorType, Effort, EncodeError};
 
 use crate::accounts::{Accounts, Op};
 use crate::archive::page::{PageLimits, copy_page};
@@ -71,6 +72,11 @@ pub const AVIF_OPTIONS: koma_avif::Options = koma_avif::Options {
 /// photo (1.9 GB at its peak, the page's pixels included), with some room.
 /// Gray pages take less; they are counted the same.
 const AVIF_BYTES_PER_PIXEL: u64 = 40;
+
+/// What webp-tracer takes to encode a page without loss, per pixel, at its
+/// default effort: measured about 70 on colour pages of 1 to 62 MP and 80 on
+/// a gray one.
+const WEBP_BYTES_PER_PIXEL: u64 = 80;
 
 /// A converted page may differ from the original by this much on average
 /// (per channel, 0 to 255) before it is taken as broken: AVIF at quality 70
@@ -240,7 +246,7 @@ pub fn preview_part(
             } else {
                 part.data
             };
-            let out = koma_webp::encode_lossless_rgb(&rgb, w, h)
+            let out = webp_tracer::encode(&rgb, w, h, ColorType::Rgb8, Effort::Default)
                 .map_err(|e| variants::Error::Encode(e.to_string()))?;
             (out, "webp")
         }
@@ -248,19 +254,16 @@ pub fn preview_part(
 }
 
 /// What converting a page of `pixels` with `preset` may cost in memory:
-/// decoding and checking it, as page copies count it, and for AVIF the
-/// encoder ([`AVIF_BYTES_PER_PIXEL`]).
+/// decoding and checking it, as page copies count it, and the encoder
+/// ([`AVIF_BYTES_PER_PIXEL`], [`WEBP_BYTES_PER_PIXEL`]).
 fn page_cost(preset: Preset, pixels: Option<u64>, limits: &Limits) -> u64 {
-    // Whatever its format: what the encoder is given below leaves room.
-    let page = variants::page_cost(pixels, "", limits);
-    match preset {
-        Preset::Default => page.saturating_add(
-            pixels
-                .unwrap_or(limits.max_pixels)
-                .saturating_mul(AVIF_BYTES_PER_PIXEL),
-        ),
-        Preset::Lossless => page,
-    }
+    let encoder = match preset {
+        Preset::Default => AVIF_BYTES_PER_PIXEL,
+        Preset::Lossless => WEBP_BYTES_PER_PIXEL,
+    };
+    // Whatever its format: what the encoder is given leaves room.
+    variants::page_cost(pixels, "", limits)
+        .saturating_add(pixels.unwrap_or(limits.max_pixels).saturating_mul(encoder))
 }
 
 /// The memory optimizing a page of `pixels` with the Default preset may
@@ -355,18 +358,18 @@ fn lossless_page(
     } else {
         image.to_rgb8().into_raw()
     };
-    let encoded = if alpha {
-        koma_webp::encode_lossless_rgba(&pixels, w, h)
+    let kind = if alpha {
+        ColorType::Rgba8
     } else {
-        koma_webp::encode_lossless_rgb(&pixels, w, h)
+        ColorType::Rgb8
     };
-    let out = match encoded {
+    let out = match webp_tracer::encode(&pixels, w, h, kind, Effort::Default) {
         Ok(o) => o,
-        Err(koma_webp::Error::Dimensions) => return Ok(None),
+        Err(EncodeError::InvalidDimensions { .. }) => return Ok(None),
         Err(e) => return Err(variants::Error::Encode(e.to_string())),
     };
     // Read back: exactly the same pixels.
-    let back = image::load_from_memory_with_format(&out, ImageFormat::WebP).map_err(err)?;
+    let back = variants::decode_webp(&out, limits)?;
     let same = if alpha {
         back.to_rgba8().into_raw() == pixels
     } else {

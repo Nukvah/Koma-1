@@ -20,6 +20,7 @@ RUN apk add --no-cache nasm cmake make g++ perl
 # a much quicker build): see Cargo.toml.
 ARG PROFILE=release
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/target \
     cargo build --locked --profile "$PROFILE" --package koma \
  && cp "target/$PROFILE/koma" /koma \

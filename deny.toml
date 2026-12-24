@@ -57,5 +57,8 @@ allow-wildcard-paths = true
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
-# heic-tracer (HEIC decoding), which is not on crates.io.
-allow-git = ["https://github.com/Xzpy909/heic-tracer"]
+# heic-tracer (HEIC) and webp-tracer (WebP), which are not on crates.io.
+allow-git = [
+    "https://github.com/Xzpy909/heic-tracer",
+    "https://github.com/Xzpy909/webp-tracer",
+]

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use koma::accounts::{Accounts, Role};
 use koma::blobs::BlobStore;
 use koma::catalog::Catalog;
-use koma::convert::{Step, settings};
+use koma::convert::{Preset, Step, settings};
 use koma_fixtures::png;
 use koma_fixtures::zip::{Compression, ZipWriter};
 
@@ -131,7 +131,33 @@ impl World {
 }
 
 fn pixels(bytes: &[u8]) -> image::RgbaImage {
+    if bytes.starts_with(b"RIFF") {
+        let page = webp_tracer::decode(bytes).unwrap();
+        let (w, h) = (page.width, page.height);
+        return match page.color_type {
+            webp_tracer::ColorType::Rgba8 => image::RgbaImage::from_raw(w, h, page.pixels).unwrap(),
+            webp_tracer::ColorType::Rgb8 => {
+                let rgb = image::RgbImage::from_raw(w, h, page.pixels).unwrap();
+                image::DynamicImage::ImageRgb8(rgb).to_rgba8()
+            }
+        };
+    }
     image::load_from_memory(bytes).unwrap().to_rgba8()
+}
+
+/// A page with colours under its transparent parts: they are kept too.
+#[test]
+fn lossless_keeps_transparency_and_the_colours_under_it() {
+    let page = image::RgbaImage::from_fn(300, 200, |x, y| {
+        image::Rgba([(x / 2) as u8, y as u8, 90, if x < 100 { 0 } else { 200 }])
+    });
+    let mut png = std::io::Cursor::new(Vec::new());
+    page.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let limits = koma::variants::Limits::default();
+    let made = koma::convert::convert_page(png.get_ref(), "png", Preset::Lossless, &limits);
+    let (webp, format) = made.unwrap().unwrap();
+    assert_eq!(format, "webp");
+    assert_eq!(pixels(&webp), page);
 }
 
 #[test]
