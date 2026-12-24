@@ -74,9 +74,10 @@ pub const AVIF_OPTIONS: koma_avif::Options = koma_avif::Options {
 const AVIF_BYTES_PER_PIXEL: u64 = 40;
 
 /// What webp-tracer takes to encode a page without loss, per pixel, at its
-/// default effort: measured about 70 on colour pages of 1 to 62 MP and 80 on
-/// a gray one.
-const WEBP_BYTES_PER_PIXEL: u64 = 80;
+/// default effort: measured 13 to 17 from 1 MP up. Smaller pages can take
+/// more a pixel, but at most about 3 MB over this count, which the half of
+/// the memory left out of [`variants::memory_budget`] covers.
+const WEBP_BYTES_PER_PIXEL: u64 = 20;
 
 /// A converted page may differ from the original by this much on average
 /// (per channel, 0 to 255) before it is taken as broken: AVIF at quality 70

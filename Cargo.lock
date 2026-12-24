@@ -2744,7 +2744,7 @@ dependencies = [
 [[package]]
 name = "webp-tracer"
 version = "0.1.0"
-source = "git+https://github.com/Xzpy909/webp-tracer?rev=ae275094aa4b63eefd0cbb92506577ce4f9f024a#ae275094aa4b63eefd0cbb92506577ce4f9f024a"
+source = "git+https://github.com/Xzpy909/webp-tracer?rev=87c4f08bbc173b9a86f17e03ae599528ade3f96b#87c4f08bbc173b9a86f17e03ae599528ade3f96b"
 
 [[package]]
 name = "webpki-roots"
