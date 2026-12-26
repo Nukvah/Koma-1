@@ -402,16 +402,16 @@ cannot be shown (`koma::copies`; the plan and the measurements are in
   anything is decoded; its `irot` and `imir` boxes are not applied. rav1d
   builds its assembly on x86_64 with `nasm`, tests included, so `nasm` is
   needed to build at all there. JPEG XL pages (M11) are decoded with
-  `jxl-tracer`: their size from the header first, the samples the decoder
-  may hold limited by its memory limit (samples, not every allocation: a
-  hostile file of many reference frames can take several times the limit),
-  a panic the page's error; CMYK ones are left out. Most browsers cannot show JPEG XL, so such
+  `jxl-tracer`: their size from the header first, all it allocates counted
+  against the decoder's memory limit, a panic the page's error; CMYK ones
+  are left out. Most browsers cannot show JPEG XL, so such
   a page always gets a screen copy, and the reader shows it in the page's
   place (`PageImage::url`, `itself` in `reader.js`); the book converter
   offers to make such pages AVIF.
-- The `*-tracer` libraries (https://github.com/Xzpy909) are pure Rust, used
-  without `unsafe`, and not on crates.io: `crates/koma/Cargo.toml` names each
-  one's commit, and it changes only when that line does (then both lock
+- The `*-tracer` libraries (https://github.com/Xzpy909) are pure Rust,
+  without `unsafe` but for x86-64's vector instructions in jpeg-tracer
+  (`src/avx2.rs`) and png-tracer (`src/x86.rs`; r265-tracer's are left out),
+  and not on crates.io: `crates/koma/Cargo.toml` names each one's commit, and it changes only when that line does (then both lock
   files, `Cargo.lock` and `fuzz/Cargo.lock`). Videos' thumbnails use them
   too ([video-thumbnails.md](video-thumbnails.md)).
 - HEIC pages (`heic`; `heif` and `hif` are stored as `heic`) are decoded with

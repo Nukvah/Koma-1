@@ -170,7 +170,12 @@ fn decode_h264(frame: &KeyFrame, limits: &Limits) -> Result<Yuv, Error> {
         width: picture.width() as u32,
         height: picture.height() as u32,
         depth,
-        chroma: (!gray).then_some((1, 1)),
+        chroma: match picture.chroma_format() {
+            _ if gray => None,
+            r264_tracer::ChromaFormat::Yuv420 => Some((1, 1)),
+            r264_tracer::ChromaFormat::Yuv422 => Some((1, 0)),
+            _ => return Err(bad("chroma format")),
+        },
         planes,
         sizes,
         matrix: vui.colour_description.map_or(2, |c| c.matrix_coefficients),
@@ -715,6 +720,11 @@ mod tests {
             // BT.709 in the full range, which only its header says.
             (
                 &include_bytes!("../tests/clips/h264-full-range.mp4")[..],
+                Codec::H264,
+            ),
+            // 4:2:2, 10 bits, as some cameras record.
+            (
+                &include_bytes!("../tests/clips/h264-422.mp4")[..],
                 Codec::H264,
             ),
             (&include_bytes!("../tests/clips/vp8.webm")[..], Codec::Vp8),

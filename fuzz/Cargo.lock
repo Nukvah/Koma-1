@@ -1119,7 +1119,7 @@ dependencies = [
 [[package]]
 name = "jpeg-tracer"
 version = "0.1.0"
-source = "git+https://github.com/Xzpy909/jpeg-tracer?rev=18deb6c0e11e285e76fdb7db4b39b3aadf58867b#18deb6c0e11e285e76fdb7db4b39b3aadf58867b"
+source = "git+https://github.com/Xzpy909/jpeg-tracer?rev=44bf5213f64fbc96908e64631bfae2eccfa41106#44bf5213f64fbc96908e64631bfae2eccfa41106"
 
 [[package]]
 name = "jpegli"
@@ -1158,7 +1158,7 @@ dependencies = [
 [[package]]
 name = "jxl-tracer"
 version = "0.1.0"
-source = "git+https://github.com/Xzpy909/jxl-tracer?rev=1c187c27183cdfa1ad49b0897f9a361c5b7b4233#1c187c27183cdfa1ad49b0897f9a361c5b7b4233"
+source = "git+https://github.com/Xzpy909/jxl-tracer?rev=54ee7ce153064bb82c3f1cacce6df823981053a0#54ee7ce153064bb82c3f1cacce6df823981053a0"
 
 [[package]]
 name = "koma"
@@ -1662,7 +1662,7 @@ dependencies = [
 [[package]]
 name = "png-tracer"
 version = "0.1.0"
-source = "git+https://github.com/Xzpy909/png-tracer?rev=8eae1ea7f64cd1c8b22a79196f6c20967a9910a5#8eae1ea7f64cd1c8b22a79196f6c20967a9910a5"
+source = "git+https://github.com/Xzpy909/png-tracer?rev=861a3f2aa5816e94b3151cc864fd9a00957dca52#861a3f2aa5816e94b3151cc864fd9a00957dca52"
 
 [[package]]
 name = "polycool"
@@ -1760,7 +1760,7 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 [[package]]
 name = "r264-tracer"
 version = "0.1.0"
-source = "git+https://github.com/Xzpy909/r264-tracer?rev=7ac1624b55e31ea791849e4939ab47940200d364#7ac1624b55e31ea791849e4939ab47940200d364"
+source = "git+https://github.com/Xzpy909/r264-tracer?rev=363e7f31f5dcc33e59dc52460b3534dda1a03de4#363e7f31f5dcc33e59dc52460b3534dda1a03de4"
 
 [[package]]
 name = "r265-tracer"
@@ -2504,7 +2504,7 @@ dependencies = [
 [[package]]
 name = "webp-tracer"
 version = "0.1.0"
-source = "git+https://github.com/Xzpy909/webp-tracer?rev=87c4f08bbc173b9a86f17e03ae599528ade3f96b#87c4f08bbc173b9a86f17e03ae599528ade3f96b"
+source = "git+https://github.com/Xzpy909/webp-tracer?rev=e5184e67cca6f52fead90d083006c00b39a3648a#e5184e67cca6f52fead90d083006c00b39a3648a"
 
 [[package]]
 name = "webpki-roots"
