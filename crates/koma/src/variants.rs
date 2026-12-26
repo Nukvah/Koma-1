@@ -204,11 +204,26 @@ pub(crate) fn decode_png(
         let deep = info.bit_depth == 16;
         let per_pixel = channels as u64 * if deep { 2 } else { 1 };
         check_size(info.width, info.height, per_pixel, limits)?;
-        let page = decoder.decode().map_err(error)?;
-        let exif = page.info.metadata.exif.as_deref();
-        let turn = exif.and_then(Orientation::from_exif_chunk);
+        let turn_of = |info: &png_tracer::Info| {
+            let exif = info.metadata.exif.as_deref();
+            exif.and_then(Orientation::from_exif_chunk)
+                .unwrap_or(Orientation::NoTransforms)
+        };
         let (w, h) = (info.width, info.height);
-        let stored = info.color_type.channels() == channels && info.color_type != C::Indexed;
+        let indexed = info.color_type == C::Indexed;
+        let stored = !indexed && info.color_type.channels() == channels;
+        // Whole bytes are handed on as they are, but for a palette's.
+        if info.bit_depth < 8 || !(deep || stored || indexed && channels == 3) {
+            let page = decoder.decode_rgba8().map_err(error)?;
+            let data = match channels {
+                1 => page.data.as_chunks::<4>().0.iter().map(|p| p[0]).collect(),
+                3 => rgb_of(&page.data),
+                _ => page.data,
+            };
+            return Ok((image8(w, h, channels, data)?, turn_of(&page.info)));
+        }
+        let page = decoder.decode().map_err(error)?;
+        let turn = turn_of(&page.info);
         let image = if deep {
             let data: Vec<u16> = if stored {
                 let samples = page.data.as_chunks::<2>().0;
@@ -223,18 +238,20 @@ pub(crate) fn decode_png(
                 _ => ImageBuffer::from_raw(w, h, data).map(DynamicImage::ImageRgba16),
             }
             .ok_or_else(|| Error::Decode("the pixels do not fit the page's size".into()))?
-        } else if stored && info.bit_depth == 8 {
-            image8(w, h, channels, page.data)?
+        } else if indexed {
+            let mut colours = [[0; 3]; 256];
+            colours
+                .iter_mut()
+                .zip(&page.info.palette)
+                .for_each(|(c, p)| *c = *p);
+            let mut data = vec![0; page.data.len() * 3];
+            let pixels = data.as_chunks_mut::<3>().0.iter_mut().zip(&page.data);
+            pixels.for_each(|(p, &n)| *p = colours[usize::from(n)]);
+            image8(w, h, 3, data)?
         } else {
-            let rgba = page.into_rgba8();
-            let data = match channels {
-                1 => rgba.as_chunks::<4>().0.iter().map(|p| p[0]).collect(),
-                3 => rgb_of(&rgba),
-                _ => rgba,
-            };
-            image8(w, h, channels, data)?
+            image8(w, h, channels, page.data)?
         };
-        Ok((image, turn.unwrap_or(Orientation::NoTransforms)))
+        Ok((image, turn))
     })
     .unwrap_or_else(|_| Err(Error::Decode("the PNG decoder failed".into())))
 }
@@ -384,17 +401,19 @@ pub fn is_jxl(bytes: &[u8]) -> bool {
 const JXL_BYTES_PER_SAMPLE: u64 = 9;
 
 /// A JPEG XL page's pixels, through jxl-tracer: its size read from the
-/// header first, a panic the page's error. Its first frame, oriented, in the
-/// colour space its header asks for.
+/// header first, all the decoder's memory counted against
+/// [`Limits::max_alloc`], a panic the page's error. Its first frame,
+/// oriented, in the colour space its header asks for.
 fn decode_jxl(bytes: &[u8], limits: &Limits) -> Result<Pixels, Error> {
     use jxl_tracer::{Error as E, ExtraChannelKind};
     let error = |e| match e {
-        E::TooLarge => Error::Limit("too many pixels"),
+        E::TooLarge => Error::Limit("decoder memory"),
         E::Unsupported(_) => Error::Unsupported("this kind of JPEG XL"),
         e => Error::Decode(e.to_string()),
     };
     let decoded = std::panic::catch_unwind(|| -> Result<DynamicImage, Error> {
         let mut options = jxl_tracer::Options::default();
+        options.max_memory = usize::try_from(limits.max_alloc).unwrap_or(usize::MAX);
         // Frames inside may be larger than the size in the header.
         options.max_samples =
             usize::try_from(limits.max_alloc / JXL_BYTES_PER_SAMPLE).unwrap_or(usize::MAX);
@@ -1037,6 +1056,31 @@ mod tests {
         let p = decode(&gray, &Limits::default()).unwrap();
         assert!(p.gray);
         assert_eq!(p.data.len(), 200 * 300);
+    }
+
+    /// 64 bytes that ask for 1024 x 1024 pixels five times over: four frames
+    /// kept for later ones, and one drawn on them.
+    #[test]
+    fn a_jxl_of_many_frames_stays_within_its_memory() {
+        let page = [
+            0xff, 0x0a, 0xfe, 0x1f, 0x00, 0x00, 0xf0, 0xff, 0x00, 0x00, 0x00, 0x22, 0x01, 0x0c,
+            0x46, 0x02, 0x14, 0x00, 0x2b, 0x00, 0x7c, 0xbe, 0x01, 0x0c, 0x56, 0x02, 0x14, 0x00,
+            0x2b, 0x00, 0x7c, 0xbe, 0x01, 0x0c, 0x66, 0x02, 0x14, 0x00, 0x2b, 0x00, 0x7c, 0xbe,
+            0x01, 0x0c, 0x76, 0x02, 0x14, 0x00, 0x2b, 0x00, 0x7c, 0xbe, 0x01, 0x08, 0x46, 0x24,
+            0x00, 0x14, 0x00, 0x2b, 0x00, 0x7c, 0xbe, 0x01,
+        ];
+        let pixels = 1024 * 1024;
+        let limits = |max_alloc| Limits {
+            max_alloc,
+            ..Limits::default()
+        };
+        assert_eq!(decode(&page, &limits(512 << 20)).unwrap().width, 1024);
+        // Enough for a picture of its size, not for all it keeps.
+        let one = limits(pixels * 3 * JXL_BYTES_PER_SAMPLE);
+        assert_eq!(
+            decode(&page, &one).err(),
+            Some(Error::Limit("decoder memory"))
+        );
     }
 
     #[test]

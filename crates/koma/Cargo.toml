@@ -32,16 +32,18 @@ maud = "0.27"
 image = { version = "0.25.10", default-features = false, features = ["bmp"] }
 koma-jpegli = { path = "../koma-jpegli" }
 # Pages read, and PNGs made (drawn PDF pages, a video's frame out of the
-# sandbox). Pure Rust, no `unsafe`, no dependencies of their own, not on
-# crates.io: each held to one commit, so it changes only here (deny.toml
-# allows their sources). The same goes for every *-tracer below.
-jpeg-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/jpeg-tracer", rev = "18deb6c0e11e285e76fdb7db4b39b3aadf58867b" }
-png-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/png-tracer", rev = "8eae1ea7f64cd1c8b22a79196f6c20967a9910a5" }
+# sandbox). Pure Rust, no dependencies of their own, not on crates.io: each
+# held to one commit, so it changes only here (deny.toml allows their
+# sources). The same goes for every *-tracer below. None has `unsafe` code
+# but jpeg-tracer (src/avx2.rs) and png-tracer (src/x86.rs), for x86-64's
+# vector instructions.
+jpeg-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/jpeg-tracer", rev = "44bf5213f64fbc96908e64631bfae2eccfa41106" }
+png-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/png-tracer", rev = "861a3f2aa5816e94b3151cc864fd9a00957dca52" }
 gif-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/gif-tracer", rev = "a92367d4357b94647661a777751306d2ec328ab3" }
-jxl-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/jxl-tracer", rev = "1c187c27183cdfa1ad49b0897f9a361c5b7b4233" }
+jxl-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/jxl-tracer", rev = "54ee7ce153064bb82c3f1cacce6df823981053a0" }
 # WebP: pages read, and the converter's lossless ones made. Pure Rust, no
 # `unsafe`, not on crates.io: pinned to a commit (deny.toml allows its source).
-webp-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/webp-tracer", rev = "87c4f08bbc173b9a86f17e03ae599528ade3f96b" }
+webp-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/webp-tracer", rev = "e5184e67cca6f52fead90d083006c00b39a3648a" }
 # AVIF through libaom (the converter's Default preset), in koma-avif.
 koma-avif = { path = "../koma-avif" }
 # Video thumbnails: one AV1 frame, through rav1d on one thread (in the
@@ -51,7 +53,7 @@ koma-av1 = { path = "../koma-av1" }
 # and VP9 key frames decoded.
 mp4-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/mp4-tracer", rev = "4c82a8b144ea8666bf3d112472134fcbf5cb1231" }
 mkv-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/mkv-tracer", rev = "dc3b572aa33fb054fd92ffa1dc716fe424d0984a" }
-r264-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/r264-tracer", rev = "7ac1624b55e31ea791849e4939ab47940200d364" }
+r264-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/r264-tracer", rev = "363e7f31f5dcc33e59dc52460b3534dda1a03de4" }
 # Without its `simd` feature, which is `unsafe` code.
 r265-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/r265-tracer", rev = "1c8e127a4c95f679faacb04462599464fc7b4256", default-features = false }
 vpx-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/vpx-tracer", rev = "70ffa1bb244c1b47840683aa57669d876ad68c27" }

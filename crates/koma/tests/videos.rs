@@ -277,6 +277,7 @@ fn frames_are_decoded_in_the_sandbox() {
         &clip[..],
         &include_bytes!("clips/h264.mp4")[..],
         &include_bytes!("clips/hevc.mkv")[..],
+        &include_bytes!("clips/h264-422.mp4")[..],
         &include_bytes!("clips/vp8.webm")[..],
         &include_bytes!("clips/vp9.webm")[..],
     ] {

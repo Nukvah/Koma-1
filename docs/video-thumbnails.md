@@ -12,7 +12,7 @@ placeholder.
 |---|---|---|
 | MP4, M4V, MOV, also fragmented | H.264, HEVC, AV1, VP8, VP9 | yes |
 | WebM, MKV | H.264, HEVC, AV1, VP8, VP9 | yes |
-| any of these | H.264 with 4:2:2 or 4:4:4 colour (some cameras' and editors' files) | placeholder |
+| any of these | H.264 with 4:4:4 colour (some editors' files) | placeholder |
 | anything else, or a frame that does not decode | | placeholder |
 
 A placeholder is never an error. The video still plays, if the browser can.
@@ -61,6 +61,6 @@ x265, libaom, libvpx). In the MP4 and the MOV of H.264 and the MKV of HEVC the
 sound track comes first; `av1-turned.mp4` is turned a quarter turn
 (`ffmpeg -display_rotation 90`); `h264-fragments.mp4` is fragmented
 (`-movflags +frag_keyframe+empty_moov`); `h264-full-range.mp4` is BT.709 in the
-full range. A frame with any byte changed is a picture or an error
+full range; `h264-422.mp4` is 4:2:2 in 10 bits. A frame with any byte changed is a picture or an error
 (`tests/videos.rs`), and the fuzz targets `video_header` and `video_frame` cover
 the readers and the decoders.
