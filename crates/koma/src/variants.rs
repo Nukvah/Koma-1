@@ -11,9 +11,9 @@
 //!
 //! Pages are hostile input: the size is checked against [`Limits`] before
 //! the pixels are decoded, and the decoder's allocations are capped too.
-//! JPEG, PNG, GIF (first frame), BMP, WebP (through webp-tracer,
-//! [`decode_webp`]), AVIF (through rav1d, [`decode_avif`]), JPEG XL (through
-//! jxl-oxide) and HEIC (through heic-tracer) pages are decoded.
+//! JPEG, PNG, GIF (first frame), WebP, JPEG XL and HEIC pages are decoded
+//! through the *-tracer libraries (safe Rust), AVIF through rav1d
+//! ([`decode_avif`]) and BMP through `image`.
 //!
 //! (The module is named for the page variants it made before schema 27:
 //! JPEG, WebP and AVIF copies at three widths, replaced by crate::copies.)
@@ -25,7 +25,10 @@ use std::path::{Component, Path};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use image::metadata::Orientation;
-use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbImage, RgbaImage};
+use image::{
+    DynamicImage, GrayAlphaImage, GrayImage, ImageDecoder, ImageFormat, ImageReader, RgbImage,
+    RgbaImage,
+};
 use webp_tracer::ColorType;
 
 use crate::blobs::BlobStore;
@@ -99,42 +102,198 @@ pub struct Pixels {
 /// Decodes a page's bytes, applying its EXIF orientation, flattening
 /// transparency onto white and turning neutral-gray pages into 8-bit gray.
 pub fn decode(bytes: &[u8], limits: &Limits) -> Result<Pixels, Error> {
-    let format = match image::guess_format(bytes) {
-        Ok(f @ (ImageFormat::Jpeg | ImageFormat::Png)) => f,
-        Ok(f @ (ImageFormat::Gif | ImageFormat::Bmp)) => f,
-        Ok(ImageFormat::WebP) => return decode_webp(bytes, limits).map(flatten),
-        Ok(ImageFormat::Avif) => return decode_avif(bytes, limits),
-        Ok(_) | Err(_) => {
-            // Formats `image` does not know.
-            if is_jxl(bytes) {
-                return decode_jxl(bytes, limits);
-            }
-            if is_heic(bytes) {
-                return decode_heic(bytes, limits);
-            }
-            return Err(Error::Unsupported("this kind of"));
+    match image::guess_format(bytes) {
+        Ok(ImageFormat::Jpeg) => decode_jpeg(bytes, limits).map(flatten),
+        Ok(ImageFormat::Png) => {
+            let (mut image, orientation) = decode_png(bytes, limits)?;
+            image.apply_orientation(orientation);
+            Ok(flatten(image))
         }
+        Ok(ImageFormat::Gif) => decode_gif(bytes, limits).map(flatten),
+        Ok(ImageFormat::Bmp) => decode_bmp(bytes, limits).map(flatten),
+        Ok(ImageFormat::WebP) => decode_webp(bytes, limits).map(flatten),
+        Ok(ImageFormat::Avif) => decode_avif(bytes, limits),
+        // Formats `image` does not know.
+        Ok(_) | Err(_) if is_jxl(bytes) => decode_jxl(bytes, limits),
+        Ok(_) | Err(_) if is_heic(bytes) => decode_heic(bytes, limits),
+        Ok(_) | Err(_) => Err(Error::Unsupported("this kind of")),
+    }
+}
+
+/// Refuses a page of `width` by `height` over [`Limits::max_pixels`], or
+/// whose pixels take more than [`Limits::max_alloc`] at `per_pixel` bytes.
+fn check_size(width: u32, height: u32, per_pixel: u64, limits: &Limits) -> Result<(), Error> {
+    let pixels = u64::from(width) * u64::from(height);
+    if pixels == 0 {
+        return Err(Error::Decode("empty image".into()));
+    }
+    if pixels > limits.max_pixels {
+        return Err(Error::Limit("too many pixels"));
+    }
+    if pixels.saturating_mul(per_pixel) > limits.max_alloc {
+        return Err(Error::Limit("decoder memory"));
+    }
+    Ok(())
+}
+
+/// 8-bit pixels of 1 (gray), 2 (gray and alpha), 3 (RGB) or 4 (RGBA)
+/// `channels`, as `image`'s.
+fn image8(width: u32, height: u32, channels: usize, data: Vec<u8>) -> Result<DynamicImage, Error> {
+    match channels {
+        1 => GrayImage::from_raw(width, height, data).map(DynamicImage::ImageLuma8),
+        2 => GrayAlphaImage::from_raw(width, height, data).map(DynamicImage::ImageLumaA8),
+        3 => RgbImage::from_raw(width, height, data).map(DynamicImage::ImageRgb8),
+        _ => RgbaImage::from_raw(width, height, data).map(DynamicImage::ImageRgba8),
+    }
+    .ok_or_else(|| Error::Decode("the pixels do not fit the page's size".into()))
+}
+
+/// A JPEG page's picture, through jpeg-tracer, its EXIF orientation applied.
+/// A damaged or cut file gives what there is, as browsers show it. CMYK is
+/// turned into RGB with a simple formula, not its colour profile.
+fn decode_jpeg(bytes: &[u8], limits: &Limits) -> Result<DynamicImage, Error> {
+    let error = |e: jpeg_tracer::Error| Error::Decode(e.to_string());
+    std::panic::catch_unwind(|| {
+        let decoder = jpeg_tracer::Decoder::new(bytes).max_pixels(limits.max_pixels);
+        let info = decoder.info().map_err(|e| match e {
+            jpeg_tracer::Error::TooLarge { .. } => Error::Limit("too many pixels"),
+            e => error(e),
+        })?;
+        let channels = info.format.bytes_per_pixel();
+        check_size(info.width, info.height, channels as u64, limits)?;
+        let page = decoder.decode().map_err(error)?;
+        let turn = page.exif.as_deref().and_then(Orientation::from_exif_chunk);
+        let (w, h) = (page.width, page.height);
+        let mut image = if channels == 4 {
+            image8(w, h, 3, page.to_rgb8())?
+        } else {
+            image8(w, h, channels, page.data)?
+        };
+        if let Some(turn) = turn {
+            image.apply_orientation(turn);
+        }
+        Ok(image)
+    })
+    .unwrap_or_else(|_| Err(Error::Decode("the JPEG decoder failed".into())))
+}
+
+/// A PNG page's picture, through png-tracer, in the depth it is stored in
+/// (8 bits for less), and the orientation its EXIF asks for, not applied. Of
+/// an animation, the still picture.
+pub(crate) fn decode_png(
+    bytes: &[u8],
+    limits: &Limits,
+) -> Result<(DynamicImage, Orientation), Error> {
+    use image::ImageBuffer;
+    use png_tracer::{ColorType as C, DecodeError};
+    let error = |e: DecodeError| match e {
+        DecodeError::TooLarge => Error::Limit("decoder memory"),
+        e => Error::Decode(e.to_string()),
     };
-    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+    std::panic::catch_unwind(|| {
+        let decoder = png_tracer::Decoder::new(bytes)
+            .max_bytes(usize::try_from(limits.max_alloc).unwrap_or(usize::MAX));
+        let info = decoder.read_info().map_err(error)?;
+        // As it is handed on: a palette's colours, two bytes above 8 bits.
+        let channels = match (info.color_type, info.has_transparency()) {
+            (C::Gray, false) => 1,
+            (C::GrayAlpha, _) => 2,
+            (C::Rgb | C::Indexed, false) => 3,
+            _ => 4,
+        };
+        let deep = info.bit_depth == 16;
+        let per_pixel = channels as u64 * if deep { 2 } else { 1 };
+        check_size(info.width, info.height, per_pixel, limits)?;
+        let page = decoder.decode().map_err(error)?;
+        let exif = page.info.metadata.exif.as_deref();
+        let turn = exif.and_then(Orientation::from_exif_chunk);
+        let (w, h) = (info.width, info.height);
+        let stored = info.color_type.channels() == channels && info.color_type != C::Indexed;
+        let image = if deep {
+            let data: Vec<u16> = if stored {
+                let samples = page.data.as_chunks::<2>().0;
+                samples.iter().map(|b| u16::from_be_bytes(*b)).collect()
+            } else {
+                page.to_rgba16()
+            };
+            match channels {
+                1 => ImageBuffer::from_raw(w, h, data).map(DynamicImage::ImageLuma16),
+                2 => ImageBuffer::from_raw(w, h, data).map(DynamicImage::ImageLumaA16),
+                3 => ImageBuffer::from_raw(w, h, data).map(DynamicImage::ImageRgb16),
+                _ => ImageBuffer::from_raw(w, h, data).map(DynamicImage::ImageRgba16),
+            }
+            .ok_or_else(|| Error::Decode("the pixels do not fit the page's size".into()))?
+        } else if stored && info.bit_depth == 8 {
+            image8(w, h, channels, page.data)?
+        } else {
+            let rgba = page.into_rgba8();
+            let data = match channels {
+                1 => rgba.as_chunks::<4>().0.iter().map(|p| p[0]).collect(),
+                3 => rgb_of(&rgba),
+                _ => rgba,
+            };
+            image8(w, h, channels, data)?
+        };
+        Ok((image, turn.unwrap_or(Orientation::NoTransforms)))
+    })
+    .unwrap_or_else(|_| Err(Error::Decode("the PNG decoder failed".into())))
+}
+
+/// RGBA pixels without their alpha.
+fn rgb_of(rgba: &[u8]) -> Vec<u8> {
+    let pixels = rgba.as_chunks::<4>().0;
+    pixels.iter().flat_map(|p| [p[0], p[1], p[2]]).collect()
+}
+
+/// Pixels as a PNG, gray or RGB, compressed quickly (`Effort::Fast`) or to
+/// be kept (`Effort::Balanced`).
+pub(crate) fn encode_png(
+    width: u32,
+    height: u32,
+    gray: bool,
+    data: &[u8],
+    effort: png_tracer::Effort,
+) -> Result<Vec<u8>, Error> {
+    use png_tracer::{ColorType, Encoder, Info};
+    let color = if gray {
+        ColorType::Gray
+    } else {
+        ColorType::Rgb
+    };
+    Encoder::new(Info::new(width, height, color, 8))
+        .effort(effort)
+        .encode(data)
+        .map_err(|e| Error::Encode(e.to_string()))
+}
+
+/// Bytes gif-tracer takes for a pixel: the canvas and the picture it
+/// returns, four bytes each.
+const GIF_DECODER_BYTES: u64 = 8;
+
+/// A GIF page's picture, an animation's first frame, through gif-tracer.
+fn decode_gif(bytes: &[u8], limits: &Limits) -> Result<DynamicImage, Error> {
+    let error = |e: gif_tracer::DecodeError| Error::Decode(e.to_string());
+    std::panic::catch_unwind(|| {
+        let info = gif_tracer::read_info(bytes).map_err(error)?;
+        check_size(info.width, info.height, GIF_DECODER_BYTES, limits)?;
+        let page = gif_tracer::decode(bytes).map_err(error)?;
+        let channels = page.color_type.bytes_per_pixel();
+        image8(page.width, page.height, channels, page.pixels)
+    })
+    .unwrap_or_else(|_| Err(Error::Decode("the GIF decoder failed".into())))
+}
+
+/// A BMP page's picture, through `image`.
+pub(crate) fn decode_bmp(bytes: &[u8], limits: &Limits) -> Result<DynamicImage, Error> {
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), ImageFormat::Bmp);
     let mut image_limits = image::Limits::default();
     image_limits.max_alloc = Some(limits.max_alloc);
     reader.limits(image_limits);
-    let mut decoder = reader.into_decoder().map_err(decode_error)?;
+    let decoder = reader.into_decoder().map_err(decode_error)?;
     let (w, h) = decoder.dimensions();
-    if w == 0 || h == 0 {
-        return Err(Error::Decode("empty image".into()));
-    }
-    if u64::from(w) * u64::from(h) > limits.max_pixels {
-        return Err(Error::Limit("too many pixels"));
-    }
-    // Not every decoder enforces `max_alloc`: check what it will need.
-    if decoder.total_bytes() > limits.max_alloc {
-        return Err(Error::Limit("decoder memory"));
-    }
-    let orientation = decoder.orientation().map_err(decode_error)?;
-    let mut image = DynamicImage::from_decoder(decoder).map_err(decode_error)?;
-    image.apply_orientation(orientation);
-    Ok(flatten(image))
+    let per_pixel = u64::from(decoder.color_type().bytes_per_pixel());
+    check_size(w, h, per_pixel, limits)?;
+    DynamicImage::from_decoder(decoder).map_err(decode_error)
 }
 
 /// What webp-tracer takes to decode a page, per pixel: its working pixels
@@ -220,41 +379,51 @@ pub fn is_jxl(bytes: &[u8]) -> bool {
     bytes.starts_with(&[0xff, 0x0a]) || bytes.starts_with(b"\0\0\0\x0cJXL \r\n\x87\n")
 }
 
-/// A JPEG XL page's pixels, through jxl-oxide (pure Rust, M11): its size
-/// read from the header first, every allocation counted against
-/// [`Limits::max_alloc`], a panic the page's error. Its first frame,
-/// oriented, in the colour space its header asks for.
+/// Bytes jxl-tracer takes for a sample (a pixel's value in one channel)
+/// while it decodes.
+const JXL_BYTES_PER_SAMPLE: u64 = 9;
+
+/// A JPEG XL page's pixels, through jxl-tracer: its size read from the
+/// header first, a panic the page's error. Its first frame, oriented, in the
+/// colour space its header asks for.
 fn decode_jxl(bytes: &[u8], limits: &Limits) -> Result<Pixels, Error> {
-    use image::{GrayAlphaImage, GrayImage};
+    use jxl_tracer::{Error as E, ExtraChannelKind};
+    let error = |e| match e {
+        E::TooLarge => Error::Limit("too many pixels"),
+        E::Unsupported(_) => Error::Unsupported("this kind of JPEG XL"),
+        e => Error::Decode(e.to_string()),
+    };
     let decoded = std::panic::catch_unwind(|| -> Result<DynamicImage, Error> {
-        let tracker = jxl_oxide::AllocTracker::with_limit(
-            usize::try_from(limits.max_alloc).unwrap_or(usize::MAX),
-        );
-        let image = jxl_oxide::JxlImage::builder()
-            .alloc_tracker(tracker)
-            .read(bytes)
-            .map_err(|e| Error::Decode(e.to_string()))?;
-        if u64::from(image.width()) * u64::from(image.height()) > limits.max_pixels {
-            return Err(Error::Limit("too many pixels"));
-        }
-        if image.pixel_format().has_black() {
+        let mut options = jxl_tracer::Options::default();
+        // Frames inside may be larger than the size in the header.
+        options.max_samples =
+            usize::try_from(limits.max_alloc / JXL_BYTES_PER_SAMPLE).unwrap_or(usize::MAX);
+        // The worker decodes a page per CPU already.
+        options.threads = 1;
+        let mut decoder = jxl_tracer::Decoder::with_options(bytes, options).map_err(error)?;
+        let info = decoder.info();
+        let size = |n| u32::try_from(n).map_err(|_| Error::Limit("too many pixels"));
+        let (w, h) = (size(info.width)?, size(info.height)?);
+        let samples = 3 + info.extra_channels.len() as u64;
+        check_size(w, h, samples * JXL_BYTES_PER_SAMPLE, limits)?;
+        let mut extra = info.extra_channels.iter();
+        if extra.any(|c| matches!(c.kind, ExtraChannelKind::Black)) {
             return Err(Error::Unsupported("a CMYK JPEG XL"));
         }
-        let render = image
-            .render_frame(0)
-            .map_err(|e| Error::Decode(e.to_string()))?;
-        let mut stream = render.stream();
-        let (w, h, channels) = (stream.width(), stream.height(), stream.channels());
-        let mut data = vec![0u8; w as usize * h as usize * channels as usize];
-        stream.write_to_buffer(&mut data);
-        let wrong = || Error::Decode("JPEG XL pixels do not fit its size".into());
-        Ok(match channels {
-            1 => DynamicImage::ImageLuma8(GrayImage::from_raw(w, h, data).ok_or_else(wrong)?),
-            2 => DynamicImage::ImageLumaA8(GrayAlphaImage::from_raw(w, h, data).ok_or_else(wrong)?),
-            3 => DynamicImage::ImageRgb8(RgbImage::from_raw(w, h, data).ok_or_else(wrong)?),
-            4 => DynamicImage::ImageRgba8(RgbaImage::from_raw(w, h, data).ok_or_else(wrong)?),
-            _ => return Err(Error::Unsupported("this kind of JPEG XL")),
-        })
+        let alpha = info.has_alpha();
+        let frame = decoder.next_frame().map_err(error)?;
+        let frame = frame.ok_or_else(|| Error::Decode("no frames".into()))?;
+        let (w, h) = (size(frame.width)?, size(frame.height)?);
+        let gray = frame.color.len() == 1;
+        let rgba = frame.to_rgba8();
+        drop(frame);
+        let pixels = rgba.as_chunks::<4>().0;
+        match (gray, alpha) {
+            (true, false) => image8(w, h, 1, pixels.iter().map(|p| p[0]).collect()),
+            (true, true) => image8(w, h, 2, pixels.iter().flat_map(|p| [p[0], p[3]]).collect()),
+            (false, false) => image8(w, h, 3, rgb_of(&rgba)),
+            (false, true) => image8(w, h, 4, rgba),
+        }
     })
     .unwrap_or_else(|_| Err(Error::Decode("the JPEG XL decoder failed".into())))?;
     Ok(flatten(decoded))
@@ -491,11 +660,12 @@ pub fn workers() -> usize {
 
 /// What making a page in flight may cost in memory: twice its decoded
 /// pixels (the decoded page, and the resized copy and encoder buffers next
-/// to it), or for a HEIC what its decoder takes, which is more. A page of
+/// to it), or for a HEIC or JPEG XL what its decoder takes, which is more. A page of
 /// unknown size counts as the largest allowed.
 pub(crate) fn page_cost(pixels: Option<u64>, format: &str, limits: &Limits) -> u64 {
     let per_pixel = match format {
         "heic" => HEIC_BYTES_PER_PIXEL,
+        "jxl" => 3 * JXL_BYTES_PER_SAMPLE,
         _ => 3 * 2,
     };
     pixels
@@ -880,12 +1050,12 @@ mod tests {
             decode(&page, &tight).err(),
             Some(Error::Limit("too many pixels"))
         );
-        // Over its memory: the decoder's own error, not a blow-up.
+        // Over its memory: refused as well, not a blow-up.
         let tiny_alloc = Limits {
             max_alloc: 64 * 1024,
             ..Limits::default()
         };
-        assert!(matches!(decode(&page, &tiny_alloc), Err(Error::Decode(_))));
+        assert!(matches!(decode(&page, &tiny_alloc), Err(Error::Limit(_))));
         // Cut short: an error, not a panic.
         assert!(matches!(
             decode(&page[..page.len() / 2], &Limits::default()),

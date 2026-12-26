@@ -94,8 +94,7 @@ fn notices(metadata: &Value) -> Result<String, String> {
     let mut texts: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut crates = BTreeSet::new();
     for p in metadata["packages"].as_array().into_iter().flatten() {
-        // Koma-1's own crates have the project's licence, or (the vendored
-        // decoders) a file of their own.
+        // Koma-1's own crates have the project's licence.
         let own = p["source"].is_null();
         if !p["id"].as_str().is_some_and(|id| ids.contains(id)) {
             continue;
@@ -238,6 +237,7 @@ mod tests {
             "Alliance for Open Media",
             "Google Inc",
             "JPEG XL Project",
+            "The WebM Project authors",
             "Highway",
             "SIL OPEN FONT LICENSE",
             "PDFium",

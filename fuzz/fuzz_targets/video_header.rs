@@ -11,7 +11,6 @@ fuzz_target!(|data: &[u8]| {
         assert!(size.width > 0 && size.height > 0);
     }
     if let Some(f) = key_frame(data, 0, data.len() as u64) {
-        assert!(f.length > 0 && f.length <= MAX_FRAME);
-        assert!(f.offset + f.length <= data.len() as u64);
+        assert!(!f.data.is_empty() && f.data.len() as u64 <= MAX_FRAME);
     }
 });

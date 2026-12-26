@@ -1,20 +1,19 @@
 //! A video's first key frame as pixels, for its thumbnail
-//! (docs/video-thumbnails.md). [`crate::video::key_frame`] says where the
-//! frame is; this decodes its bytes alone, which needs no other frame.
+//! (docs/video-thumbnails.md). [`crate::video::key_frame`] reads the
+//! frame's bytes; this decodes them alone, which needs no other frame.
 //!
 //! - AV1 goes through rav1d on one thread ([`koma_av1`]), from the frame's
 //!   OBUs after the track's sequence header.
-//! - H.264 and HEVC go through threers' decoders, vendored
-//!   ([`koma_h26x`]), from the track's parameter sets (`avcC`, `hvcC`) and
-//!   the frame's NAL units.
-//! - Anything else (VP8, VP9...) is [`Error::Unsupported`] for good.
+//! - H.264 goes through r264-tracer, HEVC through r265-tracer, VP8 and VP9
+//!   through vpx-tracer: safe Rust, on one thread.
+//! - Anything else is [`Error::Unsupported`] for good.
 //!
 //! Decoders of video are hostile-input code, and rav1d's C-style API
 //! aborts the process on a panic: frames are decoded only in the sandbox's
 //! child ([`in_sandbox`], `koma decode video-frame`), which sends back the
-//! frame brought down to its thumbnail's size, as a PNG. The worker finds
-//! the frame first in-process (the container reader is safe Rust, bounded
-//! and fuzzed), so a codec not decoded never starts a child.
+//! frame brought down to its thumbnail's size, as a PNG. The worker reads
+//! the codec first in-process (the container readers are safe Rust), so a
+//! codec not decoded never starts a child.
 
 use std::path::Path;
 use std::time::Duration;
@@ -22,11 +21,16 @@ use std::time::Duration;
 use crate::variants::{self, Error, Limits, Pixels};
 use crate::video::{Codec, KeyFrame};
 
+/// A video no frame of which is decoded. Its words are kept in the catalogue:
+/// those left with "this kind of video" are from before VP8, VP9 and
+/// fragmented MP4 were read, and are tried again (`VIDEOS_NEEDING`).
+pub const UNSUPPORTED: Error = Error::Unsupported("another kind of video");
+
 /// Whether frames of `codec` are decoded.
 pub fn decodes(codec: &Codec) -> Result<(), Error> {
     match codec {
-        Codec::Av1 | Codec::H264 | Codec::Hevc => Ok(()),
-        Codec::Other(_) => Err(Error::Unsupported("this kind of video")),
+        Codec::Av1 | Codec::H264 | Codec::Hevc | Codec::Vp8 | Codec::Vp9 => Ok(()),
+        Codec::Other(_) => Err(UNSUPPORTED),
     }
 }
 
@@ -66,60 +70,258 @@ impl From<koma_av1::Yuv> for Yuv {
     }
 }
 
-impl From<koma_h26x::DecodedFrame> for Yuv {
-    fn from(f: koma_h26x::DecodedFrame) -> Self {
-        use koma_h26x::ChromaFormat;
-        let chroma = match f.chroma {
-            ChromaFormat::Monochrome => None,
-            ChromaFormat::Yuv420 => Some((1, 1)),
-            ChromaFormat::Yuv422 => Some((1, 0)),
-            ChromaFormat::Yuv444 => Some((0, 0)),
-            ChromaFormat::Yuv440 => Some((0, 1)),
-        };
-        let (cw, ch) = f.chroma_size();
-        Yuv {
-            width: f.width,
-            height: f.height,
-            depth: f.bit_depth,
-            chroma,
-            planes: [f.y, f.u, f.v],
-            sizes: [(f.width, f.height), (cw, ch), (cw, ch)],
-            matrix: f
-                .color
-                .vui_matrix
-                .and_then(|m| u8::try_from(m).ok())
-                .unwrap_or(2),
-            full_range: f.color.full_range,
-        }
-    }
-}
-
-/// The pixels of `frame`, whose bytes are `bytes`, turned as the video is
-/// shown ([`KeyFrame::turn`]). In-process: only the sandbox's child calls
-/// it outside tests.
-pub fn decode(frame: &KeyFrame, bytes: &[u8], limits: &Limits) -> Result<Pixels, Error> {
+/// The pixels of `frame`, turned as the video is shown
+/// ([`KeyFrame::turn`]). In-process: only the sandbox's child calls it
+/// outside tests.
+pub fn decode(frame: &KeyFrame, limits: &Limits) -> Result<Pixels, Error> {
     let yuv = match frame.codec {
-        Codec::Av1 => decode_av1(frame, bytes, limits)?,
-        Codec::H264 | Codec::Hevc => {
-            let decoded = if frame.codec == Codec::H264 {
-                koma_h26x::decode_h264(&frame.config, bytes)
-            } else {
-                koma_h26x::decode_hevc(&frame.config, bytes)
-            }
-            .map_err(|e| Error::Decode(format!("{} frame: {e}", frame.codec.name())))?;
-            if u64::from(decoded.width) * u64::from(decoded.height) > limits.max_pixels {
-                return Err(Error::Limit("too many pixels"));
-            }
-            Yuv::from(decoded)
-        }
-        Codec::Other(_) => return Err(Error::Unsupported("this kind of video")),
+        Codec::Av1 => decode_av1(frame, limits)?,
+        Codec::H264 => decode_h264(frame, limits)?,
+        Codec::Hevc => decode_hevc(frame, limits)?,
+        Codec::Vp8 | Codec::Vp9 => decode_vpx(frame, limits)?,
+        Codec::Other(_) => return Err(UNSUPPORTED),
     };
     Ok(turned(to_rgb(&yuv)?, frame.turn))
 }
 
+/// Refuses a picture over [`Limits::max_pixels`].
+fn check_size(width: usize, height: usize, limits: &Limits) -> Result<(), Error> {
+    if width as u64 * height as u64 > limits.max_pixels {
+        return Err(Error::Limit("too many pixels"));
+    }
+    Ok(())
+}
+
+/// A plane of `depth` bits a sample brought to `to` bits.
+fn to_depth(plane: &mut [u16], depth: u8, to: u8) {
+    match depth.cmp(&to) {
+        std::cmp::Ordering::Less => plane.iter_mut().for_each(|s| *s <<= to - depth),
+        std::cmp::Ordering::Equal => {}
+        std::cmp::Ordering::Greater => plane.iter_mut().for_each(|s| *s >>= depth - to),
+    }
+}
+
+/// An H.264 track's sequence parameter set: the first in its `avcC` record,
+/// or, if that has none, in the frame.
+fn h264_header(avcc: &[u8], frame: &[u8]) -> Option<r264_tracer::sps::Sps> {
+    use r264_tracer::nal::{NalType, NalUnit};
+    let mut unit = None;
+    if avcc.get(5)? & 0x1F > 0 {
+        let length = usize::from(u16::from_be_bytes([*avcc.get(6)?, *avcc.get(7)?]));
+        unit = NalUnit::parse(avcc.get(8..8 + length)?).ok();
+    } else {
+        let length_size = usize::from(avcc[4] & 3) + 1;
+        let mut rest = frame;
+        while unit.is_none() {
+            let (u, after) = next_unit(rest, length_size)?;
+            rest = after;
+            unit = NalUnit::parse(u).ok().filter(|u| u.kind == NalType::Sps);
+        }
+    }
+    r264_tracer::sps::Sps::parse(&unit?.rbsp).ok()
+}
+
+/// The first NAL unit of `data`, each after its length of `length_size`
+/// bytes, and what follows it; `None` at the end or if it is cut.
+fn next_unit(data: &[u8], length_size: usize) -> Option<(&[u8], &[u8])> {
+    let (length, rest) = data.split_at_checked(length_size)?;
+    let length = length.iter().fold(0, |n, &b| n << 8 | usize::from(b));
+    rest.split_at_checked(length)
+}
+
+/// An H.264 key frame's planes.
+fn decode_h264(frame: &KeyFrame, limits: &Limits) -> Result<Yuv, Error> {
+    let error = |e: r264_tracer::Error| Error::Decode(format!("H.264 frame: {e}"));
+    let bad = |what: &str| Error::Decode(format!("H.264 frame: {what}"));
+    // Its size and its colours, which the decoder does not hand on.
+    let header =
+        h264_header(&frame.config, &frame.data).ok_or_else(|| bad("no sequence header"))?;
+    let width = header.pic_width_in_mbs as usize * 16;
+    check_size(width, header.frame_height_in_mbs() as usize * 16, limits)?;
+    let mut decoder = r264_tracer::Decoder::new();
+    decoder.configure(&frame.config).map_err(error)?;
+    decoder.decode_sample(&frame.data, None).map_err(error)?;
+    decoder.flush();
+    let picture = decoder.next_frame().ok_or_else(|| bad("no picture"))?;
+    drop(decoder);
+    if picture.is_damaged() {
+        return Err(bad("damaged"));
+    }
+    // One in the frame's own bytes may ask for another size.
+    check_size(picture.width(), picture.height(), limits)?;
+    let depth = picture.bit_depth(0);
+    let gray = header.chroma_array_type() == 0;
+    let mut planes: [Vec<u16>; 3] = Default::default();
+    let mut sizes = [(0, 0); 3];
+    for n in 0..if gray { 1 } else { 3 } {
+        let (w, h) = picture.plane_size(n);
+        let mut plane = Vec::with_capacity(w * h);
+        if let Some(rows) = picture.rows(n) {
+            rows.for_each(|row| plane.extend(row.iter().map(|&s| u16::from(s))));
+        } else if let Some(rows) = picture.rows_16(n) {
+            rows.for_each(|row| plane.extend_from_slice(row));
+        }
+        to_depth(&mut plane, picture.bit_depth(n), depth);
+        planes[n] = plane;
+        sizes[n] = (w as u32, h as u32);
+    }
+    let vui = header.vui.unwrap_or_default();
+    Ok(Yuv {
+        width: picture.width() as u32,
+        height: picture.height() as u32,
+        depth,
+        chroma: (!gray).then_some((1, 1)),
+        planes,
+        sizes,
+        matrix: vui.colour_description.map_or(2, |c| c.matrix_coefficients),
+        full_range: vui.video_full_range_flag,
+    })
+}
+
+/// The parameter sets in an `hvcC` record, and how many bytes the length
+/// before each NAL unit takes.
+fn hevc_config(hvcc: &[u8]) -> Option<(Vec<&[u8]>, usize)> {
+    let (head, mut rest) = hvcc.split_at_checked(23)?;
+    let mut take = |n: usize| {
+        let (taken, after) = rest.split_at_checked(n)?;
+        rest = after;
+        Some(taken)
+    };
+    let mut sets = Vec::new();
+    // Arrays of NAL units of one type each.
+    for _ in 0..head[22] {
+        let count = take(3)?;
+        for _ in 0..u16::from_be_bytes([count[1], count[2]]) {
+            let length = take(2)?;
+            sets.push(take(usize::from(u16::from_be_bytes([
+                length[0], length[1],
+            ])))?);
+        }
+    }
+    Some((sets, usize::from(head[21] & 3) + 1))
+}
+
+/// An HEVC key frame's planes.
+fn decode_hevc(frame: &KeyFrame, limits: &Limits) -> Result<Yuv, Error> {
+    use r265_tracer::ChromaFormat as C;
+    let error = |e| match e {
+        r265_tracer::Error::TooLarge => Error::Limit("too many pixels"),
+        e => Error::Decode(format!("HEVC frame: {e}")),
+    };
+    let bad = |what: &str| Error::Decode(format!("HEVC frame: {what}"));
+    let (sets, length_size) =
+        hevc_config(&frame.config).ok_or_else(|| bad("the configuration record is cut"))?;
+    let mut options = r265_tracer::Options::default();
+    options.max_pixels = usize::try_from(limits.max_pixels).unwrap_or(usize::MAX);
+    let mut decoder = r265_tracer::Decoder::new(options);
+    for set in sets {
+        decoder.push_nal(set).map_err(error)?;
+    }
+    let mut rest = &frame.data[..];
+    while !rest.is_empty() {
+        let unit;
+        (unit, rest) = next_unit(rest, length_size).ok_or_else(|| bad("a NAL unit is cut"))?;
+        if !unit.is_empty() {
+            decoder.push_nal(unit).map_err(error)?;
+        }
+    }
+    decoder.flush();
+    let picture = decoder.next_frame().ok_or_else(|| bad("no picture"))?;
+    drop(decoder);
+    if picture.damaged {
+        return Err(bad("damaged"));
+    }
+    let depth = |bits: u32| u8::try_from(bits).map_err(|_| bad("bit depth"));
+    let luma = depth(picture.bit_depth_luma)?;
+    let chroma = depth(picture.bit_depth_chroma)?;
+    let mut planes: [Vec<u16>; 3] = Default::default();
+    let mut sizes = [(0, 0); 3];
+    for (n, mut plane) in picture.planes.into_iter().take(3).enumerate() {
+        if n > 0 {
+            to_depth(&mut plane.data, chroma, luma);
+        }
+        sizes[n] = (plane.width as u32, plane.height as u32);
+        planes[n] = plane.data;
+    }
+    Ok(Yuv {
+        width: picture.width as u32,
+        height: picture.height as u32,
+        depth: luma,
+        chroma: match picture.chroma {
+            C::Monochrome => None,
+            C::Yuv420 => Some((1, 1)),
+            C::Yuv422 => Some((1, 0)),
+            C::Yuv444 => Some((0, 0)),
+        },
+        planes,
+        sizes,
+        matrix: picture
+            .color
+            .and_then(|c| u8::try_from(c.matrix).ok())
+            .unwrap_or(2),
+        full_range: picture.color.is_some_and(|c| c.full_range),
+    })
+}
+
+/// A VP8 or VP9 key frame's planes.
+fn decode_vpx(frame: &KeyFrame, limits: &Limits) -> Result<Yuv, Error> {
+    use vpx_tracer::{ChromaLayout, ColorSpace, vp8, vp9};
+    let name = frame.codec.name();
+    let bad = |what: &str| Error::Decode(format!("{name} frame: {what}"));
+    // The size is checked by the decoder, before it takes memory for it.
+    let most = usize::try_from(limits.max_pixels).unwrap_or(usize::MAX);
+    let pictures = if frame.codec == Codec::Vp8 {
+        let mut decoder = vp8::Decoder::new();
+        decoder.set_max_samples(most);
+        decoder.decode(&frame.data)
+    } else {
+        let mut decoder = vp9::Decoder::new();
+        decoder.set_threads(1);
+        decoder.set_max_samples(most);
+        decoder.decode(&frame.data)
+    };
+    let picture = pictures
+        .map_err(|e| bad(&e.to_string()))?
+        .pop()
+        .ok_or_else(|| bad("no picture"))?;
+    let mut planes: [Vec<u16>; 3] = Default::default();
+    let mut sizes = [(0, 0); 3];
+    for (n, plane) in picture.planes().take(3).enumerate() {
+        let mut samples = Vec::with_capacity(plane.width() * plane.height());
+        plane.rows().for_each(|row| samples.extend_from_slice(row));
+        sizes[n] = (plane.width() as u32, plane.height() as u32);
+        planes[n] = samples;
+    }
+    Ok(Yuv {
+        width: picture.width() as u32,
+        height: picture.height() as u32,
+        depth: picture.bit_depth(),
+        chroma: Some(match picture.layout() {
+            ChromaLayout::Yuv420 => (1, 1),
+            ChromaLayout::Yuv422 => (1, 0),
+            ChromaLayout::Yuv440 => (0, 1),
+            ChromaLayout::Yuv444 => (0, 0),
+            _ => return Err(bad("chroma layout")),
+        }),
+        planes,
+        sizes,
+        matrix: match picture.color_space() {
+            // VP8 has one bit for this, which says BT.601 whatever it holds.
+            _ if frame.codec == Codec::Vp8 => 2,
+            ColorSpace::Srgb => 0,
+            ColorSpace::Bt709 => 1,
+            ColorSpace::Bt601 | ColorSpace::Smpte170 => 6,
+            ColorSpace::Smpte240 => 7,
+            ColorSpace::Bt2020 => 9,
+            _ => 2,
+        },
+        full_range: picture.full_range(),
+    })
+}
+
 /// An AV1 key frame's planes.
-fn decode_av1(frame: &KeyFrame, bytes: &[u8], limits: &Limits) -> Result<Yuv, Error> {
-    let obus = av1_obus(&frame.config, bytes)?;
+fn decode_av1(frame: &KeyFrame, limits: &Limits) -> Result<Yuv, Error> {
+    let obus = av1_obus(&frame.config, &frame.data)?;
     // Its size from the sequence header, before anything is decoded.
     let header = avif_parse::AV1Metadata::parse_av1_bitstream(&obus)
         .map_err(|e| Error::Decode(format!("AV1 sequence header: {e}")))?;
@@ -173,11 +375,8 @@ pub fn in_sandbox(file: &Path, start: u64, len: u64, limits: &Limits) -> Result<
 /// thumbnail's size, as a PNG.
 pub fn child_frame(file: &std::fs::File, start: u64, len: u64) -> Result<Vec<u8>, String> {
     let frame = crate::video::key_frame(file, start, len).ok_or("no key frame")?;
-    let mut bytes = vec![0; frame.length as usize];
-    crate::system::read_exact_at(file, &mut bytes, start + frame.offset)
-        .map_err(|e| format!("cannot read the frame: {e}"))?;
-    let pixels = decode(&frame, &bytes, &Limits::default()).map_err(|e| e.to_string())?;
-    drop(bytes);
+    let pixels = decode(&frame, &Limits::default()).map_err(|e| e.to_string())?;
+    drop(frame);
     let small = match crate::copies::wanted_video(pixels.width, pixels.height).first() {
         Some(w) => crate::copies::resized(pixels, w.width, w.height).map_err(|e| e.to_string())?,
         None => return Err("no thumbnail for its size".into()),
@@ -187,18 +386,8 @@ pub fn child_frame(file: &std::fs::File, start: u64, len: u64) -> Result<Vec<u8>
 
 /// `p` as a PNG, quickly compressed: it only crosses a pipe.
 fn png_of(p: &Pixels) -> Result<Vec<u8>, String> {
-    use image::ImageEncoder;
-    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
-    let mut out = Vec::new();
-    let colour = if p.gray {
-        image::ExtendedColorType::L8
-    } else {
-        image::ExtendedColorType::Rgb8
-    };
-    PngEncoder::new_with_quality(&mut out, CompressionType::Fast, FilterType::Adaptive)
-        .write_image(&p.data, p.width, p.height, colour)
-        .map_err(|e| e.to_string())?;
-    Ok(out)
+    variants::encode_png(p.width, p.height, p.gray, &p.data, png_tracer::Effort::Fast)
+        .map_err(|e| e.to_string())
 }
 
 /// A decoded picture in 8-bit RGB (gray without chroma), by its matrix
@@ -379,10 +568,16 @@ mod tests {
     use super::*;
     use crate::video::key_frame;
 
-    fn frame_of(clip: &[u8]) -> (KeyFrame, Vec<u8>) {
-        let f = key_frame(clip, 0, clip.len() as u64).expect("a key frame");
-        let bytes = clip[f.offset as usize..(f.offset + f.length) as usize].to_vec();
-        (f, bytes)
+    fn frame_of(clip: &[u8]) -> KeyFrame {
+        key_frame(clip, 0, clip.len() as u64).expect("a key frame")
+    }
+
+    /// `f` with only the first `n` bytes of its data.
+    fn cut(f: &KeyFrame, n: usize) -> KeyFrame {
+        KeyFrame {
+            data: f.data[..n].to_vec(),
+            ..f.clone()
+        }
     }
 
     /// The clips' picture: 96 x 64, red-ish on the left, green-ish on top.
@@ -405,16 +600,16 @@ mod tests {
             &include_bytes!("../tests/clips/av1.mp4")[..],
             &include_bytes!("../tests/clips/av1.webm")[..],
         ] {
-            let (f, bytes) = frame_of(clip);
+            let f = frame_of(clip);
             assert_eq!(f.codec, Codec::Av1);
-            check_picture(&decode(&f, &bytes, &Limits::default()).unwrap());
+            check_picture(&decode(&f, &Limits::default()).unwrap());
         }
     }
 
     #[test]
     fn a_turned_videos_frame_is_turned_as_shown() {
-        let (f, bytes) = frame_of(include_bytes!("../tests/clips/av1-turned.mp4"));
-        let p = decode(&f, &bytes, &Limits::default()).unwrap();
+        let f = frame_of(include_bytes!("../tests/clips/av1-turned.mp4"));
+        let p = decode(&f, &Limits::default()).unwrap();
         // The clips' picture a quarter turn anticlockwise, as players show
         // it: what was top right is top left.
         assert_eq!((p.width, p.height), (64, 96));
@@ -506,35 +701,58 @@ mod tests {
     }
 
     #[test]
-    fn h264_and_hevc_frames_decode_from_mp4_and_matroska() {
+    fn frames_decode_from_every_container() {
         for (clip, codec) in [
             (&include_bytes!("../tests/clips/h264.mp4")[..], Codec::H264),
             (&include_bytes!("../tests/clips/h264.mkv")[..], Codec::H264),
             (&include_bytes!("../tests/clips/hevc.mp4")[..], Codec::Hevc),
             (&include_bytes!("../tests/clips/hevc.mkv")[..], Codec::Hevc),
+            (&include_bytes!("../tests/clips/h264.mov")[..], Codec::H264),
+            (
+                &include_bytes!("../tests/clips/h264-fragments.mp4")[..],
+                Codec::H264,
+            ),
+            // BT.709 in the full range, which only its header says.
+            (
+                &include_bytes!("../tests/clips/h264-full-range.mp4")[..],
+                Codec::H264,
+            ),
+            (&include_bytes!("../tests/clips/vp8.webm")[..], Codec::Vp8),
+            (&include_bytes!("../tests/clips/vp9.webm")[..], Codec::Vp9),
         ] {
-            let (f, bytes) = frame_of(clip);
+            let f = frame_of(clip);
             assert_eq!(f.codec, codec);
-            check_picture(&decode(&f, &bytes, &Limits::default()).unwrap());
+            check_picture(&decode(&f, &Limits::default()).unwrap());
         }
     }
 
-    /// threers' decoders are safe Rust: changed parameter sets and frames
-    /// are pictures or errors, never panics, even outside the sandbox.
+    /// The tracers are safe Rust: changed parameter sets and frames are
+    /// pictures or errors, never panics, even outside the sandbox.
     #[test]
-    fn changed_h264_and_hevc_frames_do_not_panic() {
+    fn changed_frames_do_not_panic() {
         for clip in [
             &include_bytes!("../tests/clips/h264.mkv")[..],
             &include_bytes!("../tests/clips/hevc.mp4")[..],
+            &include_bytes!("../tests/clips/vp8.webm")[..],
+            &include_bytes!("../tests/clips/vp9.webm")[..],
         ] {
-            let (f, bytes) = frame_of(clip);
-            for i in 0..f.config.len() + bytes.len() {
-                let (mut g, mut b) = (f.clone(), bytes.clone());
-                match g.config.get_mut(i) {
-                    Some(c) => *c ^= 0x5A,
-                    None => b[i - f.config.len()] ^= 0x5A,
+            let f = frame_of(clip);
+            // VP9's configuration is not used.
+            let config = match f.codec {
+                Codec::Vp8 | Codec::Vp9 => 0,
+                _ => f.config.len(),
+            };
+            for i in 0..config + f.data.len() {
+                let mut g = f.clone();
+                match i.checked_sub(config) {
+                    None => g.config[i] ^= 0x5A,
+                    Some(i) => g.data[i] ^= 0x5A,
                 }
-                if let Ok(p) = decode(&g, &b, &Limits::default()) {
+                let limits = Limits {
+                    max_pixels: 1 << 20,
+                    ..Limits::default()
+                };
+                if let Ok(p) = decode(&g, &limits) {
                     assert!(p.width > 0 && p.height > 0);
                 }
             }
@@ -543,12 +761,12 @@ mod tests {
 
     #[test]
     fn other_codecs_are_unsupported_not_failures() {
-        let (f, bytes) = frame_of(include_bytes!("../tests/clips/vp9.webm"));
-        assert_eq!(f.codec, Codec::Other("V_VP9".into()));
-        assert!(matches!(
-            decode(&f, &bytes, &Limits::default()),
-            Err(Error::Unsupported(_))
-        ));
+        let f = KeyFrame {
+            codec: Codec::Other("V_THEORA".into()),
+            ..frame_of(include_bytes!("../tests/clips/vp9.webm"))
+        };
+        assert_eq!(decode(&f, &Limits::default()).err(), Some(UNSUPPORTED));
+        assert_eq!(decodes(&f.codec), Err(UNSUPPORTED));
     }
 
     #[test]
@@ -557,12 +775,12 @@ mod tests {
             &include_bytes!("../tests/clips/h264.mp4")[..],
             &include_bytes!("../tests/clips/hevc.mp4")[..],
         ] {
-            let (f, bytes) = frame_of(clip);
+            let f = frame_of(clip);
             let limits = Limits {
                 max_pixels: 96 * 64 - 1,
                 ..Limits::default()
             };
-            assert!(matches!(decode(&f, &bytes, &limits), Err(Error::Limit(_))));
+            assert!(matches!(decode(&f, &limits), Err(Error::Limit(_))));
         }
     }
 
@@ -572,24 +790,24 @@ mod tests {
             &include_bytes!("../tests/clips/h264.mp4")[..],
             &include_bytes!("../tests/clips/hevc.mkv")[..],
         ] {
-            let (f, bytes) = frame_of(clip);
-            for n in [0, 1, 4, bytes.len() / 2] {
-                assert!(decode(&f, &bytes[..n], &Limits::default()).is_err(), "{n}");
+            let f = frame_of(clip);
+            for n in [0, 1, 4, f.data.len() / 2] {
+                assert!(decode(&cut(&f, n), &Limits::default()).is_err(), "{n}");
             }
             let mut empty = f.clone();
             empty.config.clear();
-            assert!(decode(&empty, &bytes, &Limits::default()).is_err());
+            assert!(decode(&empty, &Limits::default()).is_err());
         }
     }
 
     #[test]
     fn av1_frames_over_the_limits_are_refused_before_decoding() {
-        let (f, bytes) = frame_of(include_bytes!("../tests/clips/av1.mp4"));
+        let f = frame_of(include_bytes!("../tests/clips/av1.mp4"));
         let limits = Limits {
             max_pixels: 96 * 64 - 1,
             ..Limits::default()
         };
-        assert!(matches!(decode(&f, &bytes, &limits), Err(Error::Limit(_))));
+        assert!(matches!(decode(&f, &limits), Err(Error::Limit(_))));
     }
 
     /// Frames cut short are errors. Frames with bytes changed are tried
@@ -597,15 +815,15 @@ mod tests {
     /// C-style API, which aborts the process it runs in.
     #[test]
     fn cut_av1_frames_are_errors() {
-        let (f, bytes) = frame_of(include_bytes!("../tests/clips/av1.webm"));
-        for cut in 0..bytes.len() {
-            let _ = decode(&f, &bytes[..cut], &Limits::default());
+        let f = frame_of(include_bytes!("../tests/clips/av1.webm"));
+        for n in 0..f.data.len() {
+            let _ = decode(&cut(&f, n), &Limits::default());
         }
         let no_config = KeyFrame {
             config: Vec::new(),
             ..f.clone()
         };
         // The frame carries its own sequence header, or it does not decode.
-        let _ = decode(&no_config, &bytes, &Limits::default());
+        let _ = decode(&no_config, &Limits::default());
     }
 }

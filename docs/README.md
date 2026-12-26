@@ -16,8 +16,8 @@ it here first, then copy it to the website. Link from it by full address.
 - [development.md](development.md): building, testing, budgets, test
   libraries, and how each part works
 - [GOALS.md](GOALS.md): what comes next
-- [video-thumbnails.md](video-thumbnails.md): the plan for video thumbnails
-  without ffmpeg, and what was tried
+- [video-thumbnails.md](video-thumbnails.md): how video thumbnails are
+  made without ffmpeg
 - [ui-progress.md](ui-progress.md): the UI rebuild (milestone U), wave by wave,
   and the decisions it took
 - [UI/](UI/README.md): the UI's design pages (Afterglow) and its colour themes

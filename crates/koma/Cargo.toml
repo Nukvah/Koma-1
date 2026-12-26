@@ -22,15 +22,23 @@ blake3 = "1.8"
 crc32fast = "1.5"
 # Streaming downloads: a response body fed from a blocking reader.
 bytes = "1.12"
-# Page copies: pure-Rust decoders (no colour-management or EXR/TIFF extras),
-# and resizing; JPEG through jpegli in koma-jpegli.
+# Page copies: resizing here; JPEG made through jpegli in koma-jpegli.
 fast_image_resize = { version = "6.2", default-features = false, features = ["std"] }
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 http-body = "1.1"
 # The new UI's pages (src/ui): HTML templates checked when the code compiles.
 maud = "0.27"
-image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "gif", "bmp"] }
+# Pictures in memory, and BMP pages read.
+image = { version = "0.25.10", default-features = false, features = ["bmp"] }
 koma-jpegli = { path = "../koma-jpegli" }
+# Pages read, and PNGs made (drawn PDF pages, a video's frame out of the
+# sandbox). Pure Rust, no `unsafe`, no dependencies of their own, not on
+# crates.io: each held to one commit, so it changes only here (deny.toml
+# allows their sources). The same goes for every *-tracer below.
+jpeg-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/jpeg-tracer", rev = "18deb6c0e11e285e76fdb7db4b39b3aadf58867b" }
+png-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/png-tracer", rev = "8eae1ea7f64cd1c8b22a79196f6c20967a9910a5" }
+gif-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/gif-tracer", rev = "a92367d4357b94647661a777751306d2ec328ab3" }
+jxl-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/jxl-tracer", rev = "1c187c27183cdfa1ad49b0897f9a361c5b7b4233" }
 # WebP: pages read, and the converter's lossless ones made. Pure Rust, no
 # `unsafe`, not on crates.io: pinned to a commit (deny.toml allows its source).
 webp-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/webp-tracer", rev = "87c4f08bbc173b9a86f17e03ae599528ade3f96b" }
@@ -39,14 +47,18 @@ koma-avif = { path = "../koma-avif" }
 # Video thumbnails: one AV1 frame, through rav1d on one thread (in the
 # sandbox's child), in koma-av1.
 koma-av1 = { path = "../koma-av1" }
-# H.264 and HEVC key frames: threers' decoders, vendored (pure Rust, MIT).
-koma-h26x = { path = "../koma-h26x" }
+# Videos: MP4, MOV, Matroska and WebM files read, and their H.264, HEVC, VP8
+# and VP9 key frames decoded.
+mp4-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/mp4-tracer", rev = "4c82a8b144ea8666bf3d112472134fcbf5cb1231" }
+mkv-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/mkv-tracer", rev = "dc3b572aa33fb054fd92ffa1dc716fe424d0984a" }
+r264-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/r264-tracer", rev = "7ac1624b55e31ea791849e4939ab47940200d364" }
+# Without its `simd` feature, which is `unsafe` code.
+r265-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/r265-tracer", rev = "1c8e127a4c95f679faacb04462599464fc7b4256", default-features = false }
+vpx-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/vpx-tracer", rev = "70ffa1bb244c1b47840683aa57669d876ad68c27" }
 # AVIF pages decoded through rav1d (a Rust port of dav1d, its x86_64
 # assembly built with nasm); avif-parse reads a page's size first.
 avif-decode = { version = "3.0.0", default-features = false }
 avif-parse = "2.1"
-# JPEG XL pages decoded in pure Rust (M11), on the worker's own threads.
-jxl-oxide = { version = "0.12.6", default-features = false }
 # HEIC pages decoded in pure Rust, without `unsafe` or dependencies of its
 # own. Not on crates.io: held to one commit, so it changes only here.
 heic-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/heic-tracer", rev = "fc7fef4412e5c31556b816839caf7171c36d86e9" }
@@ -75,6 +87,8 @@ hayro = "0.9.0"
 
 [dev-dependencies]
 blake3 = "1.8"
+# Test pages in PNG and GIF, and copies read back by other decoders than ours.
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "gif", "bmp"] }
 # Test pages in JPEG.
 jpeg-encoder = { version = "0.7.1", default-features = false, features = ["std"] }
 # Test pages in JPEG XL (lossless, pure Rust).
