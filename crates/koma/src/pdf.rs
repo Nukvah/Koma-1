@@ -102,16 +102,13 @@ fn draw<'a>(
         .iter()
         .flat_map(|p| [p[0], p[1], p[2]])
         .collect();
-    png(pw, ph, image::ColorType::Rgb8, &rgb)
+    png(pw, ph, false, &rgb)
 }
 
-fn png(w: u32, h: u32, color: image::ColorType, data: &[u8]) -> Result<Vec<u8>, String> {
-    use image::ImageEncoder;
-    let mut out = Vec::new();
-    image::codecs::png::PngEncoder::new(&mut out)
-        .write_image(data, w, h, color.into())
-        .map_err(|e| format!("cannot write a page: {e}"))?;
-    Ok(out)
+/// A page kept in the library: compressed well.
+fn png(w: u32, h: u32, gray: bool, data: &[u8]) -> Result<Vec<u8>, String> {
+    crate::variants::encode_png(w, h, gray, data, png_tracer::Effort::Balanced)
+        .map_err(|e| format!("cannot write a page: {e}"))
 }
 
 /// The one picture of a scanned page.
@@ -206,8 +203,8 @@ impl Device<'_> for Probe {
                     return; // see-through: drawn instead
                 }
                 self.picture = match image {
-                    ImageData::Rgb(p) => png(p.width, p.height, image::ColorType::Rgb8, &p.data),
-                    ImageData::Luma(p) => png(p.width, p.height, image::ColorType::L8, &p.data),
+                    ImageData::Rgb(p) => png(p.width, p.height, false, &p.data),
+                    ImageData::Luma(p) => png(p.width, p.height, true, &p.data),
                 }
                 .ok()
                 .map(Picture::Pixels);

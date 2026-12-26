@@ -18,36 +18,16 @@ fn temp_root(name: &str) -> PathBuf {
     root
 }
 
-fn boxed(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
-    let mut b = ((body.len() + 8) as u32).to_be_bytes().to_vec();
-    b.extend_from_slice(kind);
-    b.extend_from_slice(body);
-    b
-}
-
-/// A made-up MP4: `ms` long at time scale 1000, `w` × `h`; `seed` makes
-/// its bytes its own.
+/// A made-up MP4: `ms` long at time scale 1000, `w` × `h`, with no picture
+/// in it; `seed` makes its bytes its own.
 fn mp4(ms: u32, w: u32, h: u32, seed: u8) -> Vec<u8> {
-    let mut mvhd = vec![0u8; 100];
-    mvhd[12..16].copy_from_slice(&1000u32.to_be_bytes());
-    mvhd[16..20].copy_from_slice(&ms.to_be_bytes());
-    let mut tkhd = vec![0u8; 84];
-    tkhd[76..80].copy_from_slice(&(w << 16).to_be_bytes());
-    tkhd[80..84].copy_from_slice(&(h << 16).to_be_bytes());
-    let moov = boxed(
-        b"moov",
-        &[
-            boxed(b"mvhd", &mvhd),
-            boxed(b"trak", &boxed(b"tkhd", &tkhd)),
-        ]
-        .concat(),
-    );
-    [
-        boxed(b"ftyp", b"isom\0\0\0\0"),
-        boxed(b"mdat", &vec![seed; 4096]),
-        moov,
-    ]
-    .concat()
+    use mp4_tracer::{Codec, Format, SampleDescription, SampleInfo, TrackSettings, Writer};
+    let mut out = Writer::new(std::io::Cursor::new(Vec::new()), Format::Mp4).unwrap();
+    let kind = SampleDescription::for_video(Codec::H264, &[1, 2, 3], w, h);
+    let track = out.add_track(TrackSettings::new(1000, kind)).unwrap();
+    out.write_sample(track, SampleInfo::new(0, ms), &[seed; 4096])
+        .unwrap();
+    out.finish().unwrap().into_inner()
 }
 
 fn summary(v: &[Video]) -> Vec<(String, i64, Option<u64>, Option<Size>)> {
@@ -252,8 +232,8 @@ fn a_videos_thumbnail_is_made_from_its_first_key_frame() {
 
     // Nothing left to make: a second pass queues nothing.
     assert_eq!(c.queue_copies(koma::copies::VERSION).unwrap(), 0);
-    // An H.264 video left as unsupported before its decoder came in is
-    // tried again; another codec left so is not.
+    // A video left as unsupported before its decoder came in is tried
+    // again; one no decoder of now reads is not.
     let unsupported = |c: &mut Catalog, hash, what| {
         c.store_copies(
             hash,
@@ -264,15 +244,15 @@ fn a_videos_thumbnail_is_made_from_its_first_key_frame() {
         )
         .unwrap();
     };
-    unsupported(&mut c, &v[2].hash, "this kind of video");
+    unsupported(&mut c, &v[2].hash, "another kind of video");
     assert_eq!(c.queue_copies(koma::copies::VERSION).unwrap(), 0);
-    unsupported(&mut c, &v[1].hash, "H.264 video");
+    unsupported(&mut c, &v[1].hash, "this kind of video");
     assert_eq!(c.queue_copies(koma::copies::VERSION).unwrap(), 1);
     let _ = fs::remove_dir_all(&root);
 }
 
 /// Hostile frames are decoded in the sandbox's child (rav1d can abort the
-/// process it runs in; AV1, H.264 and HEVC alike): a frame with bytes changed is a picture or an
+/// process it runs in; every codec alike): a frame with bytes changed is a picture or an
 /// error, never the end of the caller. Turned videos come out turned.
 #[test]
 fn frames_are_decoded_in_the_sandbox() {
@@ -297,6 +277,8 @@ fn frames_are_decoded_in_the_sandbox() {
         &clip[..],
         &include_bytes!("clips/h264.mp4")[..],
         &include_bytes!("clips/hevc.mkv")[..],
+        &include_bytes!("clips/vp8.webm")[..],
+        &include_bytes!("clips/vp9.webm")[..],
     ] {
         let f = koma::video::key_frame(clip, 0, clip.len() as u64).unwrap();
         let p = in_sandbox(
@@ -307,9 +289,11 @@ fn frames_are_decoded_in_the_sandbox() {
         );
         assert_eq!(p.map(|p| (p.width, p.height)).ok(), Some((96, 64)));
         let (mut pictures, mut errors) = (0, 0);
-        for i in f.offset..f.offset + f.length {
+        let at = clip.windows(f.data.len()).position(|w| w == f.data);
+        let at = at.expect("the frame, as it is in the clip");
+        for i in at..at + f.data.len() {
             let mut m = clip.to_vec();
-            m[i as usize] ^= 0x5A;
+            m[i] ^= 0x5A;
             fs::write(&path, &m).unwrap();
             match in_sandbox(&path, 0, m.len() as u64, &Limits::default()) {
                 Ok(p) => {
@@ -320,7 +304,7 @@ fn frames_are_decoded_in_the_sandbox() {
             }
         }
         // Every byte of the frame tried; some changes still decode.
-        assert_eq!(pictures + errors, f.length as usize);
+        assert_eq!(pictures + errors, f.data.len());
         assert!(errors > 0, "{:?}: {pictures} {errors}", f.codec);
     }
     let _ = fs::remove_dir_all(&root);

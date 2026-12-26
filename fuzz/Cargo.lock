@@ -389,12 +389,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "color_quant"
-version = "1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3d7b894f5411737b7867f4827955924d7c254fc9f4d91a6aad6b097804b1018b"
-
-[[package]]
 name = "const-oid"
 version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -787,14 +781,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "gif"
-version = "0.14.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ee8cfcc411d9adbbaba82fb72661cc1bcca13e8bba98b364e62b2dba8f960159"
-dependencies = [
- "color_quant",
- "weezl",
-]
+name = "gif-tracer"
+version = "0.1.0"
+source = "git+https://github.com/Xzpy909/gif-tracer?rev=a92367d4357b94647661a777751306d2ec328ab3#a92367d4357b94647661a777751306d2ec328ab3"
 
 [[package]]
 name = "glifo"
@@ -1100,13 +1089,9 @@ checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
 dependencies = [
  "bytemuck",
  "byteorder-lite",
- "color_quant",
- "gif",
  "moxcms",
  "num-traits",
  "png",
- "zune-core",
- "zune-jpeg",
 ]
 
 [[package]]
@@ -1130,6 +1115,11 @@ dependencies = [
  "getrandom 0.4.3",
  "libc",
 ]
+
+[[package]]
+name = "jpeg-tracer"
+version = "0.1.0"
+source = "git+https://github.com/Xzpy909/jpeg-tracer?rev=18deb6c0e11e285e76fdb7db4b39b3aadf58867b#18deb6c0e11e285e76fdb7db4b39b3aadf58867b"
 
 [[package]]
 name = "jpegli"
@@ -1166,180 +1156,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "jxl-bitstream"
-version = "1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b480e752277e29eb4054f69546887a9b84656fe78c08f54ba5850ced98a378fe"
-dependencies = [
- "tracing",
-]
-
-[[package]]
-name = "jxl-coding"
-version = "1.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cd972bcd125e776f1eb241ac50e39f956095a1c2770c64736c968f8946bd9a3c"
-dependencies = [
- "jxl-bitstream",
- "tracing",
-]
-
-[[package]]
-name = "jxl-color"
-version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f316b1358c1711755b3ee8e8cb5c4a1dad12e796233088a7a513440782de80b2"
-dependencies = [
- "jxl-bitstream",
- "jxl-coding",
- "jxl-grid",
- "jxl-image",
- "jxl-oxide-common",
- "jxl-threadpool",
- "tracing",
-]
-
-[[package]]
-name = "jxl-frame"
-version = "0.13.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2d967c6fd669c7c01060b5022d8835fa82fd46b06ffc98b549f17600a097c2b3"
-dependencies = [
- "jxl-bitstream",
- "jxl-coding",
- "jxl-grid",
- "jxl-image",
- "jxl-modular",
- "jxl-oxide-common",
- "jxl-threadpool",
- "jxl-vardct",
- "tracing",
-]
-
-[[package]]
-name = "jxl-grid"
-version = "0.6.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "01671307879a033bfa52e6e8784b941aca770b3f3a7d33830b455b6844f793fb"
-dependencies = [
- "tracing",
-]
-
-[[package]]
-name = "jxl-image"
-version = "0.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c5f752d62577c702a94dbbce4045caf08cb58639e8a4d56464b40ecf33ffe565"
-dependencies = [
- "jxl-bitstream",
- "jxl-grid",
- "jxl-oxide-common",
- "tracing",
-]
-
-[[package]]
-name = "jxl-jbr"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e35d032bcec660647828527ff42c6f5776d2fd44b8357f9f6d9ac6dc07218e46"
-dependencies = [
- "brotli-decompressor",
- "jxl-bitstream",
- "jxl-frame",
- "jxl-grid",
- "jxl-image",
- "jxl-modular",
- "jxl-oxide-common",
- "jxl-threadpool",
- "jxl-vardct",
- "tracing",
-]
-
-[[package]]
-name = "jxl-modular"
-version = "0.11.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2a2f045b24c738dd91d482be385512b512721ae08a671bd4b27bf1c47f215235"
-dependencies = [
- "jxl-bitstream",
- "jxl-coding",
- "jxl-grid",
- "jxl-oxide-common",
- "jxl-threadpool",
- "tracing",
-]
-
-[[package]]
-name = "jxl-oxide"
-version = "0.12.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d36c662923f47586880211f3bc7c0d83fb3a9b410d278c7bde93450748abeef3"
-dependencies = [
- "brotli-decompressor",
- "jxl-bitstream",
- "jxl-color",
- "jxl-frame",
- "jxl-grid",
- "jxl-image",
- "jxl-jbr",
- "jxl-oxide-common",
- "jxl-render",
- "jxl-threadpool",
- "tracing",
-]
-
-[[package]]
-name = "jxl-oxide-common"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b62394c5021b3a9e7e0dbb2d639d555d019090c9946c39f6d3b09d390db4157b"
-dependencies = [
- "jxl-bitstream",
-]
-
-[[package]]
-name = "jxl-render"
-version = "0.12.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d34386bfdb6a19b5a30cc9beb4d475d537422c31ae8c39bb69640fcce3fcaf19"
-dependencies = [
- "bytemuck",
- "jxl-bitstream",
- "jxl-coding",
- "jxl-color",
- "jxl-frame",
- "jxl-grid",
- "jxl-image",
- "jxl-modular",
- "jxl-oxide-common",
- "jxl-threadpool",
- "jxl-vardct",
- "tracing",
-]
-
-[[package]]
-name = "jxl-threadpool"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "25f15eb830aa77a7f21148d72e153562a26bfe570139bd4922eab1908dd499d3"
-dependencies = [
- "tracing",
-]
-
-[[package]]
-name = "jxl-vardct"
-version = "0.11.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce72a18c6d3a47172ab6c479be2bdb56f22066b5d7092663f03b4490820b4511"
-dependencies = [
- "jxl-bitstream",
- "jxl-coding",
- "jxl-grid",
- "jxl-modular",
- "jxl-oxide-common",
- "jxl-threadpool",
- "tracing",
-]
+name = "jxl-tracer"
+version = "0.1.0"
+source = "git+https://github.com/Xzpy909/jxl-tracer?rev=1c187c27183cdfa1ad49b0897f9a361c5b7b4233#1c187c27183cdfa1ad49b0897f9a361c5b7b4233"
 
 [[package]]
 name = "koma"
@@ -1356,21 +1175,27 @@ dependencies = [
  "fast_image_resize",
  "flate2",
  "getrandom 0.4.3",
+ "gif-tracer",
  "hayro",
  "heic-tracer",
  "http-body",
  "image",
- "jxl-oxide",
+ "jpeg-tracer",
+ "jxl-tracer",
  "koma-av1",
  "koma-avif",
- "koma-h26x",
  "koma-jpegli",
  "koma-update",
  "koma-windows",
  "libc",
  "maud",
+ "mkv-tracer",
+ "mp4-tracer",
  "p256",
+ "png-tracer",
  "quick-xml",
+ "r264-tracer",
+ "r265-tracer",
  "rars",
  "rusqlite",
  "rustix",
@@ -1381,6 +1206,7 @@ dependencies = [
  "sha2",
  "tokio",
  "ureq",
+ "vpx-tracer",
  "webp-tracer",
  "winresource",
 ]
@@ -1406,10 +1232,6 @@ dependencies = [
  "koma",
  "libfuzzer-sys",
 ]
-
-[[package]]
-name = "koma-h26x"
-version = "0.1.2"
 
 [[package]]
 name = "koma-jpegli"
@@ -1618,6 +1440,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "mkv-tracer"
+version = "0.1.0"
+source = "git+https://github.com/Xzpy909/mkv-tracer?rev=dc3b572aa33fb054fd92ffa1dc716fe424d0984a#dc3b572aa33fb054fd92ffa1dc716fe424d0984a"
+
+[[package]]
 name = "moxcms"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1626,6 +1453,11 @@ dependencies = [
  "num-traits",
  "pxfm",
 ]
+
+[[package]]
+name = "mp4-tracer"
+version = "0.1.0"
+source = "git+https://github.com/Xzpy909/mp4-tracer?rev=4c82a8b144ea8666bf3d112472134fcbf5cb1231#4c82a8b144ea8666bf3d112472134fcbf5cb1231"
 
 [[package]]
 name = "multiversion_no_op"
@@ -1828,6 +1660,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "png-tracer"
+version = "0.1.0"
+source = "git+https://github.com/Xzpy909/png-tracer?rev=8eae1ea7f64cd1c8b22a79196f6c20967a9910a5#8eae1ea7f64cd1c8b22a79196f6c20967a9910a5"
+
+[[package]]
 name = "polycool"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1919,6 +1756,16 @@ name = "r-efi"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+
+[[package]]
+name = "r264-tracer"
+version = "0.1.0"
+source = "git+https://github.com/Xzpy909/r264-tracer?rev=7ac1624b55e31ea791849e4939ab47940200d364#7ac1624b55e31ea791849e4939ab47940200d364"
+
+[[package]]
+name = "r265-tracer"
+version = "0.1.0"
+source = "git+https://github.com/Xzpy909/r265-tracer?rev=1c8e127a4c95f679faacb04462599464fc7b4256#1c8e127a4c95f679faacb04462599464fc7b4256"
 
 [[package]]
 name = "rand_core"
@@ -2507,25 +2354,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8df9b6e13f2d32c91b9bd719c00d1958837bc7dec474d94952798cc8e69eeec3"
 
 [[package]]
-name = "tracing"
-version = "0.1.44"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "63e71662fa4b2a2c3a26f570f037eb95bb1f85397f3cd8076caed2f026a6d100"
-dependencies = [
- "pin-project-lite",
- "tracing-core",
-]
-
-[[package]]
-name = "tracing-core"
-version = "0.1.36"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
-dependencies = [
- "once_cell",
-]
-
-[[package]]
 name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2619,6 +2447,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
+name = "vpx-tracer"
+version = "0.1.0"
+source = "git+https://github.com/Xzpy909/vpx-tracer?rev=70ffa1bb244c1b47840683aa57669d876ad68c27#70ffa1bb244c1b47840683aa57669d876ad68c27"
+
+[[package]]
 name = "wasi"
 version = "0.11.1+wasi-snapshot-preview1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2681,12 +2514,6 @@ checksum = "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297"
 dependencies = [
  "rustls-pki-types",
 ]
-
-[[package]]
-name = "weezl"
-version = "0.1.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
 
 [[package]]
 name = "windows-core"

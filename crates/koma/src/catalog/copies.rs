@@ -101,12 +101,15 @@ fn needing(screen_changed: bool) -> String {
 /// A video of a present book with no thumbnail made with version ?1
 /// (video thumbnails, docs/video-thumbnails.md): its copies are kept by
 /// its hash like a page's.
-/// H.264 and HEVC videos were left as unsupported until their decoders came
-/// in: their thumbnails are tried again, by the error they were left with.
+/// H.264 and HEVC videos, then VP8, VP9 and fragmented MP4 ones, were left as
+/// unsupported until their decoders came in: their thumbnails are tried
+/// again, by the error they were left with
+/// ([`crate::video_frame::UNSUPPORTED`] is worded otherwise).
 const VIDEOS_NEEDING: &str = "FROM books JOIN videos ON videos.book_id = books.id
      LEFT JOIN copy_pages c ON c.hash = videos.hash
      WHERE books.gone IS NULL AND (c.hash IS NULL OR c.version <> ?1
-           OR c.error IN ('no copies for H.264 video pages', 'no copies for HEVC video pages'))";
+           OR c.error IN ('no copies for H.264 video pages', 'no copies for HEVC video pages',
+                       'no copies for this kind of video pages'))";
 
 /// A copy of the chain before schema 27 (`old_copies`), named
 /// `<hash>.<width>.v<version>.<format>`.

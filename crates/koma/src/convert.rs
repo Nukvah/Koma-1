@@ -32,10 +32,11 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::{self, BufWriter, Cursor, Write};
+use std::io::{self, BufWriter, Write};
 use std::path::Path;
 use std::sync::{Mutex, mpsc};
 
+use image::metadata::Orientation;
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
 use webp_tracer::{ColorType, Effort, EncodeError};
@@ -319,35 +320,25 @@ fn lossless_page(
     format: &str,
     limits: &Limits,
 ) -> Result<Option<(Vec<u8>, &'static str)>, variants::Error> {
-    use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
-    let fmt = match format {
-        "png" => ImageFormat::Png,
-        "bmp" => ImageFormat::Bmp,
-        // Lossy already, or animated (GIF): left as they are.
-        _ => return Ok(None),
-    };
+    // Lossy already, or animated (GIF): left as they are.
+    if !matches!(format, "png" | "bmp") {
+        return Ok(None);
+    }
     // An APNG: a still WebP would keep only its first frame.
     if crate::motion::moves(bytes, format) {
         return Ok(None);
     }
-    let mut reader = ImageReader::with_format(Cursor::new(bytes), fmt);
-    let mut image_limits = image::Limits::default();
-    image_limits.max_alloc = Some(limits.max_alloc);
-    reader.limits(image_limits);
-    let err = |e: image::ImageError| variants::Error::Decode(e.to_string());
-    let mut decoder = reader.into_decoder().map_err(err)?;
-    let (w, h) = decoder.dimensions();
-    if u64::from(w) * u64::from(h) > limits.max_pixels {
-        return Err(variants::Error::Limit("too many pixels"));
-    }
-    // A turned page would lose its turn: WebP has no orientation here.
-    if !matches!(
-        decoder.orientation().map_err(err)?,
-        image::metadata::Orientation::NoTransforms
-    ) {
-        return Ok(None);
-    }
-    let image = DynamicImage::from_decoder(decoder).map_err(err)?;
+    let image = if format == "png" {
+        let (image, orientation) = variants::decode_png(bytes, limits)?;
+        // A turned page would lose its turn: WebP has no orientation here.
+        if orientation != Orientation::NoTransforms {
+            return Ok(None);
+        }
+        image
+    } else {
+        variants::decode_bmp(bytes, limits)?
+    };
+    let (w, h) = (image.width(), image.height());
     let colour = image.color();
     // 16 bits a channel would come out as 8: not the same pixels.
     if colour.bits_per_pixel() > 8 * u16::from(colour.channel_count()) {

@@ -613,12 +613,12 @@ fn make_video(library: &Path, blobs: &BlobStore, limits: &Limits, task: &CopyTas
         Ok(f) => f,
         Err(e) => return Made::Unreadable(e.to_string()),
     };
-    // Found here (safe Rust, bounded): a codec not decoded starts no child.
-    let Some(frame) = crate::video::key_frame(&file, base, place.length) else {
-        return Made::Done(Err(Error::Unsupported("this kind of video")));
+    // Read here (safe Rust, bounded): a codec not decoded starts no child.
+    let Some(codec) = crate::video::codec(&file, base, place.length) else {
+        return Made::Done(Err(crate::video_frame::UNSUPPORTED));
     };
     drop(file);
-    if let Err(e) = crate::video_frame::decodes(&frame.codec) {
+    if let Err(e) = crate::video_frame::decodes(&codec) {
         return Made::Done(Err(e));
     }
     let made = crate::video_frame::in_sandbox(&path, base, place.length, limits).and_then(|p| {

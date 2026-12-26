@@ -37,8 +37,8 @@ what the fluid pages already do.
 - Photo sets and video (M10, done: [prototype/m10-progress.md](prototype/m10-progress.md)):
   videos in a set played between photos. Video thumbnails from a frame
   extractor of Koma-1's own ([video-thumbnails.md](video-thumbnails.md)):
-  AV1, H.264 and HEVC done, decoded in the sandbox. Other videos keep a
-  placeholder tile.
+  AV1, H.264, HEVC, VP8 and VP9 done, decoded in the sandbox. Other videos
+  keep a placeholder tile.
 - Hostile formats and integrity (M11, done: [prototype/m11-progress.md](prototype/m11-progress.md)): CBR, PDF (pages extracted once,
   the file kept as the original) and fixed-layout EPUB in a sandbox; JPEG XL
   (HEIC since, through heic-tracer); `koma scrub`.

@@ -6,17 +6,20 @@ libjxl), Copyright (c) the JPEG XL Project Authors, and Highway, Copyright (c)
 the Highway Project Authors, both under the BSD 3-Clause licence, for JPEG; and
 libavif, Copyright (c) 2019 its authors, and libaom, Copyright (c) 2016,
 Alliance for Open Media, both under the BSD 2-Clause licence (libaom also under
-the Alliance for Open Media Patent License 1.0), for AVIF. WebP is read and made
-with webp-tracer, under the MIT or Apache-2.0 licence, some of its tables and
-its quality curve from libwebp, Copyright (c) 2010, Google Inc., under the BSD
-3-Clause licence. AVIF pages are read with rav1d, Copyright (c) 2018-2024,
+the Alliance for Open Media Patent License 1.0), for AVIF. JPEG, PNG, GIF,
+WebP, HEIC and JPEG XL are read with the libraries named after them (jpeg-tracer,
+png-tracer, gif-tracer, webp-tracer, heic-tracer and jxl-tracer), and videos with
+mp4-tracer, mkv-tracer, r264-tracer (H.264), r265-tracer (HEVC) and vpx-tracer
+(VP8 and VP9), all under the MIT or Apache-2.0 licence. Parts of three come from
+elsewhere, under the BSD 3-Clause licence: some of webp-tracer's tables and its
+quality curve from libwebp, Copyright (c) 2010, Google Inc.; tables of vpx-tracer
+from libvpx, Copyright (c) 2010, The WebM Project authors; and parts of jxl-tracer
+from libjxl, Copyright (c) the JPEG XL Project Authors. AVIF pages are read with rav1d, Copyright (c) 2018-2024,
 VideoLAN, the dav1d authors and the Internet Security Research Group, under the
 BSD 2-Clause licence, and avif-decode, Copyright (c) 2021 its authors, under the
 BSD 3-Clause licence; avif-parse, which reads their boxes, is under the Mozilla
-Public License 2.0, its source unmodified on crates.io. Video thumbnails are
-decoded with rav1d (AV1) and with threers' H.264 and HEVC decoders, from
-threers-codec 0.1.2, under the MIT licence, vendored in `crates/koma-h26x` with
-their notice. PDF pages are drawn with hayro, which includes the standard PDF
+Public License 2.0, its source unmodified on crates.io. The key frames of AV1
+videos are decoded with rav1d too. PDF pages are drawn with hayro, which includes the standard PDF
 fonts from PDFium, Copyright 2014 PDFium Authors (original code Copyright 2014
 Foxit Software Inc.), and Adobe's CMap resources, Copyright 1990-2023 Adobe,
 both under the BSD 3-Clause licence. Every other dependency is under the MIT,

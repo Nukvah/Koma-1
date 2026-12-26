@@ -8,7 +8,6 @@
 | `crates/koma-fixtures` | Made-up test material: PNG pages, zip and 7z writers, a test library |
 | `crates/koma-jpegli` | JPEG encoding: one safe function over jpegli (C++, built with CMake), no `unsafe` of its own |
 | `crates/koma-av1` | One AV1 frame decoded for a video's thumbnail: rav1d on one thread behind one safe function, run only in the sandbox's child |
-| `crates/koma-h26x` | One H.264 or HEVC key frame decoded for a video's thumbnail: threers' decoders (MIT, `LICENSE-threers`), vendored, safe Rust without threads, run only in the sandbox's child |
 | `crates/koma-avif` | AVIF encoding (the converter's Default preset): one safe function over libavif 1.4 and libaom 3.15 (C, built with CMake and nasm; libaom's build also runs Perl, so `perl` must be installed) |
 | `crates/koma-windows` | What the server asks of Windows: the sandbox, the service, the machine's figures. Empty elsewhere |
 | `crates/koma-tray` | `Koma-1.exe`: the icon by the clock on Windows |
@@ -395,25 +394,29 @@ cannot be shown (`koma::copies`; the plan and the measurements are in
   differs from the default this check costs two lookups.
 - A page that becomes a book's cover (a new cover page chosen, a book
   added) is made again with its cover copy.
-- Pages are decoded in Rust (`image`: JPEG, PNG, GIF's first frame, BMP;
-  `webp-tracer`: WebP, an animation's first frame, its size read before
-  anything is decoded; `avif-decode` on rav1d, a Rust port of dav1d: AVIF,
+- Pages are decoded in Rust (`jpeg-tracer`, `png-tracer`, `gif-tracer` and
+  `webp-tracer`, an animation's first frame, the size read before anything
+  is decoded; `image`: BMP; `avif-decode` on rav1d, a Rust port of dav1d: AVIF,
   8 to 12 bits, gray, alpha) and resized with Lanczos3 (`fast_image_resize`). An AVIF
   page's size is read from its AV1 sequence header (`avif-parse`) before
   anything is decoded; its `irot` and `imir` boxes are not applied. rav1d
   builds its assembly on x86_64 with `nasm`, tests included, so `nasm` is
   needed to build at all there. JPEG XL pages (M11) are decoded with
-  `jxl-oxide` (pure Rust): their size from the header first, every
-  allocation counted against the decoder's memory limit, a panic the page's
-  error; CMYK ones are left out. Most browsers cannot show JPEG XL, so such
+  `jxl-tracer`: their size from the header first, the samples the decoder
+  may hold limited by its memory limit (samples, not every allocation: a
+  hostile file of many reference frames can take several times the limit),
+  a panic the page's error; CMYK ones are left out. Most browsers cannot show JPEG XL, so such
   a page always gets a screen copy, and the reader shows it in the page's
   place (`PageImage::url`, `itself` in `reader.js`); the book converter
   offers to make such pages AVIF.
+- The `*-tracer` libraries (https://github.com/Xzpy909) are pure Rust, used
+  without `unsafe`, and not on crates.io: `crates/koma/Cargo.toml` names each
+  one's commit, and it changes only when that line does (then both lock
+  files, `Cargo.lock` and `fuzz/Cargo.lock`). Videos' thumbnails use them
+  too ([video-thumbnails.md](video-thumbnails.md)).
 - HEIC pages (`heic`; `heif` and `hif` are stored as `heic`) are decoded with
-  [heic-tracer](https://github.com/Xzpy909/heic-tracer) (pure Rust, no
-  `unsafe`, no dependencies), on one thread, as the worker decodes a page per
-  CPU already. It is not on crates.io: `crates/koma/Cargo.toml` names the
-  commit, and it changes only when that line does. The decoder applies the
+  [heic-tracer](https://github.com/Xzpy909/heic-tracer), on one thread, as
+  the worker decodes a page per CPU already. The decoder applies the
   file's rotation, mirroring and cropping, so the orientation in the EXIF is
   left alone: applying it too would turn photos twice. It takes up to 10
   bytes a pixel, counted before decoding and against the worker's memory

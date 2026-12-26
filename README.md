@@ -75,9 +75,7 @@ The user docs are on the [website](https://nukvah.github.io/koma1/docs/).
 ## Licence
 
 Koma-1 is licensed under either of the [MIT licence](LICENSE-MIT) or the
-[Apache License, Version 2.0](LICENSE-APACHE), at your option. The H.264 and
-HEVC decoders in `crates/koma-h26x` come from threers, under the
-[MIT licence](crates/koma-h26x/LICENSE-threers).
+[Apache License, Version 2.0](LICENSE-APACHE), at your option.
 
 Unless you say otherwise, any contribution you submit for inclusion in Koma-1,
 as defined in the Apache-2.0 licence, is dual licensed as above, without any
