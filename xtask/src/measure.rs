@@ -715,6 +715,7 @@ fn licences(image: &str) -> Result<(), String> {
     let found = [
         ("LICENSE-MIT", "MIT License"),
         ("LICENSE-APACHE", "Apache License"),
+        ("NOTICE", "Copyright 2026 xzpy"),
         ("THIRD-PARTY-NOTICES.md", "Independent JPEG Group"),
         ("THIRD-PARTY-LICENCES.txt", "Alliance for Open Media"),
     ]

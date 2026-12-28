@@ -27,7 +27,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
  && mkdir /data /licenses \
  && cargo run --locked --package xtask -- notices \
         --target "$(rustc -vV | sed -n 's/^host: //p')" > /licenses/THIRD-PARTY-LICENCES.txt \
- && cp LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES.md /licenses/
+ && cp LICENSE-MIT LICENSE-APACHE NOTICE THIRD-PARTY-NOTICES.md /licenses/
 
 FROM scratch
 LABEL org.opencontainers.image.title="Koma-1" \

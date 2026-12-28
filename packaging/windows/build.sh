@@ -25,7 +25,7 @@ stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/licences"
 cp "$built/koma.exe" "$built/Koma-1.exe" "$stage/"
-cp LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES.md "$stage/licences/"
+cp LICENSE-MIT LICENSE-APACHE NOTICE THIRD-PARTY-NOTICES.md "$stage/licences/"
 cargo run --quiet --locked -p xtask -- notices --target "$target" \
     > "$stage/licences/THIRD-PARTY-LICENCES.txt"
 

@@ -49,6 +49,7 @@ Check 'and nothing is installed' (-not (Get-Service Koma-1 -ErrorAction Silently
 New-Item -ItemType Directory "$data\blobs" | Out-Null
 Copy-Item -Recurse $Library "$data\library"
 Check 'it installs' ((Install "/DATA=`"$data`"") -eq 0)
+Check 'its notice is there' (Select-String -Quiet 'Copyright 2026 xzpy' "$program\licences\NOTICE")
 $service = Get-Service Koma-1
 Check 'its service runs' ($service.Status -eq 'Running')
 Check 'and starts with the computer' ($service.StartType -eq 'Automatic')
