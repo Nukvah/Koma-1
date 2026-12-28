@@ -8,7 +8,8 @@ libavif, Copyright (c) 2019 its authors, and libaom, Copyright (c) 2016,
 Alliance for Open Media, both under the BSD 2-Clause licence (libaom also under
 the Alliance for Open Media Patent License 1.0), for AVIF. JPEG, PNG, GIF,
 WebP, HEIC and JPEG XL are read with the libraries named after them (jpeg-tracer,
-png-tracer, gif-tracer, webp-tracer, heic-tracer and jxl-tracer), and videos with
+png-tracer, gif-tracer, webp-tracer, heic-tracer and jxl-tracer), BMP with
+image-tracer, and videos with
 mp4-tracer, mkv-tracer, r264-tracer (H.264), r265-tracer (HEVC) and vpx-tracer
 (VP8 and VP9), all under the MIT or Apache-2.0 licence. Parts of three come from
 elsewhere, under the BSD 3-Clause licence: some of webp-tracer's tables and its

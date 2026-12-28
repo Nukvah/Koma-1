@@ -396,7 +396,7 @@ cannot be shown (`koma::copies`; the plan and the measurements are in
   added) is made again with its cover copy.
 - Pages are decoded in Rust (`jpeg-tracer`, `png-tracer`, `gif-tracer` and
   `webp-tracer`, an animation's first frame, the size read before anything
-  is decoded; `image`: BMP; `avif-decode` on rav1d, a Rust port of dav1d: AVIF,
+  is decoded; `image-tracer`: BMP; `avif-decode` on rav1d, a Rust port of dav1d: AVIF,
   8 to 12 bits, gray, alpha) and resized with Lanczos3 (`fast_image_resize`). An AVIF
   page's size is read from its AV1 sequence header (`avif-parse`) before
   anything is decoded; its `irot` and `imir` boxes are not applied. rav1d

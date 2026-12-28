@@ -11,24 +11,21 @@
 //!
 //! Pages are hostile input: the size is checked against [`Limits`] before
 //! the pixels are decoded, and the decoder's allocations are capped too.
-//! JPEG, PNG, GIF (first frame), WebP, JPEG XL and HEIC pages are decoded
-//! through the *-tracer libraries (safe Rust), AVIF through rav1d
-//! ([`decode_avif`]) and BMP through `image`.
+//! JPEG, PNG, GIF (first frame), WebP, JPEG XL, HEIC and BMP pages are
+//! decoded through the *-tracer libraries (safe Rust), AVIF through rav1d
+//! ([`decode_avif`]).
 //!
 //! (The module is named for the page variants it made before schema 27:
 //! JPEG, WebP and AVIF copies at three widths, replaced by crate::copies.)
 
 use std::fmt;
 use std::fs::{self, File};
-use std::io::{self, Cursor};
+use std::io;
 use std::path::{Component, Path};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use image::metadata::Orientation;
-use image::{
-    DynamicImage, GrayAlphaImage, GrayImage, ImageDecoder, ImageFormat, ImageReader, RgbImage,
-    RgbaImage,
-};
+use image::{DynamicImage, GrayAlphaImage, GrayImage, ImageFormat, RgbImage, RgbaImage};
 use webp_tracer::ColorType;
 
 use crate::blobs::BlobStore;
@@ -300,17 +297,31 @@ fn decode_gif(bytes: &[u8], limits: &Limits) -> Result<DynamicImage, Error> {
     .unwrap_or_else(|_| Err(Error::Decode("the GIF decoder failed".into())))
 }
 
-/// A BMP page's picture, through `image`.
+/// Most bytes image-tracer takes for a pixel of a BMP: RGBA.
+const BMP_DECODER_BYTES: u64 = 4;
+
+/// A BMP page's picture, through image-tracer. Transparency that covers the
+/// whole page is a mistake of the program that wrote it, and is left out, as
+/// browsers do.
 pub(crate) fn decode_bmp(bytes: &[u8], limits: &Limits) -> Result<DynamicImage, Error> {
-    let mut reader = ImageReader::with_format(Cursor::new(bytes), ImageFormat::Bmp);
-    let mut image_limits = image::Limits::default();
-    image_limits.max_alloc = Some(limits.max_alloc);
-    reader.limits(image_limits);
-    let decoder = reader.into_decoder().map_err(decode_error)?;
-    let (w, h) = decoder.dimensions();
-    let per_pixel = u64::from(decoder.color_type().bytes_per_pixel());
-    check_size(w, h, per_pixel, limits)?;
-    DynamicImage::from_decoder(decoder).map_err(decode_error)
+    use image_tracer::{DecodeError, Samples};
+    let error = |e: DecodeError| match e {
+        DecodeError::TooLarge => Error::Limit("decoder memory"),
+        e => Error::Decode(e.to_string()),
+    };
+    std::panic::catch_unwind(|| {
+        let decoder = image_tracer::bmp::Decoder::new(bytes)
+            .max_bytes(usize::try_from(limits.max_alloc).unwrap_or(usize::MAX));
+        let info = decoder.read_info().map_err(error)?;
+        check_size(info.width, info.height, BMP_DECODER_BYTES, limits)?;
+        let page = decoder.decode().map_err(error)?;
+        let (w, h, channels) = (page.width, page.height, page.channels.count());
+        match page.samples {
+            Samples::U8(data) => image8(w, h, channels, data),
+            _ => Err(Error::Unsupported("this kind of BMP")),
+        }
+    })
+    .unwrap_or_else(|_| Err(Error::Decode("the BMP decoder failed".into())))
 }
 
 /// What webp-tracer takes to decode a page, per pixel: its working pixels
@@ -569,13 +580,6 @@ fn avif_image(image: avif_decode::Image) -> Result<DynamicImage, Error> {
             })?)
         }
     })
-}
-
-fn decode_error(e: image::ImageError) -> Error {
-    match e {
-        image::ImageError::Limits(_) => Error::Limit("decoder memory"),
-        e => Error::Decode(e.to_string()),
-    }
 }
 
 /// Removes alpha (onto white) and picks gray or RGB.
@@ -964,6 +968,53 @@ mod tests {
         assert_eq!(over_white(0, 0), 255);
         assert_eq!(over_white(0, 255), 0);
         assert_eq!(over_white(100, 128), 177);
+    }
+
+    /// A BMP `w` pixels wide of `pixels` (BGRA, the bottom row first), which
+    /// says that its fourth byte is transparency.
+    fn bmp(w: u32, pixels: &[[u8; 4]]) -> Vec<u8> {
+        let h = pixels.len() as u32 / w;
+        let mut out = b"BM".to_vec();
+        let header = [0, 0, 122, 108, w, h, 1 | 32 << 16, 3, 0, 2835, 2835, 0, 0];
+        let masks = [0xff_0000, 0xff00, 0xff, 0xff00_0000];
+        for n in header.into_iter().chain(masks) {
+            out.extend_from_slice(&u32::to_le_bytes(n));
+        }
+        out.resize(122, 0);
+        out.extend_from_slice(pixels.as_flattened());
+        out
+    }
+
+    #[test]
+    fn bmp_pages_are_decoded_and_blank_transparency_is_left_out() {
+        let limits = Limits::default();
+        let p = decode(&bmp(1, &[[0, 0, 200, 255], [200, 0, 0, 0]]), &limits).unwrap();
+        assert_eq!((p.width, p.height, p.gray), (1, 2, false));
+        assert_eq!(p.data, [255, 255, 255, 200, 0, 0]);
+        // Transparency 0 on the whole page: the picture, not a white page.
+        let page = bmp(1, &[[0, 0, 200, 0], [200, 0, 0, 0]]);
+        assert_eq!(decode(&page, &limits).unwrap().data, [0, 0, 200, 200, 0, 0]);
+
+        assert!(matches!(
+            decode(&page[..page.len() - 1], &limits),
+            Err(Error::Decode(_))
+        ));
+        let one_pixel = Limits {
+            max_pixels: 1,
+            ..limits
+        };
+        assert_eq!(
+            decode(&page, &one_pixel).err(),
+            Some(Error::Limit("too many pixels"))
+        );
+        let tiny_alloc = Limits {
+            max_alloc: 7,
+            ..limits
+        };
+        assert_eq!(
+            decode(&page, &tiny_alloc).err(),
+            Some(Error::Limit("decoder memory"))
+        );
     }
 
     #[test]
