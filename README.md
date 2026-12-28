@@ -81,5 +81,9 @@ Unless you say otherwise, any contribution you submit for inclusion in Koma-1,
 as defined in the Apache-2.0 licence, is dual licensed as above, without any
 additional terms or conditions.
 
+If you pass on Koma-1 or a program that contains it, please give credit: keep
+the copyright line and the text of the licence you chose. With the Apache
+License, [NOTICE](NOTICE) belongs to it too.
+
 The libraries, fonts and icons Koma-1 is built with are credited in
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
