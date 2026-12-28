@@ -1115,6 +1115,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "image-tracer"
+version = "0.1.0"
+source = "git+https://github.com/Xzpy909/image-tracer?rev=bc7e37044198cf37df11ce3b0b6e431f6bf58939#bc7e37044198cf37df11ce3b0b6e431f6bf58939"
+
+[[package]]
 name = "imgref"
 version = "1.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1216,6 +1221,7 @@ dependencies = [
  "heic-tracer",
  "http-body",
  "image",
+ "image-tracer",
  "jpeg-encoder",
  "jpeg-tracer",
  "jxl-tracer",

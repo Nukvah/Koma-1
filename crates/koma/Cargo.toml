@@ -28,8 +28,8 @@ flate2 = { version = "1.1", default-features = false, features = ["rust_backend"
 http-body = "1.1"
 # The new UI's pages (src/ui): HTML templates checked when the code compiles.
 maud = "0.27"
-# Pictures in memory, and BMP pages read.
-image = { version = "0.25.10", default-features = false, features = ["bmp"] }
+# Pictures in memory, and what kind a page's bytes are.
+image = { version = "0.25.10", default-features = false }
 koma-jpegli = { path = "../koma-jpegli" }
 # Pages read, and PNGs made (drawn PDF pages, a video's frame out of the
 # sandbox). Pure Rust, no dependencies of their own, not on crates.io: each
@@ -40,6 +40,8 @@ koma-jpegli = { path = "../koma-jpegli" }
 jpeg-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/jpeg-tracer", rev = "44bf5213f64fbc96908e64631bfae2eccfa41106" }
 png-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/png-tracer", rev = "861a3f2aa5816e94b3151cc864fd9a00957dca52" }
 gif-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/gif-tracer", rev = "a92367d4357b94647661a777751306d2ec328ab3" }
+# BMP pages.
+image-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/image-tracer", rev = "bc7e37044198cf37df11ce3b0b6e431f6bf58939" }
 jxl-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/jxl-tracer", rev = "54ee7ce153064bb82c3f1cacce6df823981053a0" }
 # WebP: pages read, and the converter's lossless ones made. Pure Rust, no
 # `unsafe`, not on crates.io: pinned to a commit (deny.toml allows its source).

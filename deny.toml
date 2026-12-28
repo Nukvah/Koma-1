@@ -61,6 +61,7 @@ unknown-git = "deny"
 allow-git = [
     "https://github.com/Xzpy909/gif-tracer",
     "https://github.com/Xzpy909/heic-tracer",
+    "https://github.com/Xzpy909/image-tracer",
     "https://github.com/Xzpy909/jpeg-tracer",
     "https://github.com/Xzpy909/jxl-tracer",
     "https://github.com/Xzpy909/mkv-tracer",
