@@ -3,10 +3,9 @@
 This software is based in part on the work of the Independent JPEG Group
 (through jpegli, built with libjpeg's headers). It includes jpegli (from
 libjxl), Copyright (c) the JPEG XL Project Authors, and Highway, Copyright (c)
-the Highway Project Authors, both under the BSD 3-Clause licence, for JPEG; and
-libavif, Copyright (c) 2019 its authors, and libaom, Copyright (c) 2016,
-Alliance for Open Media, both under the BSD 2-Clause licence (libaom also under
-the Alliance for Open Media Patent License 1.0), for AVIF. JPEG, PNG, GIF,
+the Highway Project Authors, both under the BSD 3-Clause licence, for JPEG. AVIFs
+are made with av1-tracer, under the MIT or Apache-2.0 licence, its tables from
+the AV1 specification, Copyright 2018, The Alliance for Open Media. JPEG, PNG, GIF,
 WebP, HEIC and JPEG XL are read with the libraries named after them (jpeg-tracer,
 png-tracer, gif-tracer, webp-tracer, heic-tracer and jxl-tracer), BMP with
 image-tracer, and videos with

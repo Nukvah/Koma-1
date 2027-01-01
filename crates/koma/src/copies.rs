@@ -10,8 +10,8 @@
 //! - A **screen copy** ([`Kind::Screen`]) for a page bigger than its
 //!   library's [`Screen`] threshold, or in a format browsers cannot show
 //!   ([`shown_by_browsers`]): brought down to the setting's edge.
-//! - Covers and thumbnails are AVIF through libaom ([`Kind::avif`]: 10-bit,
-//!   tuned for image quality, at the owner's settings), each with a JPEG
+//! - Covers and thumbnails are AVIF through av1-tracer ([`Kind::avif`],
+//!   [`crate::encode`]), each with a JPEG
 //!   next to it for browsers without AVIF ([`formats`]); screen copies are
 //!   JPEG only. JPEGs go through jpegli, chroma at full resolution (4:4:4),
 //!   at their kind's quality ([`Kind::quality`]); gray pages stay gray in
@@ -35,6 +35,7 @@ use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer
 
 use crate::blobs::BlobStore;
 use crate::catalog::{self, Catalog, CopyTask};
+use crate::encode;
 use crate::log;
 use crate::scan::ScanError;
 use crate::variants::{self, Error, JobEnd, Limits, Pixels};
@@ -61,26 +62,13 @@ pub const COVER_QUALITY: f32 = 90.0;
 /// jpegli quality of thumbnails' JPEG: distance 1.0, as covers'.
 pub const THUMB_QUALITY: f32 = 90.0;
 
-/// Covers in AVIF: quality 91, speed 6, 10-bit, tuned for image quality.
-/// The owner saw no difference up to 92, which is a fifth bigger; speed 6
-/// takes about 0.3 s on one core, where speed 1 took 10 to 20.
-pub const COVER_AVIF: koma_avif::Options = koma_avif::Options {
-    quality: 91,
-    speed: 6,
-    depth: 10,
-    tune_iq: true,
-};
+/// av1-tracer's quality of covers' AVIF: as good as libaom's 91, which the
+/// owner chose (no difference seen up to 92, a fifth bigger).
+pub const COVER_AVIF: u8 = 93;
 
-/// Thumbnails in AVIF: quality 85, speed 6, 10-bit, tuned for image
-/// quality. Every page has one, so the owner chose speed 6 (under 0.1 s on
-/// one core, against 1 to 5 s at speed 1 for files about 5% smaller), and
-/// raised the quality from 80 to make up for it.
-pub const THUMB_AVIF: koma_avif::Options = koma_avif::Options {
-    quality: 85,
-    speed: 6,
-    depth: 10,
-    tune_iq: true,
-};
+/// av1-tracer's quality of thumbnails' AVIF: as good as libaom's 85, which
+/// the owner chose.
+pub const THUMB_AVIF: u8 = 88;
 
 /// jpegli quality of screen copies: distance 0.46 (jpegli's distance is
 /// `0.1 + (100 - quality) * 0.09`). The owner chose it over 92 (0.82), whose
@@ -125,8 +113,8 @@ impl Kind {
         }
     }
 
-    /// Its AVIF's settings, for the kinds made in AVIF too.
-    pub fn avif(self) -> Option<koma_avif::Options> {
+    /// Its AVIF's quality, for the kinds made in AVIF too.
+    pub fn avif(self) -> Option<u8> {
         match self {
             Kind::Cover => Some(COVER_AVIF),
             Kind::Thumb => Some(THUMB_AVIF),
@@ -490,14 +478,7 @@ fn from_pixels(pixels: Pixels, wanted: &[Wanted], original_len: usize) -> Result
                 }
             })?;
         let avif = match w.kind.avif() {
-            Some(options) => Some(
-                koma_avif::encode_with(&data, w.width, w.height, gray, &options).map_err(|e| {
-                    match e {
-                        koma_avif::Error::Dimensions => Error::Limit("too large for AVIF"),
-                        e => Error::Encode(e.to_string()),
-                    }
-                })?,
-            ),
+            Some(quality) => Some(encode::avif(data, w.width, w.height, gray, quality)?),
             None => None,
         };
         // A screen copy is there to save bytes: none, if it doesn't. Covers

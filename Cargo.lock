@@ -104,6 +104,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
+name = "av1-tracer"
+version = "0.4.0"
+source = "git+https://github.com/Xzpy909/av1-tracer?rev=155b3a3dd98662cfda638e3a1f65f3e668151de7#155b3a3dd98662cfda638e3a1f65f3e668151de7"
+
+[[package]]
 name = "avif-decode"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1206,6 +1211,7 @@ name = "koma"
 version = "1.0.1"
 dependencies = [
  "argon2",
+ "av1-tracer",
  "avif-decode",
  "avif-parse",
  "axum",
@@ -1226,7 +1232,6 @@ dependencies = [
  "jpeg-tracer",
  "jxl-tracer",
  "koma-av1",
- "koma-avif",
  "koma-fixtures",
  "koma-jpegli",
  "koma-update",
@@ -1262,14 +1267,6 @@ name = "koma-av1"
 version = "0.0.0"
 dependencies = [
  "rav1d",
-]
-
-[[package]]
-name = "koma-avif"
-version = "0.0.0"
-dependencies = [
- "avif-decode",
- "libavif-sys",
 ]
 
 [[package]]
@@ -1331,26 +1328,6 @@ name = "leb128"
 version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c83bff1d572d6b9aeef67ddfc8448e4a3737909cb28e81f97c791b9018703e52"
-
-[[package]]
-name = "libaom-sys"
-version = "0.18.1+libaom.3.15.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4fb571e6ba72de3f95bf11a86724aecb2e21a7aa396a205c84e65fb7ac1c842b"
-dependencies = [
- "cmake",
-]
-
-[[package]]
-name = "libavif-sys"
-version = "0.18.0+libavif.1.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d3147ece4edd43fce03ab0b2f465a9c3f852c90adfa205aea4125315e8fb564f"
-dependencies = [
- "cmake",
- "libaom-sys",
- "libc",
-]
 
 [[package]]
 name = "libc"

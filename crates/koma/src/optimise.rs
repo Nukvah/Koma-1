@@ -240,8 +240,8 @@ async fn asked(state: &AppState, me: &Viewer, scope: Scope) -> Result<Asked, Fai
 const HEAVIEST: usize = 12;
 
 /// Pages of the books that the Default preset needs more memory for than
-/// the process may use (M9, wave 6): libaom takes about 28 bytes a pixel,
-/// so a 50 MP photo wants 1.7 GB. They are optimized all the same, one at
+/// the process may use (M9, wave 6): av1-tracer takes about 30 bytes a
+/// pixel, so a 50 MP photo wants 1.5 GB. They are optimized all the same, one at
 /// a time; Optimize Pages says so and asks for it to be accepted.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Heavy {

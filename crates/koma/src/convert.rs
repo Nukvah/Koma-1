@@ -2,7 +2,7 @@
 //! preset, to take less disk, and the book pointed at the new file, its id,
 //! place and reading progress kept.
 //!
-//! - **Presets** ([`Preset`]): Default, AVIF at quality 70, speed 6, a
+//! - **Presets** ([`Preset`]): Default, AVIF, a
 //!   black-and-white page in grayscale; Lossless, lossless WebP for PNG and
 //!   BMP pages, the same pixels.
 //! - **Safe.** Each page is encoded and decoded back before it counts: the
@@ -52,26 +52,16 @@ use crate::log;
 use crate::scan::ScanError;
 use crate::variants::{self, Limits};
 
-/// AVIF quality of the Default preset (libavif's, as `avifenc -q`).
-pub const AVIF_QUALITY: u8 = 70;
-/// libaom's speed for the Default preset (as `avifenc -s`): the preset was
-/// chosen on libaom at these two values. A book is converted once.
-pub const AVIF_SPEED: u8 = 6;
+/// av1-tracer's quality of the Default preset's AVIF, for gray pages and for
+/// colour ones: as good as libaom's 70, which the preset was chosen on. Line
+/// art needs a higher value than photos to look as good.
+pub const AVIF_GRAY_QUALITY: u8 = 78;
+pub const AVIF_COLOUR_QUALITY: u8 = 75;
 
-/// The Default preset's encode: [`AVIF_QUALITY`] at [`AVIF_SPEED`], 10-bit,
-/// tuned for image quality (`tune=iq`), as the owner asked for it and for
-/// covers and thumbnails (`crate::copies::COVER_AVIF`).
-pub const AVIF_OPTIONS: koma_avif::Options = koma_avif::Options {
-    quality: AVIF_QUALITY,
-    speed: AVIF_SPEED,
-    depth: 10,
-    tune_iq: true,
-};
-
-/// What libaom and libavif take to encode a colour page, per pixel, at the
-/// Default preset (4:4:4, 10-bit, one tile): measured about 38 on a 50 MP
-/// photo (1.9 GB at its peak, the page's pixels included), with some room.
-/// Gray pages take less; they are counted the same.
+/// What av1-tracer takes to encode a colour page, per pixel, at the Default
+/// preset: measured 30 on a 50 MP photo, the page's pixels twice included,
+/// and up to 39 on drawn pages of 1 to 2 MP. Gray pages take about 20; they
+/// are counted the same.
 const AVIF_BYTES_PER_PIXEL: u64 = 40;
 
 /// What webp-tracer takes to encode a page without loss, per pixel, at its
@@ -81,7 +71,7 @@ const AVIF_BYTES_PER_PIXEL: u64 = 40;
 const WEBP_BYTES_PER_PIXEL: u64 = 20;
 
 /// A converted page may differ from the original by this much on average
-/// (per channel, 0 to 255) before it is taken as broken: AVIF at quality 70
+/// (per channel, 0 to 255) before it is taken as broken: the Default preset's AVIF
 /// stays far below it on scans.
 const MAX_MEAN_DIFF: u64 = 12;
 
@@ -93,7 +83,8 @@ const MAX_OTHER_BYTES: u64 = 64 * 1024 * 1024;
 /// How pages are encoded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Preset {
-    /// AVIF, quality 70, speed 6; black-and-white pages in grayscale.
+    /// AVIF ([`AVIF_GRAY_QUALITY`], [`AVIF_COLOUR_QUALITY`]);
+    /// black-and-white pages in grayscale.
     Default,
     /// Lossless WebP, for PNG and BMP pages: the same pixels.
     Lossless,
@@ -129,7 +120,7 @@ impl Preset {
     pub fn about(self) -> &'static str {
         match self {
             Preset::Default => {
-                "AVIF at quality 70. Black-and-white pages in grayscale. Usually a half to a third of the size, and looks the same when reading."
+                "AVIF. Black-and-white pages in grayscale. Usually a half to a third of the size, and looks the same when reading."
             }
             Preset::Lossless => {
                 "Lossless WebP for PNG and BMP pages: exactly the same pixels, usually a quarter smaller. Other pages are left as they are."
@@ -305,14 +296,15 @@ fn mean_diff(a: &variants::Pixels, b: &variants::Pixels) -> u64 {
     sum / (n as u64 * 3)
 }
 
-/// A page in AVIF through libaom (`koma-avif`). Gray: luma alone (YUV
-/// 4:0:0), so the page stays exactly gray; colour: YUV 4:4:4. One thread
-/// (one tile), so the bytes do not depend on the machine.
+/// A page in AVIF, as the Default preset makes it: gray ones luma alone, so
+/// they stay exactly gray.
 fn encode_avif(p: &variants::Pixels) -> Result<Vec<u8>, variants::Error> {
-    koma_avif::encode_with(&p.data, p.width, p.height, p.gray, &AVIF_OPTIONS).map_err(|e| match e {
-        koma_avif::Error::Dimensions => variants::Error::Limit("too large for AVIF"),
-        e => variants::Error::Encode(e.to_string()),
-    })
+    let quality = if p.gray {
+        AVIF_GRAY_QUALITY
+    } else {
+        AVIF_COLOUR_QUALITY
+    };
+    crate::encode::avif(p.data.clone(), p.width, p.height, p.gray, quality)
 }
 
 fn lossless_page(

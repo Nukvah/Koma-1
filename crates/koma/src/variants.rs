@@ -796,15 +796,20 @@ mod tests {
     }
 
     /// An AVIF `w` x `h` of `pixel(x, y)` RGBA, at `depth` bits, as other
-    /// encoders and shops make them (koma-avif).
-    fn avif(w: usize, h: usize, depth: u32, pixel: impl Fn(usize, usize) -> [u8; 4]) -> Vec<u8> {
+    /// encoders and shops make them.
+    fn avif(w: usize, h: usize, depth: u8, pixel: impl Fn(usize, usize) -> [u8; 4]) -> Vec<u8> {
         let mut px = Vec::with_capacity(w * h * 4);
         for y in 0..h {
             for x in 0..w {
                 px.extend_from_slice(&pixel(x, y));
             }
         }
-        koma_avif::encode_rgba(&px, w as u32, h as u32, depth, 90, 10).unwrap()
+        let image = av1_tracer::avif::Image::srgb(w as u32, h as u32, 4, px);
+        let mut options = av1_tracer::avif::EncodeOptions::default();
+        options.quality = 90;
+        options.speed = 10;
+        options.bit_depth = Some(depth);
+        av1_tracer::avif::encode(&image, &options).unwrap()
     }
 
     fn components_of_jpeg(j: &[u8]) -> u8 {
