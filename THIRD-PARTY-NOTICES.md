@@ -19,7 +19,7 @@ Open Media. PDF pages are drawn with hayro, which includes the standard PDF
 fonts from PDFium, Copyright 2014 PDFium Authors (original code Copyright 2014
 Foxit Software Inc.), and Adobe's CMap resources, Copyright 1990-2023 Adobe,
 both under the BSD 3-Clause licence. Every other dependency is under the MIT,
-Apache-2.0, BSD-2-Clause, BSD-3-Clause, Zlib, Unicode-3.0 or CC0-1.0 licence;
+Apache-2.0, BSD-3-Clause, Zlib, Unicode-3.0 or CC0-1.0 licence;
 `cargo deny check` lists them. SQLite is in the public domain.
 
 The published binary also holds Rust's standard library (MIT or Apache-2.0),

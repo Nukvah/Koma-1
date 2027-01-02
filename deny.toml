@@ -21,8 +21,6 @@ ignore = []
 # Permissive licences only; add one here when a new dependency needs it.
 allow = [
     "Apache-2.0",
-    # rav1d (AVIF decoding).
-    "BSD-2-Clause",
     "BSD-3-Clause",
     # webpki-roots (the root certificates HTTPS trusts, Mozilla's list): data,
     # to pass on with its licence, which `cargo xtask notices` does.
