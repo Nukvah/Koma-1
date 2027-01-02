@@ -320,7 +320,10 @@ fn decode_av1(frame: &KeyFrame, limits: &Limits) -> Result<Yuv, Error> {
     let mut decoder = av1_tracer::Decoder::new();
     decoder.set_threads(1);
     decoder.set_max_samples(usize::try_from(limits.max_pixels).unwrap_or(usize::MAX));
-    let pictures = decoder.decode(&obus).map_err(|e| bad(&e.to_string()))?;
+    let pictures = decoder.decode(&obus).map_err(|e| match e {
+        av1_tracer::DecodeError::TooLarge => Error::Limit("too many pixels"),
+        e => bad(&e.to_string()),
+    })?;
     let picture = pictures
         .into_iter()
         .next()

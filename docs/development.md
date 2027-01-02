@@ -409,7 +409,7 @@ cannot be shown (`koma::copies`; the plan and the measurements are in
   place (`PageImage::url`, `itself` in `reader.js`); the book converter
   offers to make such pages AVIF.
 - The `*-tracer` libraries (https://github.com/Xzpy909) are pure Rust,
-  without `unsafe` but for x86-64's vector instructions in jpeg-tracer
+  without `unsafe` but for vector instructions in jpeg-tracer
   (`src/avx2.rs`), png-tracer (`src/x86.rs`) and av1-tracer (`src/simd`, and
   two places for threads; r265-tracer's are left out), and not on crates.io: `crates/koma/Cargo.toml` names each one's commit, and it changes only when that line does (then both lock
   files, `Cargo.lock` and `fuzz/Cargo.lock`). Videos' thumbnails use them

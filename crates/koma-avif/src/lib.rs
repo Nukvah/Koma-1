@@ -342,11 +342,7 @@ mod tests {
         let px: Vec<u8> = (0..w * h).map(|i| (i % w * 3) as u8).collect();
         let out = encode(&px, w, h, true, 70, 6).unwrap();
         let img = decode(&out);
-        assert_eq!((img.width, img.height), (w, h));
-        let Pixels::U8(back) = img.pixels else {
-            panic!("not 8-bit");
-        };
-        assert!(back.as_chunks::<3>().0.iter().all(|p| p == &[p[0]; 3]));
+        assert_eq!((img.width, img.height, img.channels), (w, h, 1));
     }
 
     #[test]
@@ -369,14 +365,13 @@ mod tests {
         };
         let out = encode_with(&px, w, h, true, &options).unwrap();
         let img = decode(&out);
-        assert_eq!((img.width, img.height, img.bit_depth), (w, h, 10));
+        assert_eq!((img.width, img.height), (w, h));
+        assert_eq!((img.channels, img.bit_depth), (1, 10), "not 10-bit gray");
         let Pixels::U16(back) = img.pixels else {
             panic!("not 10-bit");
         };
-        let pixels = back.as_chunks::<3>().0;
-        assert!(pixels.iter().all(|p| p == &[p[0]; 3]), "not gray");
         // The left edge is black, the right nearly white.
-        let (left, right) = (pixels[0][0], pixels[w as usize - 1][0]);
+        let (left, right) = (back[0], back[w as usize - 1]);
         assert!(left >> 2 < 8 && right >> 2 > 220, "{left} {right}");
         let colour: Vec<u8> = px.iter().flat_map(|&v| [v, 40, 255 - v]).collect();
         assert!(encode_with(&colour, w, h, false, &options).is_ok());

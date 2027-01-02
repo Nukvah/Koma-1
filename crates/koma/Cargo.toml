@@ -36,7 +36,7 @@ koma-jpegli = { path = "../koma-jpegli" }
 # held to one commit, so it changes only here (deny.toml allows their
 # sources). The same goes for every *-tracer below. None has `unsafe` code
 # but jpeg-tracer (src/avx2.rs), png-tracer (src/x86.rs) and av1-tracer
-# (src/simd, and two places for threads), for x86-64's vector instructions.
+# (src/simd, and two places for threads), for vector instructions.
 jpeg-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/jpeg-tracer", rev = "44bf5213f64fbc96908e64631bfae2eccfa41106" }
 png-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/png-tracer", rev = "861a3f2aa5816e94b3151cc864fd9a00957dca52" }
 gif-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/gif-tracer", rev = "a92367d4357b94647661a777751306d2ec328ab3" }
@@ -48,8 +48,9 @@ jxl-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/jxl-tracer",
 webp-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/webp-tracer", rev = "e5184e67cca6f52fead90d083006c00b39a3648a" }
 # AVIF through libaom (the converter's Default preset), in koma-avif.
 koma-avif = { path = "../koma-avif" }
-# AVIF pages and the AV1 key frames of videos decoded.
-av1-tracer = { version = "0.4.0", git = "https://github.com/Xzpy909/av1-tracer", rev = "726bb9241215f1363fc74858abb45ff03c0e5713" }
+# AVIF pages and the AV1 key frames of videos decoded. Without its `video`
+# feature: no frame Koma-1 reads is predicted from others.
+av1-tracer = { version = "0.4.0", git = "https://github.com/Xzpy909/av1-tracer", rev = "a1a06008666244ce0ef6b46a0c84a6c17ae1305b", default-features = false }
 # Videos: MP4, MOV, Matroska and WebM files read, and their H.264, HEVC, VP8
 # and VP9 key frames decoded.
 mp4-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/mp4-tracer", rev = "4c82a8b144ea8666bf3d112472134fcbf5cb1231" }

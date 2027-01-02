@@ -14,7 +14,7 @@ license.workspace = true
 libavif-sys = { version = "0.18.0", default-features = false, features = ["codec-aom"] }
 
 [dev-dependencies]
-av1-tracer = { version = "0.4.0", git = "https://github.com/Xzpy909/av1-tracer", rev = "726bb9241215f1363fc74858abb45ff03c0e5713" }
+av1-tracer = { version = "0.4.0", git = "https://github.com/Xzpy909/av1-tracer", rev = "a1a06008666244ce0ef6b46a0c84a6c17ae1305b", default-features = false }
 
 # One of the three crates in the workspace allowed `unsafe` (with
 # koma-windows and koma-tray): the calls into libavif. Every other lint of

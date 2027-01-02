@@ -378,9 +378,12 @@ const AVIF_BYTES_PER_PIXEL: u64 = 12;
 /// cropping are applied by the decoder, as browsers do; HDR gain maps are
 /// ignored, and an animation gives its still picture or first frame.
 fn decode_avif(bytes: &[u8], limits: &Limits) -> Result<Pixels, Error> {
-    use av1_tracer::{DecodeError, avif};
-    // "Unsupported" ones too: files without a picture are among them.
-    let error = |e: DecodeError| Error::Decode(e.to_string());
+    use av1_tracer::{DecodeError as E, avif};
+    let error = |e| match e {
+        E::TooLarge => Error::Limit("too many pixels"),
+        // "Unsupported" ones too: files without a picture are among them.
+        e => Error::Decode(e.to_string()),
+    };
     let decoded = std::panic::catch_unwind(|| -> Result<DynamicImage, Error> {
         let info = avif::read_info(bytes).map_err(error)?;
         // The planes (two bytes a sample above 8 bits), then 8-bit RGB(A).
@@ -396,43 +399,31 @@ fn decode_avif(bytes: &[u8], limits: &Limits) -> Result<Pixels, Error> {
         // The worker decodes a page per CPU already.
         options.threads = 1;
         let image = avif::decode_with(bytes, &options).map_err(error)?;
-        let avif::Pixels::U8(data) = image.pixels else {
+        let avif::Pixels::U8(mut data) = image.pixels else {
             return Err(Error::Decode("AVIF pixels of more than 8 bits".into()));
         };
-        let premultiplied = image.premultiplied_alpha;
-        rgb_or_rgba(
-            image.width,
-            image.height,
-            data,
-            image.channels == 4,
-            premultiplied,
-        )
-        .ok_or_else(|| Error::Decode("AVIF pixels do not fit its size".into()))
+        let channels = image.channels as usize;
+        if image.premultiplied_alpha && matches!(channels, 2 | 4) {
+            whiten(&mut data, channels);
+        }
+        image8(image.width, image.height, channels, data)
     })
     .unwrap_or_else(|_| Err(Error::Decode("the AVIF decoder failed".into())))?;
     Ok(flatten(decoded))
 }
 
-/// RGB, or RGBA with `alpha`, as `image`'s, for [`flatten`]; `None` if the
-/// bytes do not fit the size.
-fn rgb_or_rgba(
-    w: u32,
-    h: u32,
-    mut data: Vec<u8>,
-    alpha: bool,
-    premultiplied: bool,
-) -> Option<DynamicImage> {
-    if !alpha {
-        return RgbImage::from_raw(w, h, data).map(DynamicImage::ImageRgb8);
-    }
-    if premultiplied {
-        // Already multiplied: what is left to add is the white.
-        for p in data.as_chunks_mut::<4>().0 {
-            let white = 255 - p[3];
-            *p = [p[0], p[1], p[2], 255].map(|v| v.saturating_add(white));
+/// White added to pixels already multiplied by their transparency, the last
+/// of `channels`: all that is left to do to show them on white.
+fn whiten(data: &mut [u8], channels: usize) {
+    for p in data.chunks_exact_mut(channels) {
+        if let Some((alpha, colours)) = p.split_last_mut() {
+            let white = 255 - *alpha;
+            colours
+                .iter_mut()
+                .for_each(|c| *c = c.saturating_add(white));
+            *alpha = 255;
         }
     }
-    RgbaImage::from_raw(w, h, data).map(DynamicImage::ImageRgba8)
 }
 
 /// A JPEG XL file: a bare codestream or the ISO BMFF container.
@@ -543,12 +534,15 @@ fn decode_heic(bytes: &[u8], limits: &Limits) -> Result<Pixels, Error> {
         // The worker decodes a page per CPU already.
         options.threads = 1;
         let image = heic_tracer::decode_with(bytes, &options).map_err(error)?;
-        let wrong = || Error::Decode("HEIC pixels do not fit its size".into());
         let (w, h) = (image.width, image.height);
-        let heic_tracer::Pixels::U8(data) = image.pixels else {
-            return Err(wrong());
+        let heic_tracer::Pixels::U8(mut data) = image.pixels else {
+            return Err(Error::Decode("HEIC pixels of more than 8 bits".into()));
         };
-        rgb_or_rgba(w, h, data, image.channels != 3, image.premultiplied_alpha).ok_or_else(wrong)
+        let channels = image.channels as usize;
+        if image.premultiplied_alpha && channels == 4 {
+            whiten(&mut data, channels);
+        }
+        image8(w, h, channels, data)
     })
     .unwrap_or_else(|_| Err(Error::Decode("the HEIC decoder failed".into())))?;
     Ok(flatten(decoded))

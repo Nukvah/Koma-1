@@ -80,7 +80,7 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 [[package]]
 name = "av1-tracer"
 version = "0.4.0"
-source = "git+https://github.com/Xzpy909/av1-tracer?rev=726bb9241215f1363fc74858abb45ff03c0e5713#726bb9241215f1363fc74858abb45ff03c0e5713"
+source = "git+https://github.com/Xzpy909/av1-tracer?rev=a1a06008666244ce0ef6b46a0c84a6c17ae1305b#a1a06008666244ce0ef6b46a0c84a6c17ae1305b"
 
 [[package]]
 name = "axum"
