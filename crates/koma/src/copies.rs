@@ -13,7 +13,7 @@
 //! - Covers and thumbnails are AVIF through av1-tracer ([`Kind::avif`],
 //!   [`crate::encode`]), each with a JPEG
 //!   next to it for browsers without AVIF ([`formats`]); screen copies are
-//!   JPEG only. JPEGs go through jpegli, chroma at full resolution (4:4:4),
+//!   JPEG only. JPEGs go through jpeg-tracer, chroma at full resolution (4:4:4),
 //!   at their kind's quality ([`Kind::quality`]); gray pages stay gray in
 //!   both. Each is made from the original, once: never from another copy.
 //! - A screen copy no smaller than the original is dropped, the original
@@ -55,12 +55,11 @@ pub const COVER_BOX: (u32, u32) = (600, 900);
 /// The box a thumbnail fills: the reader's scrubber and page grids.
 pub const THUMB_BOX: (u32, u32) = (240, 360);
 
-/// jpegli quality of covers' JPEG: distance 1.0. Only browsers without
-/// AVIF take it ([`COVER_AVIF`]).
-pub const COVER_QUALITY: f32 = 90.0;
-
-/// jpegli quality of thumbnails' JPEG: distance 1.0, as covers'.
-pub const THUMB_QUALITY: f32 = 90.0;
+/// jpeg-tracer's quality of the JPEG beside a cover's or a thumbnail's AVIF,
+/// for gray pages and for colour ones: no worse than jpegli's 90 (distance
+/// 1.0) on average. Only browsers without AVIF take it.
+pub const BACKUP_GRAY_QUALITY: u8 = 88;
+pub const BACKUP_COLOUR_QUALITY: u8 = 90;
 
 /// av1-tracer's quality of covers' AVIF: as good as libaom's 91, which the
 /// owner chose (no difference seen up to 92, a fifth bigger).
@@ -70,10 +69,10 @@ pub const COVER_AVIF: u8 = 93;
 /// the owner chose.
 pub const THUMB_AVIF: u8 = 88;
 
-/// jpegli quality of screen copies: distance 0.46 (jpegli's distance is
-/// `0.1 + (100 - quality) * 0.09`). The owner chose it over 92 (0.82), whose
-/// faults could be seen on photos.
-pub const SCREEN_QUALITY: f32 = 96.0;
+/// jpeg-tracer's quality of screen copies: as good as jpegli's 96 (distance
+/// 0.46), which the owner chose over 92 (0.82), whose faults could be seen on
+/// photos.
+pub const SCREEN_QUALITY: u8 = 94;
 
 /// A page whose long edge is at least this many times its short one is a
 /// strip (a webtoon) or a panorama: the screen copy is sized by its short
@@ -104,11 +103,11 @@ impl Kind {
         Kind::ALL.into_iter().find(|k| k.name() == s)
     }
 
-    /// jpegli quality (1 to 100).
-    pub fn quality(self) -> f32 {
+    /// Its JPEG's quality, for a gray page or a colour one.
+    pub fn quality(self, gray: bool) -> u8 {
         match self {
-            Kind::Cover => COVER_QUALITY,
-            Kind::Thumb => THUMB_QUALITY,
+            Kind::Cover | Kind::Thumb if gray => BACKUP_GRAY_QUALITY,
+            Kind::Cover | Kind::Thumb => BACKUP_COLOUR_QUALITY,
             Kind::Screen => SCREEN_QUALITY,
         }
     }
@@ -194,7 +193,7 @@ pub fn wanted(width: u32, height: u32, format: &str, screen: Screen, cover: bool
     let mut add = |kind, (w, h): (u32, u32)| {
         // JPEG stops at 65,500: no copy, the original serves (or, if
         // browsers cannot show it, the page has none: its error says so).
-        if w <= koma_jpegli::MAX_DIMENSION && h <= koma_jpegli::MAX_DIMENSION {
+        if w <= encode::JPEG_MAX_DIMENSION && h <= encode::JPEG_MAX_DIMENSION {
             out.push(Wanted {
                 kind,
                 width: w,
@@ -253,8 +252,8 @@ pub fn wanted_video(width: u32, height: u32) -> Vec<Wanted> {
         Some((w, h))
             if w > 0
                 && h > 0
-                && w <= koma_jpegli::MAX_DIMENSION
-                && h <= koma_jpegli::MAX_DIMENSION =>
+                && w <= encode::JPEG_MAX_DIMENSION
+                && h <= encode::JPEG_MAX_DIMENSION =>
         {
             vec![Wanted {
                 kind: Kind::Thumb,
@@ -470,13 +469,7 @@ fn from_pixels(pixels: Pixels, wanted: &[Wanted], original_len: usize) -> Result
                 .map_err(|e| Error::Encode(e.to_string()))?;
             dst.into_vec()
         };
-        let bytes =
-            koma_jpegli::encode(&data, w.width, w.height, gray, w.kind.quality()).map_err(|e| {
-                match e {
-                    koma_jpegli::Error::Dimensions => Error::Limit("too large for JPEG"),
-                    e => Error::Encode(e.to_string()),
-                }
-            })?;
+        let bytes = encode::jpeg(&data, w.width, w.height, gray, w.kind.quality(gray))?;
         let avif = match w.kind.avif() {
             Some(quality) => Some(encode::avif(data, w.width, w.height, gray, quality)?),
             None => None,
@@ -1127,7 +1120,7 @@ mod tests {
     #[test]
     fn nothing_jpeg_cannot_hold() {
         let w = wanted(20_000, 70_000, "jpg", Screen::Edge2560, false);
-        assert!(w.iter().all(|w| w.height <= koma_jpegli::MAX_DIMENSION));
+        assert!(w.iter().all(|w| w.height <= encode::JPEG_MAX_DIMENSION));
     }
 
     #[test]

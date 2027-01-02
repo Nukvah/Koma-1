@@ -29,9 +29,9 @@ allow = [
     # webpki-roots (the root certificates HTTPS trusts, Mozilla's list): data,
     # to pass on with its licence, which `cargo xtask notices` does.
     "CDLA-Permissive-2.0",
-    # jpeg-encoder (test pages). Permissive; binaries must say they are
-    # "based in part on the work of the Independent JPEG Group": THIRD-PARTY-NOTICES.md
-    # does, for jpegli, built with libjpeg's headers.
+    # jpeg-encoder (test pages only, in no binary). Permissive; binaries with it
+    # must say they are "based in part on the work of the Independent JPEG Group",
+    # which THIRD-PARTY-NOTICES.md does anyway.
     "IJG",
     # ring, rustls-webpki, untrusted (HTTPS).
     "ISC",

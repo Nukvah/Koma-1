@@ -10,10 +10,8 @@ WORKDIR /src
 COPY . .
 # The rust:alpine image ships musl-dev and gcc. On Alpine the native target is
 # musl, and Rust links musl statically, so the binary needs nothing at runtime.
-# nasm: the x86_64 assembly of rav1d (AVIF decoding). cmake, make, g++: jpegli
-# (page copies, C++) is built with CMake; Rust links it, and libstdc++,
-# statically like the rest.
-RUN apk add --no-cache nasm cmake make g++
+# nasm: the x86_64 assembly of rav1d (AVIF decoding).
+RUN apk add --no-cache nasm
 # `release` (fat LTO, the smallest and fastest binary) or `local` (thin LTO,
 # a much quicker build): see Cargo.toml.
 ARG PROFILE=release

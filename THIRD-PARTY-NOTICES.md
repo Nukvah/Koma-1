@@ -1,16 +1,14 @@
 # Third-party notices
 
 This software is based in part on the work of the Independent JPEG Group
-(through jpegli, built with libjpeg's headers). It includes jpegli (from
-libjxl), Copyright (c) the JPEG XL Project Authors, and Highway, Copyright (c)
-the Highway Project Authors, both under the BSD 3-Clause licence, for JPEG. AVIFs
-are made with av1-tracer, under the MIT or Apache-2.0 licence, its tables from
-the AV1 specification, Copyright 2018, The Alliance for Open Media. JPEG, PNG, GIF,
+(through av1-tracer, whose JPEG reading follows libjpeg's). JPEGs are made with
+jpeg-tracer and AVIFs with av1-tracer, its tables from the AV1 specification,
+Copyright 2018, The Alliance for Open Media. JPEG, PNG, GIF,
 WebP, HEIC and JPEG XL are read with the libraries named after them (jpeg-tracer,
 png-tracer, gif-tracer, webp-tracer, heic-tracer and jxl-tracer), BMP with
 image-tracer, and videos with
 mp4-tracer, mkv-tracer, r264-tracer (H.264), r265-tracer (HEVC) and vpx-tracer
-(VP8 and VP9), all under the MIT or Apache-2.0 licence. Parts of three come from
+(VP8 and VP9), all of them under the MIT or Apache-2.0 licence. Parts of three come from
 elsewhere, under the BSD 3-Clause licence: some of webp-tracer's tables and its
 quality curve from libwebp, Copyright (c) 2010, Google Inc.; tables of vpx-tracer
 from libvpx, Copyright (c) 2010, The WebM Project authors; and parts of jxl-tracer
@@ -28,10 +26,10 @@ Apache-2.0, BSD-2-Clause, BSD-3-Clause, Zlib, Unicode-3.0 or CC0-1.0 licence;
 
 The published binary also holds Rust's standard library (MIT or Apache-2.0),
 musl, Copyright (c) 2005-2020 Rich Felker, et al., under the MIT licence, and
-GCC's libstdc++ and libgcc, Copyright (c) Free Software Foundation, Inc., under
+GCC's libgcc, Copyright (c) Free Software Foundation, Inc., under
 the GPL 3.0 with the GCC Runtime Library Exception 3.1, which lets a program
 built with GCC hold them under its own licence. The Windows programs hold
-those two and the MinGW-w64 runtime, Copyright (c) the mingw-w64 project,
+it too, and the MinGW-w64 runtime, Copyright (c) the mingw-w64 project,
 under its permissive licence (ZPL 2.1 and public domain). The Windows
 installer is made with NSIS, Copyright (c) 1999-2023 Contributors, under the
 zlib licence.

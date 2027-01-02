@@ -1,13 +1,16 @@
 //! Pictures made by Koma-1: AVIF through av1-tracer, for covers, thumbnails
 //! ([`crate::copies`]) and the converter's Default preset
-//! ([`crate::convert`]). Pure Rust, on one thread, so the bytes depend only on
+//! ([`crate::convert`]); JPEG through jpeg-tracer, for page copies. Pure Rust, on one thread, so the bytes depend only on
 //! the pixels.
 //!
-//! Each use's quality was matched to the encoder it replaced (libaom), on
+//! Each use's quality was matched to the encoder it replaced (libaom, jpegli), on
 //! drawn pages, screentone and photos: docs/development.md has the numbers.
-//! av1-tracer's scale is its own, so its values do not compare with libaom's.
+//! The tracers' scales are their own, so their values do not compare with the
+//! old ones.
 
 use av1_tracer::avif::{EncodeOptions, Image};
+
+use jpeg_tracer::{PixelFormat, Subsampling};
 
 use crate::variants::Error;
 
@@ -44,6 +47,35 @@ pub fn avif(
     options.bit_depth = Some(AVIF_DEPTH);
     options.threads = 1;
     av1_tracer::avif::encode(&image, &options).map_err(|e| Error::Encode(e.to_string()))
+}
+
+/// The largest width or height of a JPEG that every decoder reads: libjpeg's
+/// (the format itself stops at 65,535).
+pub const JPEG_MAX_DIMENSION: u32 = 65_500;
+
+/// 8-bit pixels, rows top to bottom with no padding, as a progressive JPEG:
+/// `gray`, one byte a pixel, in one component; else RGB, three bytes a pixel,
+/// chroma at full resolution (4:4:4). `quality` is jpeg-tracer's, 1 to 100.
+pub fn jpeg(
+    pixels: &[u8],
+    width: u32,
+    height: u32,
+    gray: bool,
+    quality: u8,
+) -> Result<Vec<u8>, Error> {
+    if width > JPEG_MAX_DIMENSION || height > JPEG_MAX_DIMENSION {
+        return Err(Error::Limit("too large for JPEG"));
+    }
+    let format = if gray {
+        PixelFormat::Gray8
+    } else {
+        PixelFormat::Rgb8
+    };
+    jpeg_tracer::Encoder::new(width, height, format)
+        .quality(quality)
+        .subsampling(Subsampling::Yuv444)
+        .encode(pixels)
+        .map_err(|e| Error::Encode(e.to_string()))
 }
 
 #[cfg(test)]
@@ -86,6 +118,46 @@ mod tests {
         let px: Vec<u8> = (0..64 * 64 * 3).map(|i| (i * 7 % 251) as u8).collect();
         let a = avif(px.clone(), 64, 64, false, 75).unwrap();
         assert_eq!(a, avif(px, 64, 64, false, 75).unwrap());
+    }
+
+    /// Where a progressive JPEG's frame header is.
+    fn frame(j: &[u8]) -> usize {
+        assert!(j.starts_with(&[0xff, 0xd8]) && j.ends_with(&[0xff, 0xd9]));
+        j.windows(2).position(|w| w == [0xff, 0xc2]).unwrap()
+    }
+
+    #[test]
+    fn jpeg_is_progressive_with_chroma_at_full_resolution() {
+        let rgb: Vec<u8> = (0..300 * 200)
+            .flat_map(|i| [(i % 300) as u8, (i / 300) as u8, 90])
+            .collect();
+        for quality in [88, 94] {
+            let j = jpeg(&rgb, 300, 200, false, quality).unwrap();
+            let sof = frame(&j);
+            assert_eq!(j[sof + 9], 3, "components");
+            for c in 0..3 {
+                assert_eq!(j[sof + 11 + c * 3], 0x11, "component {c}: 1x1 sampling");
+            }
+        }
+    }
+
+    #[test]
+    fn gray_jpeg_has_one_component() {
+        let j = jpeg(&[128; 64 * 48], 64, 48, true, 88).unwrap();
+        assert_eq!(j[frame(&j) + 9], 1, "components");
+    }
+
+    #[test]
+    fn what_jpeg_cannot_hold_is_refused() {
+        assert!(matches!(
+            jpeg(&[0; 65_501], 1, 65_501, true, 88),
+            Err(Error::Limit(_))
+        ));
+        assert!(matches!(jpeg(&[], 0, 10, true, 88), Err(Error::Encode(_))));
+        assert!(matches!(
+            jpeg(&[0; 10], 4, 4, true, 88),
+            Err(Error::Encode(_))
+        ));
     }
 
     #[test]

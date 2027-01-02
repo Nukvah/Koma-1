@@ -6,7 +6,6 @@
 |---|---|
 | `crates/koma` | The `koma` binary and its library: CLI, server, archives, catalogue, scan |
 | `crates/koma-fixtures` | Made-up test material: PNG pages, zip and 7z writers, a test library |
-| `crates/koma-jpegli` | JPEG encoding: one safe function over jpegli (C++, built with CMake), no `unsafe` of its own |
 | `crates/koma-av1` | One AV1 frame decoded for a video's thumbnail: rav1d on one thread behind one safe function, run only in the sandbox's child |
 | `crates/koma-windows` | What the server asks of Windows: the sandbox, the service, the machine's figures. Empty elsewhere |
 | `crates/koma-tray` | `Koma-1.exe`: the icon by the clock on Windows |
@@ -91,7 +90,7 @@ does.
 ## Windows
 
 `packaging/windows/build.sh <folder>` makes `Koma-1-<version>-setup.exe`, on
-Linux: it needs `mingw-w64`, `nasm`, `cmake`, `nsis` and
+Linux: it needs `mingw-w64`, `nasm`, `nsis` and
 `rustup target add x86_64-pc-windows-gnu`. `.github/workflows/windows.yml` runs
 it for every pull request, then on Windows itself:
 
@@ -343,11 +342,11 @@ The worker makes a copy only where the original is too heavy to show, or
 cannot be shown (`koma::copies`; the plan and the measurements are in
 [prototype/page-copies-plan.md](prototype/page-copies-plan.md)):
 
-| Copy | Made for | Size | AVIF quality (av1-tracer) | jpegli quality (distance) |
+| Copy | Made for | Size | AVIF quality (av1-tracer) | JPEG quality (jpeg-tracer) |
 |---|---|---|---|---|
-| cover | a present book's cover page | fills 600 x 900 | 93 | 90 (1.0), for browsers without AVIF |
-| thumbnail | every page | fills 240 x 360 | 88 | 90 (1.0), for browsers without AVIF |
-| screen | a page whose long edge is over the library's threshold, or that browsers cannot show (JPEG XL, HEIC, BMP) | the library's edge, long side | none | 96 (0.46) |
+| cover | a present book's cover page | fills 600 x 900 | 93 | 88 gray, 90 colour, for browsers without AVIF |
+| thumbnail | every page | fills 240 x 360 | 88 | 88 gray, 90 colour, for browsers without AVIF |
+| screen | a page whose long edge is over the library's threshold, or that browsers cannot show (JPEG XL, HEIC, BMP) | the library's edge, long side | none | 94 |
 
 - Covers and thumbnails (copies version 2) are AVIF (`copies::COVER_AVIF`,
   `THUMB_AVIF`), each with a
@@ -386,10 +385,22 @@ cannot be shown (`koma::copies`; the plan and the measurements are in
   long on full-size pages of printed dots (19 MP: 26 s instead of 9). Copies libaom made
   are as good, so `copies::VERSION` stayed and they are kept. When
   av1-tracer changes, its qualities may mean something else: measure again.
-- JPEGs go through `koma-jpegli` (jpegli from libjxl 0.10.2, C++
-  built with CMake, so building needs `cmake` and a C++ compiler), 4:4:4,
-  progressive. The crate takes a whole quality and turns it into jpegli's
-  distance, `0.1 + (100 - quality) * 0.09`.
+- JPEGs are made with `jpeg-tracer` (`encode.rs`), progressive, 4:4:4 or
+  one gray component. It replaced jpegli, whose qualities the owner had
+  chosen: 96 (distance 0.46) for screen copies, 90 (1.0) for the JPEGs
+  beside AVIFs. Matched as the AVIFs above; jpegli then jpeg-tracer:
+
+  | Use | Pages | Size | SSIMULACRA2 | Butteraugli (3-norm) |
+  |---|---|---|---|---|
+  | screen, 96 then 94 | printed dots | 0.99 | 90.8, 91.6 | 0.377, 0.365 |
+  | | photos | 1.01 | 89.3, 89.3 | 0.437, 0.428 |
+  | cover, 90 then 88 | gray drawings | 0.91 | 86.0, 87.0 | 0.737, 0.724 |
+  | cover, 90 then 90 | colour drawings | 1.06 | 82.4, 84.6 | 0.681, 0.616 |
+  | | photos | 1.17 | 85.0, 86.9 | 0.698, 0.613 |
+
+  Its values 89 and 90 are far apart at 4:4:4 (half the size again on
+  photos), so colour takes 90, a little better than before. A screen copy
+  takes 0.17 to 0.19 s to encode instead of 0.09 to 0.11.
 - "Fills" (`copies::wanted`): brought down until both sides are at least
   the box's, as cards crop to 2:3 (`object-fit: cover`); a landscape
   photo's cover is 1350 x 900. A page that already does not fill the box

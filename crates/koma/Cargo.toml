@@ -22,7 +22,7 @@ blake3 = "1.8"
 crc32fast = "1.5"
 # Streaming downloads: a response body fed from a blocking reader.
 bytes = "1.12"
-# Page copies: resizing here; JPEG made through jpegli in koma-jpegli.
+# Page copies resized.
 fast_image_resize = { version = "6.2", default-features = false, features = ["std"] }
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 http-body = "1.1"
@@ -30,8 +30,7 @@ http-body = "1.1"
 maud = "0.27"
 # Pictures in memory, and what kind a page's bytes are.
 image = { version = "0.25.10", default-features = false }
-koma-jpegli = { path = "../koma-jpegli" }
-# Pages read, and PNGs made (drawn PDF pages, a video's frame out of the
+# Pages read, page copies made in JPEG, and PNGs made (drawn PDF pages, a video's frame out of the
 # sandbox). Pure Rust, no dependencies of their own, not on crates.io: each
 # held to one commit, so it changes only here (deny.toml allows their
 # sources). The same goes for every *-tracer below. None has `unsafe` code
