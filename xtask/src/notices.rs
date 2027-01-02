@@ -238,7 +238,6 @@ mod tests {
             "Google Inc",
             "JPEG XL Project",
             "The WebM Project authors",
-            "Highway",
             "SIL OPEN FONT LICENSE",
             "PDFium",
             "Apache License",
@@ -246,7 +245,7 @@ mod tests {
             assert!(text.contains(part), "{part}");
         }
         // Only for tests, or for the build.
-        for part in ["\nzune-jpegxl ", "\ncmake 0"] {
+        for part in ["\nzune-jpegxl ", "\njpeg-encoder ", "\ncc 1"] {
             assert!(!text.contains(part), "{part}");
         }
     }

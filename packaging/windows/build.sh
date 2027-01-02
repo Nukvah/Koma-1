@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds Koma-1 for Windows and its installer, on Linux:
 #   packaging/windows/build.sh <folder for the installer>
-# Needs mingw-w64, nasm, cmake, nsis, and
+# Needs mingw-w64, nsis, and
 #   rustup target add x86_64-pc-windows-gnu
 set -eu
 out="$1"

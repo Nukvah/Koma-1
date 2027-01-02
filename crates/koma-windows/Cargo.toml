@@ -20,7 +20,7 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_Threading",
 ] }
 
-# Allowed `unsafe`, as koma-avif is: the calls into
+# Allowed `unsafe`: the calls into
 # Windows. Every other lint of the workspace applies.
 [lints.rust]
 unsafe_code = "deny"
