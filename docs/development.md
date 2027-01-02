@@ -380,9 +380,13 @@ cannot be shown (`koma::copies`; the plan and the measurements are in
   | Optimize, 70 then 75 | colour drawings | 0.90 | 79.8, 78.7 | 0.832, 0.843 |
   | | photos | 1.07 | 81.7, 83.4 | 0.871, 0.780 |
 
-  It takes half of libaom's time or less on most pages (a thumbnail 0.02 to 0.05 s
-  on one core, a 50 MP photo 8 s instead of 16), but two to three times as
-  long on full-size pages of printed dots (19 MP: 26 s instead of 9). Copies libaom made
+  With AVX-512 it takes half of libaom's time or less on most pages (a
+  thumbnail 0.02 to 0.05 s on one core, a 50 MP photo 8 s instead of 16).
+  Regular printed dots are the exception, as it searches them for repeats: the
+  made-up gray cover of the budgets takes 0.8 s instead of 0.3, and a 19 MP page
+  26 s instead of 9. It has vector code for x86 only. Without it, as on ARM,
+  that cover takes about 2.5 s and the others 1.3 to 2.7 times as long as with
+  AVX-512. Copies libaom made
   are as good, so `copies::VERSION` stayed and they are kept. When
   av1-tracer changes, its qualities may mean something else: measure again.
 - JPEGs are made with `jpeg-tracer` (`encode.rs`), progressive, 4:4:4 or
