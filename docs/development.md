@@ -543,7 +543,8 @@ cannot be shown (`koma::copies`; the plan and the measurements are in
   `--concurrency` pages at once (by default one per CPU the process may
   use), as many as fit in half its memory, counting twice a page's decoded
   pixels each. Each page is made on one thread, but a cover's
-  AVIF on all of them, as it can take longer than the rest of its book. The
+  AVIF on half of them, as it can take longer than the rest of its book (the
+  budget's two books: 12 % faster on 4 CPUs, the same on 2). The
   bytes are the same whatever the number (`tests/parallel.rs`). Only the
   job's thread writes the catalogue; the others read pages and write blobs.
   A job the worker died on runs one page at a time, so the page that kills

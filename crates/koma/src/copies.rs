@@ -471,10 +471,10 @@ fn from_pixels(pixels: Pixels, wanted: &[Wanted], original_len: usize) -> Result
         };
         let bytes = encode::jpeg(&data, w.width, w.height, gray, w.kind.quality(gray))?;
         // A cover can take av1-tracer far longer than any other copy: on
-        // every CPU, so that it does not end long after the book's other
-        // pages.
+        // half the CPUs, so that it does not end long after the last pages.
+        // All of them would gain hardly more.
         let threads = match w.kind {
-            Kind::Cover => variants::workers().max(1),
+            Kind::Cover => (variants::workers() / 2).max(1),
             Kind::Thumb | Kind::Screen => 1,
         };
         let avif = match w.kind.avif() {
