@@ -6,9 +6,7 @@
 |---|---|
 | `crates/koma` | The `koma` binary and its library: CLI, server, archives, catalogue, scan |
 | `crates/koma-fixtures` | Made-up test material: PNG pages, zip and 7z writers, a test library |
-| `crates/koma-jpegli` | JPEG encoding: one safe function over jpegli (C++, built with CMake), no `unsafe` of its own |
 | `crates/koma-av1` | One AV1 frame decoded for a video's thumbnail: rav1d on one thread behind one safe function, run only in the sandbox's child |
-| `crates/koma-avif` | AVIF encoding (the converter's Default preset): one safe function over libavif 1.4 and libaom 3.15 (C, built with CMake and nasm; libaom's build also runs Perl, so `perl` must be installed) |
 | `crates/koma-windows` | What the server asks of Windows: the sandbox, the service, the machine's figures. Empty elsewhere |
 | `crates/koma-tray` | `Koma-1.exe`: the icon by the clock on Windows |
 | `crates/koma-update` | Whether an update is genuine: a release's signed text and its installer |
@@ -18,7 +16,7 @@
 | `budgets.toml` | The budgets: image, memory, latency, worker, and the UI's speed |
 
 Only the crates that call C or Windows are allowed `unsafe`: koma-av1,
-koma-avif, koma-windows and koma-tray.
+koma-windows and koma-tray.
 
 ## Checks
 
@@ -92,7 +90,7 @@ does.
 ## Windows
 
 `packaging/windows/build.sh <folder>` makes `Koma-1-<version>-setup.exe`, on
-Linux: it needs `mingw-w64`, `nasm`, `cmake`, `nsis` and
+Linux: it needs `mingw-w64`, `nasm`, `nsis` and
 `rustup target add x86_64-pc-windows-gnu`. `.github/workflows/windows.yml` runs
 it for every pull request, then on Windows itself:
 
@@ -344,32 +342,66 @@ The worker makes a copy only where the original is too heavy to show, or
 cannot be shown (`koma::copies`; the plan and the measurements are in
 [prototype/page-copies-plan.md](prototype/page-copies-plan.md)):
 
-| Copy | Made for | Size | AVIF (libaom) | jpegli quality (distance) |
+| Copy | Made for | Size | AVIF quality (av1-tracer) | JPEG quality (jpeg-tracer) |
 |---|---|---|---|---|
-| cover | a present book's cover page | fills 600 x 900 | quality 91, speed 6, 10-bit, tune IQ | 90 (1.0), for browsers without AVIF |
-| thumbnail | every page | fills 240 x 360 | quality 85, speed 6, 10-bit, tune IQ | 90 (1.0), for browsers without AVIF |
-| screen | a page whose long edge is over the library's threshold, or that browsers cannot show (JPEG XL, HEIC, BMP) | the library's edge, long side | none | 96 (0.46) |
+| cover | a present book's cover page | fills 600 x 900 | 93 | 88 gray, 90 colour, for browsers without AVIF |
+| thumbnail | every page | fills 240 x 360 | 88 | 88 gray, 90 colour, for browsers without AVIF |
+| screen | a page whose long edge is over the library's threshold, or that browsers cannot show (JPEG XL, HEIC, BMP) | the library's edge, long side | none | 94 |
 
-- Covers and thumbnails (copies version 2) are AVIF through `koma-avif`, at
-  the owner's settings (`copies::COVER_AVIF`, `THUMB_AVIF`), each with a
+- Covers and thumbnails (copies version 2) are AVIF (`copies::COVER_AVIF`,
+  `THUMB_AVIF`), each with a
   JPEG next to it: pages offer both in a `<picture>` (`<source
   type="image/avif">`, then the `<img>`), and the reader's script asks for
   the AVIF once a 1x1 one has decoded. They are kept whatever their bytes
   (copies version 3): a page already small on disk, a WebP or AVIF, could
   have an AVIF cover bigger than itself, and grids then decoded whole
-  pages (a 2880 x 2161 WebP is six times a cover's pixels). Both are speed 6: on one core of
-  the dev container (made-up pages with heavy grain) a thumbnail takes
-  0.08 s and a 635 x 900 cover about 0.3 s, against 4.4 s and 11 to 21 s
-  at speed 1, which the owner first asked for (thumbnails then at quality
-  80: 40 KB, where 85 at speed 6 makes 37 KB). Making every
+  pages (a 2880 x 2161 WebP is six times a cover's pixels). Making every
   page again for version 2 takes the worker a while; meanwhile each page
   keeps serving its version 1 JPEGs (the catalogue and the reader carry
   the version each page was made with), and the sweep keeps them.
+- Every AVIF is made with `av1-tracer` (`encode.rs`), pure Rust taken from
+  its repository at a pinned commit: speed 6, 10-bit; its bytes do
+  not depend on the machine or the number of threads; colour in YUV 4:4:4, gray in 4:0:0.
+  It replaced libaom (speed 6, tune IQ), whose qualities the owner had
+  chosen: 91 for covers, 85 for thumbnails, 70 for the converter. Each was
+  matched on 36 pages (12 gray drawn ones, 6 of printed dots, 6 colour
+  drawings, 12 photos) by SSIMULACRA2 and Butteraugli. Averages, libaom then
+  av1-tracer; size is av1-tracer's against libaom's:
 
-- JPEGs go through `koma-jpegli` (jpegli from libjxl 0.10.2, C++
-  built with CMake, so building needs `cmake` and a C++ compiler), 4:4:4,
-  progressive. The crate takes a whole quality and turns it into jpegli's
-  distance, `0.1 + (100 - quality) * 0.09`.
+  | Use | Pages | Size | SSIMULACRA2 | Butteraugli (3-norm) |
+  |---|---|---|---|---|
+  | cover, 91 then 93 | gray drawings | 0.88 | 94.2, 93.7 | 0.284, 0.283 |
+  | | colour drawings | 0.87 | 92.2, 91.5 | 0.295, 0.289 |
+  | | photos | 1.00 | 92.4, 92.2 | 0.359, 0.338 |
+  | thumbnail, 85 then 88 | gray drawings | 0.92 | 92.6, 92.1 | 0.428, 0.418 |
+  | | colour drawings | 0.89 | 89.8, 88.9 | 0.436, 0.436 |
+  | | photos | 1.07 | 89.3, 89.9 | 0.552, 0.476 |
+  | Optimize, 70 then 78 | gray drawings | 0.96 | 85.0, 85.2 | 0.711, 0.679 |
+  | Optimize, 70 then 75 | colour drawings | 0.90 | 79.8, 78.7 | 0.832, 0.843 |
+  | | photos | 1.07 | 81.7, 83.4 | 0.871, 0.780 |
+
+  With AVX-512 it takes half of libaom's time or less on most pages (a
+  thumbnail 0.02 to 0.05 s on one core, a 50 MP photo 8 s instead of 16).
+  Printed dots are the exception at the converter's full size, as it searches
+  them for repeats: 2.4 s instead of 1.2 for 2 MP, 30 s instead of 11 for
+  19 MP. Covers of them are fast, unless the dots are perfectly regular, as on
+  the made-up gray cover of the budgets: 0.7 s instead of 0.2. Copies libaom made
+  are as good, so `copies::VERSION` stayed and they are kept. When
+  av1-tracer changes, its qualities may mean something else: measure again.
+- JPEGs are made with `jpeg-tracer` (`encode.rs`), progressive, 4:4:4 or
+  one gray component. It replaced jpegli, whose qualities the owner had
+  chosen: 96 (distance 0.46) for screen copies, 90 (1.0) for the JPEGs
+  beside AVIFs. Matched as the AVIFs above; jpegli then jpeg-tracer:
+
+  | Use | Pages | Size | SSIMULACRA2 | Butteraugli (3-norm) |
+  |---|---|---|---|---|
+  | screen, 96 then 94 | printed dots | 0.91 | 90.8, 91.3 | 0.377, 0.414 |
+  | | photos | 0.94 | 89.3, 89.3 | 0.437, 0.451 |
+  | cover, 90 then 84 | gray drawings | 0.89 | 86.0, 87.6 | 0.737, 0.729 |
+  | cover, 90 then 88 | colour drawings | 0.94 | 82.4, 84.6 | 0.681, 0.645 |
+  | | photos | 0.99 | 85.0, 85.3 | 0.698, 0.696 |
+
+  A screen copy takes 0.10 to 0.15 s to encode instead of 0.08 to 0.10.
 - "Fills" (`copies::wanted`): brought down until both sides are at least
   the box's, as cards crop to 2:3 (`object-fit: cover`); a landscape
   photo's cover is 1350 x 900. A page that already does not fill the box
@@ -473,16 +505,11 @@ cannot be shown (`koma::copies`; the plan and the measurements are in
   and in `koma scrub`) keeps a page copy only if its page is in a book and
   it is of this version, or of the older one the page still serves, and an old-style one only while its page still
   has old copies listed: files left by a kill, or by an older Koma-1, go.
-- The book converter's Default preset encodes AVIF with libaom
-  (`koma-avif`: quality 70, speed 6, as `avifenc -q 70 -s 6`, the values it
-  was chosen on, 10-bit and tuned for image quality as the owner asked
-  (`convert::AVIF_OPTIONS`); one thread and one tile, so the bytes do not
-  depend on the machine): colour pages in YUV 4:4:4, gray ones in 4:0:0. It used rav1e
-  (through `ravif`) before, whose speeds do not trade quality for time as
-  libaom's do; catalogue schema 29 forgets the estimate samples made with
-  it, and 30 those made at 8 bits before tune IQ. At 10 bits libaom takes
-  about 38 bytes a pixel (a 50 MP photo: 1.9 GB at its peak, 24 s on one
-  core of the dev container; 8 bits took 1.4 GB and 18 s), so the
+- The book converter's Default preset makes AVIFs of quality 78 for gray
+  pages and 75 for colour ones (`convert::AVIF_GRAY_QUALITY`,
+  `AVIF_COLOUR_QUALITY`; line art needs more than photos to look as good).
+  The encoder takes about 30 bytes a pixel on a 50 MP photo and up to 39
+  on drawn pages of 1 to 2 MP, so the
   converter counts 40 a pixel when it runs pages side by side; a page that needs more runs
   alone. No page is left out for memory: when a book has pages whose encode
   would take more than all the memory the process may use, ✨Optimize Pages
@@ -515,7 +542,9 @@ cannot be shown (`koma::copies`; the plan and the measurements are in
 - Pages in parallel (DIRECTION.md, "Use the whole machine"): `copies::run_job` makes
   `--concurrency` pages at once (by default one per CPU the process may
   use), as many as fit in half its memory, counting twice a page's decoded
-  pixels each. Each page is made on one thread, so the
+  pixels each. Each page is made on one thread, but a cover's
+  AVIF on half of them, as it can take longer than the rest of its book (the
+  budget's two books: 12 % faster on 4 CPUs, the same on 2). The
   bytes are the same whatever the number (`tests/parallel.rs`). Only the
   job's thread writes the catalogue; the others read pages and write blobs.
   A job the worker died on runs one page at a time, so the page that kills

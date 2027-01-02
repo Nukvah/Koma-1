@@ -21,6 +21,7 @@ pub mod copies;
 pub mod curate;
 pub mod download;
 pub mod drops;
+pub mod encode;
 pub mod epub;
 pub mod filing;
 pub mod folder;

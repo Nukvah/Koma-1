@@ -21,7 +21,7 @@ ignore = []
 # Permissive licences only; add one here when a new dependency needs it.
 allow = [
     "Apache-2.0",
-    # libavif and libaom (AVIF encoding, koma-avif).
+    # rav1d (AVIF decoding).
     "BSD-2-Clause",
     "BSD-3-Clause",
     # to_method (rav1d, AVIF decoding): public domain.
@@ -29,9 +29,9 @@ allow = [
     # webpki-roots (the root certificates HTTPS trusts, Mozilla's list): data,
     # to pass on with its licence, which `cargo xtask notices` does.
     "CDLA-Permissive-2.0",
-    # jpeg-encoder (test pages). Permissive; binaries must say they are
-    # "based in part on the work of the Independent JPEG Group": THIRD-PARTY-NOTICES.md
-    # does, for jpegli, built with libjpeg's headers.
+    # jpeg-encoder (test pages only, in no binary). Permissive; binaries with it
+    # must say they are "based in part on the work of the Independent JPEG Group",
+    # which THIRD-PARTY-NOTICES.md does anyway.
     "IJG",
     # ring, rustls-webpki, untrusted (HTTPS).
     "ISC",
@@ -59,6 +59,7 @@ unknown-registry = "deny"
 unknown-git = "deny"
 # The *-tracer decoders, which are not on crates.io.
 allow-git = [
+    "https://github.com/Xzpy909/av1-tracer",
     "https://github.com/Xzpy909/gif-tracer",
     "https://github.com/Xzpy909/heic-tracer",
     "https://github.com/Xzpy909/image-tracer",

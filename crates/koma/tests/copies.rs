@@ -562,7 +562,7 @@ fn colour_avif(w: usize, h: usize) -> Vec<u8> {
             px.extend_from_slice(&[(x % 256) as u8, 30, (y % 256) as u8]);
         }
     }
-    koma_avif::encode(&px, w as u32, h as u32, false, 100, 10).unwrap()
+    koma::encode::avif(px, w as u32, h as u32, false, 99, 1).unwrap()
 }
 
 /// The colour taken for the cover page `hash`: none if not tried, `Some(None)`
