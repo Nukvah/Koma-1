@@ -360,8 +360,8 @@ cannot be shown (`koma::copies`; the plan and the measurements are in
   keeps serving its version 1 JPEGs (the catalogue and the reader carry
   the version each page was made with), and the sweep keeps them.
 - Every AVIF is made with `av1-tracer` (`encode.rs`), pure Rust taken from
-  its repository at a pinned commit: speed 6, 10-bit, one thread, so the
-  bytes do not depend on the machine; colour in YUV 4:4:4, gray in 4:0:0.
+  its repository at a pinned commit: speed 6, 10-bit; its bytes do
+  not depend on the machine or the number of threads; colour in YUV 4:4:4, gray in 4:0:0.
   It replaced libaom (speed 6, tune IQ), whose qualities the owner had
   chosen: 91 for covers, 85 for thumbnails, 70 for the converter. Each was
   matched on 36 pages (12 gray drawn ones, 6 of printed dots, 6 colour
@@ -542,7 +542,8 @@ cannot be shown (`koma::copies`; the plan and the measurements are in
 - Pages in parallel (DIRECTION.md, "Use the whole machine"): `copies::run_job` makes
   `--concurrency` pages at once (by default one per CPU the process may
   use), as many as fit in half its memory, counting twice a page's decoded
-  pixels each. Each page is made on one thread, so the
+  pixels each. Each page is made on one thread, but a cover's
+  AVIF on all of them, as it can take longer than the rest of its book. The
   bytes are the same whatever the number (`tests/parallel.rs`). Only the
   job's thread writes the catalogue; the others read pages and write blobs.
   A job the worker died on runs one page at a time, so the page that kills

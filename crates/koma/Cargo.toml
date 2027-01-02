@@ -38,14 +38,14 @@ image = { version = "0.25.10", default-features = false }
 # (src/simd, and two places for threads), for vector instructions: x86-64's,
 # and in av1-tracer ARM's.
 jpeg-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/jpeg-tracer", rev = "4bf098e24405a8681ea96e670e7fdf4bcadd9681" }
-png-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/png-tracer", rev = "861a3f2aa5816e94b3151cc864fd9a00957dca52" }
-gif-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/gif-tracer", rev = "a92367d4357b94647661a777751306d2ec328ab3" }
+png-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/png-tracer", rev = "eebcf873f06e3a3488c2e7def11d5d73f99e7c9f" }
+gif-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/gif-tracer", rev = "b49c4d5e81ee2407cfe33e9777b31fe519d51193" }
 # BMP pages.
-image-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/image-tracer", rev = "bc7e37044198cf37df11ce3b0b6e431f6bf58939" }
-jxl-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/jxl-tracer", rev = "54ee7ce153064bb82c3f1cacce6df823981053a0" }
+image-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/image-tracer", rev = "d977723a14ff75161862432df5a6b1a0dc74aea0" }
+jxl-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/jxl-tracer", rev = "7de27230646ac11408e827e55897dd01e3987b4a" }
 # WebP: pages read, and the converter's lossless ones made. Pure Rust, no
 # `unsafe`, not on crates.io: pinned to a commit (deny.toml allows its source).
-webp-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/webp-tracer", rev = "e5184e67cca6f52fead90d083006c00b39a3648a" }
+webp-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/webp-tracer", rev = "3042f63276a789ba1914866514a8a1b4b0aead53" }
 # AVIF made: covers, thumbnails and the converter's Default preset (src/encode.rs).
 # Without its `video` feature, which only reads the frames between key frames.
 av1-tracer = { version = "0.4.0", git = "https://github.com/Xzpy909/av1-tracer", rev = "a1a06008666244ce0ef6b46a0c84a6c17ae1305b", default-features = false }
@@ -54,19 +54,19 @@ av1-tracer = { version = "0.4.0", git = "https://github.com/Xzpy909/av1-tracer",
 koma-av1 = { path = "../koma-av1" }
 # Videos: MP4, MOV, Matroska and WebM files read, and their H.264, HEVC, VP8
 # and VP9 key frames decoded.
-mp4-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/mp4-tracer", rev = "4c82a8b144ea8666bf3d112472134fcbf5cb1231" }
-mkv-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/mkv-tracer", rev = "dc3b572aa33fb054fd92ffa1dc716fe424d0984a" }
-r264-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/r264-tracer", rev = "363e7f31f5dcc33e59dc52460b3534dda1a03de4" }
+mp4-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/mp4-tracer", rev = "49e82498ee661e835b0098dd0fbe9a4c321a5f14" }
+mkv-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/mkv-tracer", rev = "515dfb047cd684b202e85160b7b68af3a8379c50" }
+r264-tracer = { version = "1.0.0", git = "https://github.com/Xzpy909/r264-tracer", rev = "5b1dbd5e44a1a720806df7b442216d5179999492" }
 # Without its `simd` feature, which is `unsafe` code.
-r265-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/r265-tracer", rev = "1c8e127a4c95f679faacb04462599464fc7b4256", default-features = false }
-vpx-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/vpx-tracer", rev = "70ffa1bb244c1b47840683aa57669d876ad68c27" }
+r265-tracer = { version = "1.0.0", git = "https://github.com/Xzpy909/r265-tracer", rev = "5eb5fd2adcb6b7fc696ea4143e02116021db093d", default-features = false }
+vpx-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/vpx-tracer", rev = "58254167922c8eb505a2a0d05e70acd0f8394b7d" }
 # AVIF pages decoded through rav1d (a Rust port of dav1d, its x86_64
 # assembly built with nasm); avif-parse reads a page's size first.
 avif-decode = { version = "3.0.0", default-features = false }
 avif-parse = "2.1"
 # HEIC pages decoded in pure Rust, without `unsafe` or dependencies of its
 # own. Not on crates.io: held to one commit, so it changes only here.
-heic-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/heic-tracer", rev = "fc7fef4412e5c31556b816839caf7171c36d86e9" }
+heic-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/heic-tracer", rev = "9a00ab6df596a3d0834f16aa8f5e9d9503ff911f" }
 rusqlite = { version = "0.43", features = ["backup", "bundled", "collation"] }
 # EPUB: container, package, contents and chapters are XML (tokenized only;
 # what the reader shows is written by Koma-1 from an allowlist).

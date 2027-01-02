@@ -424,7 +424,7 @@ fn a_book_with_nothing_to_take_off_is_not_offered_again_while_its_file_stays() {
     let data = root.join("data");
     let lib = data.join("library");
     let px: Vec<u8> = (0..64 * 96 * 3).map(|i| (i % 253) as u8).collect();
-    let avif = koma::encode::avif(px, 64, 96, false, 80).unwrap();
+    let avif = koma::encode::avif(px, 64, 96, false, 80, 1).unwrap();
     let mut z = ZipWriter::new();
     z.add("001.avif", &avif, Compression::Stored);
     fs::create_dir_all(lib.join("manga/Moonforge")).unwrap();

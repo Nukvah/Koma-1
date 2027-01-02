@@ -470,8 +470,17 @@ fn from_pixels(pixels: Pixels, wanted: &[Wanted], original_len: usize) -> Result
             dst.into_vec()
         };
         let bytes = encode::jpeg(&data, w.width, w.height, gray, w.kind.quality(gray))?;
+        // A cover can take av1-tracer far longer than any other copy: on
+        // every CPU, so that it does not end long after the book's other
+        // pages.
+        let threads = match w.kind {
+            Kind::Cover => variants::workers().max(1),
+            Kind::Thumb | Kind::Screen => 1,
+        };
         let avif = match w.kind.avif() {
-            Some(quality) => Some(encode::avif(data, w.width, w.height, gray, quality)?),
+            Some(quality) => Some(encode::avif(
+                data, w.width, w.height, gray, quality, threads,
+            )?),
             None => None,
         };
         // A screen copy is there to save bytes: none, if it doesn't. Covers
@@ -689,8 +698,8 @@ fn only_screen_changed(task: &CopyTask) -> bool {
 /// Makes the copies of every page of the book at `rel` that needs them
 /// ([`CopyTask`]). Pages are made [`variants::workers`] at a time, as long
 /// as their decoded sizes fit [`variants::memory_budget`]; each page is
-/// still made on one thread, so its copies are the same bytes however many
-/// run. The catalogue is written here alone: each page's copies are
+/// made on one thread but for its cover's AVIF, and its copies are the same
+/// bytes however many run. The catalogue is written here alone: each page's copies are
 /// recorded as soon as it is done, so a worker killed mid-book redoes only
 /// the pages it was on. `one_at_a_time` makes them in order, one by one: a
 /// job the worker died on is run that way, so that the page that kills it
@@ -699,7 +708,7 @@ fn only_screen_changed(task: &CopyTask) -> bool {
 ///
 /// Once the book's last pages are started, the threads left idle take the
 /// next books' pages ([`Catalog::claim_next_copies_job`]): a book's slowest
-/// page (its cover, made in AVIF on one thread) no longer holds up the
+/// page (its cover, made in AVIF) no longer holds up the
 /// rest. Those jobs are finished here as their last page is stored, and
 /// put back in the queue if the run stops or fails first. Returns the
 /// job's end and how many pages were done, those books' included.

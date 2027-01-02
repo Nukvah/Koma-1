@@ -1,7 +1,7 @@
 //! Pictures made by Koma-1: AVIF through av1-tracer, for covers, thumbnails
 //! ([`crate::copies`]) and the converter's Default preset
-//! ([`crate::convert`]); JPEG through jpeg-tracer, for page copies. Pure Rust, on one thread, so the bytes depend only on
-//! the pixels.
+//! ([`crate::convert`]); JPEG through jpeg-tracer, for page copies. Pure
+//! Rust, and the bytes depend only on the pixels, however many threads run.
 //!
 //! Each use's quality was matched to the encoder it replaced (libaom, jpegli), on
 //! drawn pages, screentone and photos: docs/development.md has the numbers.
@@ -29,13 +29,14 @@ const AVIF_DEPTH: u8 = 10;
 /// 8-bit pixels, rows top to bottom with no padding, as an AVIF: `gray`, one
 /// byte a pixel, as YUV 4:0:0 (luma alone, so the page stays exactly gray);
 /// else RGB, three bytes a pixel, as YUV 4:4:4. `quality` is av1-tracer's, 0
-/// to 99, or 100 to lose nothing.
+/// to 99, or 100 to lose nothing. More `threads` only take less time.
 pub fn avif(
     pixels: Vec<u8>,
     width: u32,
     height: u32,
     gray: bool,
     quality: u8,
+    threads: usize,
 ) -> Result<Vec<u8>, Error> {
     if width > AVIF_MAX_DIMENSION || height > AVIF_MAX_DIMENSION {
         return Err(Error::Limit("too large for AVIF"));
@@ -45,7 +46,7 @@ pub fn avif(
     options.quality = quality;
     options.speed = AVIF_SPEED;
     options.bit_depth = Some(AVIF_DEPTH);
-    options.threads = 1;
+    options.threads = threads;
     av1_tracer::avif::encode(&image, &options).map_err(|e| Error::Encode(e.to_string()))
 }
 
@@ -89,7 +90,7 @@ mod tests {
         let rgb: Vec<u8> = (0..w * h)
             .flat_map(|i| [(i % w * 2) as u8, (i / w * 3) as u8, 120])
             .collect();
-        let out = avif(rgb.clone(), w, h, false, 90).unwrap();
+        let out = avif(rgb.clone(), w, h, false, 90, 1).unwrap();
         assert_eq!(&out[4..12], b"ftypavif");
         let back = decode(&out, &Limits::default()).unwrap();
         assert_eq!((back.width, back.height, back.gray), (w, h, false));
@@ -106,7 +107,7 @@ mod tests {
     fn gray_stays_gray_in_avif() {
         let (w, h) = (80u32, 120u32);
         let px: Vec<u8> = (0..w * h).map(|i| (i % w * 3) as u8).collect();
-        let out = avif(px, w, h, true, 78).unwrap();
+        let out = avif(px, w, h, true, 78, 1).unwrap();
         let back = decode(&out, &Limits::default()).unwrap();
         assert_eq!((back.width, back.height, back.gray), (w, h, true));
         // The left edge is black, the right nearly white.
@@ -115,9 +116,10 @@ mod tests {
 
     #[test]
     fn the_same_pixels_give_the_same_avif() {
-        let px: Vec<u8> = (0..64 * 64 * 3).map(|i| (i * 7 % 251) as u8).collect();
-        let a = avif(px.clone(), 64, 64, false, 75).unwrap();
-        assert_eq!(a, avif(px, 64, 64, false, 75).unwrap());
+        let px: Vec<u8> = (0..300 * 300 * 3).map(|i| (i * 7 % 251) as u8).collect();
+        let a = avif(px.clone(), 300, 300, false, 75, 1).unwrap();
+        // However many threads make it.
+        assert_eq!(a, avif(px, 300, 300, false, 75, 4).unwrap());
     }
 
     /// Where a progressive JPEG's frame header is.
@@ -163,15 +165,15 @@ mod tests {
     #[test]
     fn what_avif_cannot_hold_is_refused() {
         assert!(matches!(
-            avif(vec![0; 65_536], 65_536, 1, true, 75),
+            avif(vec![0; 65_536], 65_536, 1, true, 75, 1),
             Err(Error::Limit(_))
         ));
         assert!(matches!(
-            avif(Vec::new(), 0, 1, true, 75),
+            avif(Vec::new(), 0, 1, true, 75, 1),
             Err(Error::Encode(_))
         ));
         assert!(matches!(
-            avif(vec![0; 4], 2, 2, false, 75),
+            avif(vec![0; 4], 2, 2, false, 75, 1),
             Err(Error::Encode(_))
         ));
     }

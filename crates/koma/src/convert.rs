@@ -304,7 +304,7 @@ fn encode_avif(p: &variants::Pixels) -> Result<Vec<u8>, variants::Error> {
     } else {
         AVIF_COLOUR_QUALITY
     };
-    crate::encode::avif(p.data.clone(), p.width, p.height, p.gray, quality)
+    crate::encode::avif(p.data.clone(), p.width, p.height, p.gray, quality, 1)
 }
 
 fn lossless_page(
