@@ -67,14 +67,6 @@ pub fn decode(frame: &KeyFrame, limits: &Limits) -> Result<Pixels, Error> {
     Ok(turned(to_rgb(&yuv)?, frame.turn))
 }
 
-/// Refuses a picture over [`Limits::max_pixels`].
-fn check_size(width: usize, height: usize, limits: &Limits) -> Result<(), Error> {
-    if width as u64 * height as u64 > limits.max_pixels {
-        return Err(Error::Limit("too many pixels"));
-    }
-    Ok(())
-}
-
 /// A plane of `depth` bits a sample brought to `to` bits.
 fn to_depth(plane: &mut [u16], depth: u8, to: u8) {
     match depth.cmp(&to) {
@@ -82,26 +74,6 @@ fn to_depth(plane: &mut [u16], depth: u8, to: u8) {
         std::cmp::Ordering::Equal => {}
         std::cmp::Ordering::Greater => plane.iter_mut().for_each(|s| *s >>= depth - to),
     }
-}
-
-/// An H.264 track's sequence parameter set: the first in its `avcC` record,
-/// or, if that has none, in the frame.
-fn h264_header(avcc: &[u8], frame: &[u8]) -> Option<r264_tracer::sps::Sps> {
-    use r264_tracer::nal::{NalType, NalUnit};
-    let mut unit = None;
-    if avcc.get(5)? & 0x1F > 0 {
-        let length = usize::from(u16::from_be_bytes([*avcc.get(6)?, *avcc.get(7)?]));
-        unit = NalUnit::parse(avcc.get(8..8 + length)?).ok();
-    } else {
-        let length_size = usize::from(avcc[4] & 3) + 1;
-        let mut rest = frame;
-        while unit.is_none() {
-            let (u, after) = next_unit(rest, length_size)?;
-            rest = after;
-            unit = NalUnit::parse(u).ok().filter(|u| u.kind == NalType::Sps);
-        }
-    }
-    r264_tracer::sps::Sps::parse(&unit?.rbsp).ok()
 }
 
 /// The first NAL unit of `data`, each after its length of `length_size`
@@ -114,14 +86,14 @@ fn next_unit(data: &[u8], length_size: usize) -> Option<(&[u8], &[u8])> {
 
 /// An H.264 key frame's planes.
 fn decode_h264(frame: &KeyFrame, limits: &Limits) -> Result<Yuv, Error> {
-    let error = |e: r264_tracer::Error| Error::Decode(format!("H.264 frame: {e}"));
+    let error = |e| match e {
+        r264_tracer::Error::PictureTooLarge => Error::Limit("too many pixels"),
+        e => Error::Decode(format!("H.264 frame: {e}")),
+    };
     let bad = |what: &str| Error::Decode(format!("H.264 frame: {what}"));
-    // Its size and its colours, which the decoder does not hand on.
-    let header =
-        h264_header(&frame.config, &frame.data).ok_or_else(|| bad("no sequence header"))?;
-    let width = header.pic_width_in_mbs as usize * 16;
-    check_size(width, header.frame_height_in_mbs() as usize * 16, limits)?;
     let mut decoder = r264_tracer::Decoder::new();
+    // Checked by the decoder, before it takes memory for the picture.
+    decoder.set_max_picture_size(usize::try_from(limits.max_pixels).unwrap_or(usize::MAX));
     decoder.configure(&frame.config).map_err(error)?;
     decoder.decode_sample(&frame.data, None).map_err(error)?;
     decoder.flush();
@@ -130,13 +102,10 @@ fn decode_h264(frame: &KeyFrame, limits: &Limits) -> Result<Yuv, Error> {
     if picture.is_damaged() {
         return Err(bad("damaged"));
     }
-    // One in the frame's own bytes may ask for another size.
-    check_size(picture.width(), picture.height(), limits)?;
     let depth = picture.bit_depth(0);
-    let gray = header.chroma_array_type() == 0;
     let mut planes: [Vec<u16>; 3] = Default::default();
     let mut sizes = [(0, 0); 3];
-    for n in 0..if gray { 1 } else { 3 } {
+    for n in 0..3 {
         let (w, h) = picture.plane_size(n);
         let mut plane = Vec::with_capacity(w * h);
         if let Some(rows) = picture.rows(n) {
@@ -148,21 +117,27 @@ fn decode_h264(frame: &KeyFrame, limits: &Limits) -> Result<Yuv, Error> {
         planes[n] = plane;
         sizes[n] = (w as u32, h as u32);
     }
-    let vui = header.vui.unwrap_or_default();
+    // Without colours, the decoder gives chroma that is gray everywhere. Zero
+    // stands for RGB, which only 4:4:4 can be.
+    let matrix = picture
+        .colour_description()
+        .map(|c| c.matrix_coefficients)
+        .filter(|&m| m != 0 || picture.is_rgb())
+        .unwrap_or(2);
     Ok(Yuv {
         width: picture.width() as u32,
         height: picture.height() as u32,
         depth,
         chroma: match picture.chroma_format() {
-            _ if gray => None,
             r264_tracer::ChromaFormat::Yuv420 => Some((1, 1)),
             r264_tracer::ChromaFormat::Yuv422 => Some((1, 0)),
+            r264_tracer::ChromaFormat::Yuv444 => Some((0, 0)),
             _ => return Err(bad("chroma format")),
         },
         planes,
         sizes,
-        matrix: vui.colour_description.map_or(2, |c| c.matrix_coefficients),
-        full_range: vui.video_full_range_flag,
+        matrix,
+        full_range: picture.is_full_range(),
     })
 }
 
@@ -276,7 +251,13 @@ fn decode_vpx(frame: &KeyFrame, limits: &Limits) -> Result<Yuv, Error> {
     let mut sizes = [(0, 0); 3];
     for (n, plane) in picture.planes().take(3).enumerate() {
         let mut samples = Vec::with_capacity(plane.width() * plane.height());
-        plane.rows().for_each(|row| samples.extend_from_slice(row));
+        for y in 0..plane.height() {
+            // As bytes where the decoder has them: `row` keeps a wider copy.
+            match plane.row_8(y) {
+                Some(row) => samples.extend(row.iter().map(|&s| u16::from(s))),
+                None => samples.extend_from_slice(plane.row(y)),
+            }
+        }
         sizes[n] = (plane.width() as u32, plane.height() as u32);
         planes[n] = samples;
     }
@@ -745,6 +726,15 @@ mod tests {
             // 4:2:2, 10 bits, as some cameras record.
             (
                 &include_bytes!("../tests/clips/h264-422.mp4")[..],
+                Codec::H264,
+            ),
+            // 4:4:4, and RGB, as some editors write.
+            (
+                &include_bytes!("../tests/clips/h264-444.mp4")[..],
+                Codec::H264,
+            ),
+            (
+                &include_bytes!("../tests/clips/h264-rgb.mp4")[..],
                 Codec::H264,
             ),
             (&include_bytes!("../tests/clips/vp8.webm")[..], Codec::Vp8),

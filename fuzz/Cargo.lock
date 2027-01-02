@@ -711,7 +711,7 @@ dependencies = [
 [[package]]
 name = "gif-tracer"
 version = "0.1.0"
-source = "git+https://github.com/Xzpy909/gif-tracer?rev=a92367d4357b94647661a777751306d2ec328ab3#a92367d4357b94647661a777751306d2ec328ab3"
+source = "git+https://github.com/Xzpy909/gif-tracer?rev=b49c4d5e81ee2407cfe33e9777b31fe519d51193#b49c4d5e81ee2407cfe33e9777b31fe519d51193"
 
 [[package]]
 name = "glifo"
@@ -878,7 +878,7 @@ dependencies = [
 [[package]]
 name = "heic-tracer"
 version = "0.1.0"
-source = "git+https://github.com/Xzpy909/heic-tracer?rev=fc7fef4412e5c31556b816839caf7171c36d86e9#fc7fef4412e5c31556b816839caf7171c36d86e9"
+source = "git+https://github.com/Xzpy909/heic-tracer?rev=9a00ab6df596a3d0834f16aa8f5e9d9503ff911f#9a00ab6df596a3d0834f16aa8f5e9d9503ff911f"
 
 [[package]]
 name = "hmac"
@@ -1019,7 +1019,7 @@ dependencies = [
 [[package]]
 name = "image-tracer"
 version = "0.1.0"
-source = "git+https://github.com/Xzpy909/image-tracer?rev=bc7e37044198cf37df11ce3b0b6e431f6bf58939#bc7e37044198cf37df11ce3b0b6e431f6bf58939"
+source = "git+https://github.com/Xzpy909/image-tracer?rev=d977723a14ff75161862432df5a6b1a0dc74aea0#d977723a14ff75161862432df5a6b1a0dc74aea0"
 
 [[package]]
 name = "itoa"
@@ -1040,7 +1040,7 @@ dependencies = [
 [[package]]
 name = "jpeg-tracer"
 version = "0.1.0"
-source = "git+https://github.com/Xzpy909/jpeg-tracer?rev=44bf5213f64fbc96908e64631bfae2eccfa41106#44bf5213f64fbc96908e64631bfae2eccfa41106"
+source = "git+https://github.com/Xzpy909/jpeg-tracer?rev=490be276ebd22903032d9d8d27be1185160cb5e1#490be276ebd22903032d9d8d27be1185160cb5e1"
 
 [[package]]
 name = "jpegli"
@@ -1079,7 +1079,7 @@ dependencies = [
 [[package]]
 name = "jxl-tracer"
 version = "0.1.0"
-source = "git+https://github.com/Xzpy909/jxl-tracer?rev=54ee7ce153064bb82c3f1cacce6df823981053a0#54ee7ce153064bb82c3f1cacce6df823981053a0"
+source = "git+https://github.com/Xzpy909/jxl-tracer?rev=7de27230646ac11408e827e55897dd01e3987b4a#7de27230646ac11408e827e55897dd01e3987b4a"
 
 [[package]]
 name = "koma"
@@ -1340,7 +1340,7 @@ dependencies = [
 [[package]]
 name = "mkv-tracer"
 version = "0.1.0"
-source = "git+https://github.com/Xzpy909/mkv-tracer?rev=dc3b572aa33fb054fd92ffa1dc716fe424d0984a#dc3b572aa33fb054fd92ffa1dc716fe424d0984a"
+source = "git+https://github.com/Xzpy909/mkv-tracer?rev=515dfb047cd684b202e85160b7b68af3a8379c50#515dfb047cd684b202e85160b7b68af3a8379c50"
 
 [[package]]
 name = "moxcms"
@@ -1355,7 +1355,7 @@ dependencies = [
 [[package]]
 name = "mp4-tracer"
 version = "0.1.0"
-source = "git+https://github.com/Xzpy909/mp4-tracer?rev=4c82a8b144ea8666bf3d112472134fcbf5cb1231#4c82a8b144ea8666bf3d112472134fcbf5cb1231"
+source = "git+https://github.com/Xzpy909/mp4-tracer?rev=49e82498ee661e835b0098dd0fbe9a4c321a5f14#49e82498ee661e835b0098dd0fbe9a4c321a5f14"
 
 [[package]]
 name = "multiversion_no_op"
@@ -1521,7 +1521,7 @@ dependencies = [
 [[package]]
 name = "png-tracer"
 version = "0.1.0"
-source = "git+https://github.com/Xzpy909/png-tracer?rev=861a3f2aa5816e94b3151cc864fd9a00957dca52#861a3f2aa5816e94b3151cc864fd9a00957dca52"
+source = "git+https://github.com/Xzpy909/png-tracer?rev=eebcf873f06e3a3488c2e7def11d5d73f99e7c9f#eebcf873f06e3a3488c2e7def11d5d73f99e7c9f"
 
 [[package]]
 name = "polycool"
@@ -1612,13 +1612,13 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "r264-tracer"
-version = "0.1.0"
-source = "git+https://github.com/Xzpy909/r264-tracer?rev=363e7f31f5dcc33e59dc52460b3534dda1a03de4#363e7f31f5dcc33e59dc52460b3534dda1a03de4"
+version = "1.0.0"
+source = "git+https://github.com/Xzpy909/r264-tracer?rev=5b1dbd5e44a1a720806df7b442216d5179999492#5b1dbd5e44a1a720806df7b442216d5179999492"
 
 [[package]]
 name = "r265-tracer"
-version = "0.1.0"
-source = "git+https://github.com/Xzpy909/r265-tracer?rev=1c8e127a4c95f679faacb04462599464fc7b4256#1c8e127a4c95f679faacb04462599464fc7b4256"
+version = "1.0.0"
+source = "git+https://github.com/Xzpy909/r265-tracer?rev=5eb5fd2adcb6b7fc696ea4143e02116021db093d#5eb5fd2adcb6b7fc696ea4143e02116021db093d"
 
 [[package]]
 name = "rand_core"
@@ -2235,7 +2235,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 [[package]]
 name = "vpx-tracer"
 version = "0.1.0"
-source = "git+https://github.com/Xzpy909/vpx-tracer?rev=70ffa1bb244c1b47840683aa57669d876ad68c27#70ffa1bb244c1b47840683aa57669d876ad68c27"
+source = "git+https://github.com/Xzpy909/vpx-tracer?rev=58254167922c8eb505a2a0d05e70acd0f8394b7d#58254167922c8eb505a2a0d05e70acd0f8394b7d"
 
 [[package]]
 name = "wasi"
@@ -2290,7 +2290,7 @@ dependencies = [
 [[package]]
 name = "webp-tracer"
 version = "0.1.0"
-source = "git+https://github.com/Xzpy909/webp-tracer?rev=e5184e67cca6f52fead90d083006c00b39a3648a#e5184e67cca6f52fead90d083006c00b39a3648a"
+source = "git+https://github.com/Xzpy909/webp-tracer?rev=3042f63276a789ba1914866514a8a1b4b0aead53#3042f63276a789ba1914866514a8a1b4b0aead53"
 
 [[package]]
 name = "webpki-roots"

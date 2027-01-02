@@ -234,19 +234,36 @@ fn a_videos_thumbnail_is_made_from_its_first_key_frame() {
     assert_eq!(c.queue_copies(koma::copies::VERSION).unwrap(), 0);
     // A video left as unsupported before its decoder came in is tried
     // again; one no decoder of now reads is not.
-    let unsupported = |c: &mut Catalog, hash, what| {
+    let left = |c: &mut Catalog, hash, error: &str| {
         c.store_copies(
             hash,
             koma::copies::VERSION,
             (koma::copies::Screen::default(), false),
             &[],
-            Some(&format!("no copies for {what} pages")),
+            Some(error),
         )
         .unwrap();
     };
-    unsupported(&mut c, &v[2].hash, "another kind of video");
+    left(
+        &mut c,
+        &v[2].hash,
+        "no copies for another kind of video pages",
+    );
     assert_eq!(c.queue_copies(koma::copies::VERSION).unwrap(), 0);
-    unsupported(&mut c, &v[1].hash, "this kind of video");
+    left(
+        &mut c,
+        &v[1].hash,
+        "cannot decode page: H.264 frame: damaged",
+    );
+    assert_eq!(c.queue_copies(koma::copies::VERSION).unwrap(), 0);
+    left(&mut c, &v[1].hash, "no copies for this kind of video pages");
+    assert_eq!(c.queue_copies(koma::copies::VERSION).unwrap(), 1);
+    // So is one in 4:4:4, in the words of 1.0.1 (here in another set).
+    left(
+        &mut c,
+        &w[0].hash,
+        "cannot decode page: H.264 frame: H.264 chroma_format_idc 3 is not supported (4:4:4)",
+    );
     assert_eq!(c.queue_copies(koma::copies::VERSION).unwrap(), 1);
     let _ = fs::remove_dir_all(&root);
 }
@@ -277,6 +294,7 @@ fn frames_are_decoded_in_the_sandbox() {
         &include_bytes!("clips/h264.mp4")[..],
         &include_bytes!("clips/hevc.mkv")[..],
         &include_bytes!("clips/h264-422.mp4")[..],
+        &include_bytes!("clips/h264-444.mp4")[..],
         &include_bytes!("clips/vp8.webm")[..],
         &include_bytes!("clips/vp9.webm")[..],
     ] {
