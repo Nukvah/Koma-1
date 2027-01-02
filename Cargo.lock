@@ -106,7 +106,7 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 [[package]]
 name = "av1-tracer"
 version = "0.4.0"
-source = "git+https://github.com/Xzpy909/av1-tracer?rev=155b3a3dd98662cfda638e3a1f65f3e668151de7#155b3a3dd98662cfda638e3a1f65f3e668151de7"
+source = "git+https://github.com/Xzpy909/av1-tracer?rev=a1a06008666244ce0ef6b46a0c84a6c17ae1305b#a1a06008666244ce0ef6b46a0c84a6c17ae1305b"
 
 [[package]]
 name = "avif-decode"
@@ -1156,7 +1156,7 @@ checksum = "a0370574b86f7eca156b9f298392b5e69a23f8c86f3f865add60bbc2e79467a6"
 [[package]]
 name = "jpeg-tracer"
 version = "0.1.0"
-source = "git+https://github.com/Xzpy909/jpeg-tracer?rev=44bf5213f64fbc96908e64631bfae2eccfa41106#44bf5213f64fbc96908e64631bfae2eccfa41106"
+source = "git+https://github.com/Xzpy909/jpeg-tracer?rev=4bf098e24405a8681ea96e670e7fdf4bcadd9681#4bf098e24405a8681ea96e670e7fdf4bcadd9681"
 
 [[package]]
 name = "js-sys"

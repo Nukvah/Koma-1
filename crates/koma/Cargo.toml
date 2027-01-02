@@ -35,8 +35,9 @@ image = { version = "0.25.10", default-features = false }
 # held to one commit, so it changes only here (deny.toml allows their
 # sources). The same goes for every *-tracer below. None has `unsafe` code
 # but jpeg-tracer (src/avx2.rs), png-tracer (src/x86.rs) and av1-tracer
-# (src/simd, and two places for threads), for x86-64's vector instructions.
-jpeg-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/jpeg-tracer", rev = "44bf5213f64fbc96908e64631bfae2eccfa41106" }
+# (src/simd, and two places for threads), for vector instructions: x86-64's,
+# and in av1-tracer ARM's.
+jpeg-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/jpeg-tracer", rev = "4bf098e24405a8681ea96e670e7fdf4bcadd9681" }
 png-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/png-tracer", rev = "861a3f2aa5816e94b3151cc864fd9a00957dca52" }
 gif-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/gif-tracer", rev = "a92367d4357b94647661a777751306d2ec328ab3" }
 # BMP pages.
@@ -46,7 +47,8 @@ jxl-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/jxl-tracer",
 # `unsafe`, not on crates.io: pinned to a commit (deny.toml allows its source).
 webp-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/webp-tracer", rev = "e5184e67cca6f52fead90d083006c00b39a3648a" }
 # AVIF made: covers, thumbnails and the converter's Default preset (src/encode.rs).
-av1-tracer = { version = "0.4.0", git = "https://github.com/Xzpy909/av1-tracer", rev = "155b3a3dd98662cfda638e3a1f65f3e668151de7" }
+# Without its `video` feature, which only reads the frames between key frames.
+av1-tracer = { version = "0.4.0", git = "https://github.com/Xzpy909/av1-tracer", rev = "a1a06008666244ce0ef6b46a0c84a6c17ae1305b", default-features = false }
 # Video thumbnails: one AV1 frame, through rav1d on one thread (in the
 # sandbox's child), in koma-av1.
 koma-av1 = { path = "../koma-av1" }

@@ -58,8 +58,8 @@ pub const THUMB_BOX: (u32, u32) = (240, 360);
 /// jpeg-tracer's quality of the JPEG beside a cover's or a thumbnail's AVIF,
 /// for gray pages and for colour ones: no worse than jpegli's 90 (distance
 /// 1.0) on average. Only browsers without AVIF take it.
-pub const BACKUP_GRAY_QUALITY: u8 = 88;
-pub const BACKUP_COLOUR_QUALITY: u8 = 90;
+pub const BACKUP_GRAY_QUALITY: u8 = 84;
+pub const BACKUP_COLOUR_QUALITY: u8 = 88;
 
 /// av1-tracer's quality of covers' AVIF: as good as libaom's 91, which the
 /// owner chose (no difference seen up to 92, a fifth bigger).

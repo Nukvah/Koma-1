@@ -131,7 +131,7 @@ mod tests {
         let rgb: Vec<u8> = (0..300 * 200)
             .flat_map(|i| [(i % 300) as u8, (i / 300) as u8, 90])
             .collect();
-        for quality in [88, 94] {
+        for quality in [84, 88, 94] {
             let j = jpeg(&rgb, 300, 200, false, quality).unwrap();
             let sof = frame(&j);
             assert_eq!(j[sof + 9], 3, "components");

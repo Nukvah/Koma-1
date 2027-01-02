@@ -382,11 +382,10 @@ cannot be shown (`koma::copies`; the plan and the measurements are in
 
   With AVX-512 it takes half of libaom's time or less on most pages (a
   thumbnail 0.02 to 0.05 s on one core, a 50 MP photo 8 s instead of 16).
-  Regular printed dots are the exception, as it searches them for repeats: the
-  made-up gray cover of the budgets takes 0.8 s instead of 0.3, and a 19 MP page
-  26 s instead of 9. It has vector code for x86 only. Without it, as on ARM,
-  that cover takes about 2.5 s and the others 1.3 to 2.7 times as long as with
-  AVX-512. Copies libaom made
+  Printed dots are the exception at the converter's full size, as it searches
+  them for repeats: 2.4 s instead of 1.2 for 2 MP, 30 s instead of 11 for
+  19 MP. Covers of them are fast, unless the dots are perfectly regular, as on
+  the made-up gray cover of the budgets: 0.7 s instead of 0.2. Copies libaom made
   are as good, so `copies::VERSION` stayed and they are kept. When
   av1-tracer changes, its qualities may mean something else: measure again.
 - JPEGs are made with `jpeg-tracer` (`encode.rs`), progressive, 4:4:4 or
@@ -396,15 +395,13 @@ cannot be shown (`koma::copies`; the plan and the measurements are in
 
   | Use | Pages | Size | SSIMULACRA2 | Butteraugli (3-norm) |
   |---|---|---|---|---|
-  | screen, 96 then 94 | printed dots | 0.99 | 90.8, 91.6 | 0.377, 0.365 |
-  | | photos | 1.01 | 89.3, 89.3 | 0.437, 0.428 |
-  | cover, 90 then 88 | gray drawings | 0.91 | 86.0, 87.0 | 0.737, 0.724 |
-  | cover, 90 then 90 | colour drawings | 1.06 | 82.4, 84.6 | 0.681, 0.616 |
-  | | photos | 1.17 | 85.0, 86.9 | 0.698, 0.613 |
+  | screen, 96 then 94 | printed dots | 0.91 | 90.8, 91.3 | 0.377, 0.414 |
+  | | photos | 0.94 | 89.3, 89.3 | 0.437, 0.451 |
+  | cover, 90 then 84 | gray drawings | 0.89 | 86.0, 87.6 | 0.737, 0.729 |
+  | cover, 90 then 88 | colour drawings | 0.94 | 82.4, 84.6 | 0.681, 0.645 |
+  | | photos | 0.99 | 85.0, 85.3 | 0.698, 0.696 |
 
-  Its values 89 and 90 are far apart at 4:4:4 (half the size again on
-  photos), so colour takes 90, a little better than before. A screen copy
-  takes 0.17 to 0.19 s to encode instead of 0.09 to 0.11.
+  A screen copy takes 0.10 to 0.15 s to encode instead of 0.08 to 0.10.
 - "Fills" (`copies::wanted`): brought down until both sides are at least
   the box's, as cards crop to 2:3 (`object-fit: cover`); a landscape
   photo's cover is 1350 x 900. A page that already does not fill the box
