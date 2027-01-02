@@ -32,7 +32,7 @@ jobs:
           toolchain: ${{ env.RUST_VERSION }}
           targets: ${{ env.TARGET }}
       - uses: Swatinem/rust-cache@v2
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mingw-w64 nasm nsis
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mingw-w64 nsis
       - run: packaging/windows/build.sh "$PWD/installer"
       - uses: actions/upload-artifact@v4
         with:
@@ -54,7 +54,7 @@ jobs:
           components: clippy
           targets: ${{ env.TARGET }}
       - uses: Swatinem/rust-cache@v2
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mingw-w64 nasm
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mingw-w64
       - run: cargo clippy --locked -p koma -p koma-windows -p koma-tray -p koma-update --all-targets --target "$TARGET" -- -D warnings
       - name: Build the tests, and the made-up library the installer is tried on
         run: |

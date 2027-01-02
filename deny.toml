@@ -21,11 +21,7 @@ ignore = []
 # Permissive licences only; add one here when a new dependency needs it.
 allow = [
     "Apache-2.0",
-    # rav1d (AVIF decoding).
-    "BSD-2-Clause",
     "BSD-3-Clause",
-    # to_method (rav1d, AVIF decoding): public domain.
-    "CC0-1.0",
     # webpki-roots (the root certificates HTTPS trusts, Mozilla's list): data,
     # to pass on with its licence, which `cargo xtask notices` does.
     "CDLA-Permissive-2.0",
@@ -36,9 +32,6 @@ allow = [
     # ring, rustls-webpki, untrusted (HTTPS).
     "ISC",
     "MIT",
-    # avif-parse (AVIF decoding: reads the file's boxes). Weak copyleft, per
-    # file: used unmodified from crates.io, where its source is.
-    "MPL-2.0",
     "Unicode-3.0",
     "Zlib",
 ]

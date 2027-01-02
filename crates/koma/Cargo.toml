@@ -46,12 +46,10 @@ jxl-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/jxl-tracer",
 # WebP: pages read, and the converter's lossless ones made. Pure Rust, no
 # `unsafe`, not on crates.io: pinned to a commit (deny.toml allows its source).
 webp-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/webp-tracer", rev = "3042f63276a789ba1914866514a8a1b4b0aead53" }
-# AVIF made: covers, thumbnails and the converter's Default preset (src/encode.rs).
-# Without its `video` feature, which only reads the frames between key frames.
+# AVIF pages and the AV1 key frames of videos decoded, and AVIF made: covers,
+# thumbnails and the converter's Default preset (src/encode.rs). Without its
+# `video` feature: no frame Koma-1 reads or makes is predicted from others.
 av1-tracer = { version = "0.4.0", git = "https://github.com/Xzpy909/av1-tracer", rev = "a1a06008666244ce0ef6b46a0c84a6c17ae1305b", default-features = false }
-# Video thumbnails: one AV1 frame, through rav1d on one thread (in the
-# sandbox's child), in koma-av1.
-koma-av1 = { path = "../koma-av1" }
 # Videos: MP4, MOV, Matroska and WebM files read, and their H.264, HEVC, VP8
 # and VP9 key frames decoded.
 mp4-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/mp4-tracer", rev = "49e82498ee661e835b0098dd0fbe9a4c321a5f14" }
@@ -60,10 +58,6 @@ r264-tracer = { version = "1.0.0", git = "https://github.com/Xzpy909/r264-tracer
 # Without its `simd` feature, which is `unsafe` code.
 r265-tracer = { version = "1.0.0", git = "https://github.com/Xzpy909/r265-tracer", rev = "5eb5fd2adcb6b7fc696ea4143e02116021db093d", default-features = false }
 vpx-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/vpx-tracer", rev = "58254167922c8eb505a2a0d05e70acd0f8394b7d" }
-# AVIF pages decoded through rav1d (a Rust port of dav1d, its x86_64
-# assembly built with nasm); avif-parse reads a page's size first.
-avif-decode = { version = "3.0.0", default-features = false }
-avif-parse = "2.1"
 # HEIC pages decoded in pure Rust, without `unsafe` or dependencies of its
 # own. Not on crates.io: held to one commit, so it changes only here.
 heic-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/heic-tracer", rev = "9a00ab6df596a3d0834f16aa8f5e9d9503ff911f" }
