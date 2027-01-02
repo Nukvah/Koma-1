@@ -9,8 +9,6 @@ Among them:
 - jpegli (from libjxl) and Highway. This software is based in part on the work
   of the Independent JPEG Group.
 - libavif and libaom, Alliance for Open Media.
-- rav1d, by VideoLAN, the dav1d authors and the Internet Security Research
-  Group; avif-decode and avif-parse.
 - hayro, with the standard PDF fonts from PDFium and Adobe's CMap resources.
 - The *-tracer libraries (https://github.com/Xzpy909), parts of which come from
   libwebp, libvpx and libjxl.

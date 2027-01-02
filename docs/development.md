@@ -7,7 +7,6 @@
 | `crates/koma` | The `koma` binary and its library: CLI, server, archives, catalogue, scan |
 | `crates/koma-fixtures` | Made-up test material: PNG pages, zip and 7z writers, a test library |
 | `crates/koma-jpegli` | JPEG encoding: one safe function over jpegli (C++, built with CMake), no `unsafe` of its own |
-| `crates/koma-av1` | One AV1 frame decoded for a video's thumbnail: rav1d on one thread behind one safe function, run only in the sandbox's child |
 | `crates/koma-avif` | AVIF encoding (the converter's Default preset): one safe function over libavif 1.4 and libaom 3.15 (C, built with CMake and nasm; libaom's build also runs Perl, so `perl` must be installed) |
 | `crates/koma-windows` | What the server asks of Windows: the sandbox, the service, the machine's figures. Empty elsewhere |
 | `crates/koma-tray` | `Koma-1.exe`: the icon by the clock on Windows |
@@ -17,7 +16,7 @@
 | `xtask` | Project tasks: `cargo xtask budgets`, `cargo xtask fixtures`; the browser checks in `xtask/speed` |
 | `budgets.toml` | The budgets: image, memory, latency, worker, and the UI's speed |
 
-Only the crates that call C or Windows are allowed `unsafe`: koma-av1,
+Only the crates that call C or Windows are allowed `unsafe`:
 koma-avif, koma-windows and koma-tray.
 
 ## Checks
@@ -396,12 +395,13 @@ cannot be shown (`koma::copies`; the plan and the measurements are in
   added) is made again with its cover copy.
 - Pages are decoded in Rust (`jpeg-tracer`, `png-tracer`, `gif-tracer` and
   `webp-tracer`, an animation's first frame, the size read before anything
-  is decoded; `image-tracer`: BMP; `avif-decode` on rav1d, a Rust port of dav1d: AVIF,
+  is decoded; `image-tracer`: BMP; `av1-tracer`: AVIF,
   8 to 12 bits, gray, alpha) and resized with Lanczos3 (`fast_image_resize`). An AVIF
-  page's size is read from its AV1 sequence header (`avif-parse`) before
-  anything is decoded; its `irot` and `imir` boxes are not applied. rav1d
-  builds its assembly on x86_64 with `nasm`, tests included, so `nasm` is
-  needed to build at all there. JPEG XL pages (M11) are decoded with
+  page's size is read from its header before anything is decoded, and
+  av1-tracer refuses a picture inside that is larger than the limit; it
+  takes up to 12 bytes a pixel. It applies the file's rotation, mirroring
+  and cropping, as browsers do. Like rav1d, which it replaced, it gives the
+  exact samples of the AV1 standard. JPEG XL pages (M11) are decoded with
   `jxl-tracer`: their size from the header first, all it allocates counted
   against the decoder's memory limit, a panic the page's error; CMYK ones
   are left out. Most browsers cannot show JPEG XL, so such
@@ -410,8 +410,8 @@ cannot be shown (`koma::copies`; the plan and the measurements are in
   offers to make such pages AVIF.
 - The `*-tracer` libraries (https://github.com/Xzpy909) are pure Rust,
   without `unsafe` but for x86-64's vector instructions in jpeg-tracer
-  (`src/avx2.rs`) and png-tracer (`src/x86.rs`; r265-tracer's are left out),
-  and not on crates.io: `crates/koma/Cargo.toml` names each one's commit, and it changes only when that line does (then both lock
+  (`src/avx2.rs`), png-tracer (`src/x86.rs`) and av1-tracer (`src/simd`, and
+  two places for threads; r265-tracer's are left out), and not on crates.io: `crates/koma/Cargo.toml` names each one's commit, and it changes only when that line does (then both lock
   files, `Cargo.lock` and `fuzz/Cargo.lock`). Videos' thumbnails use them
   too ([video-thumbnails.md](video-thumbnails.md)).
 - HEIC pages (`heic`; `heif` and `hif` are stored as `heic`) are decoded with

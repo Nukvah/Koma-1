@@ -306,11 +306,10 @@ impl Drop for Output {
 mod tests {
     use super::*;
 
-    fn decode(bytes: &[u8]) -> avif_decode::Image {
-        avif_decode::Decoder::from_avif(bytes)
-            .unwrap()
-            .to_image()
-            .unwrap()
+    use av1_tracer::avif::{Image, Pixels};
+
+    fn decode(bytes: &[u8]) -> Image {
+        av1_tracer::avif::decode(bytes).unwrap()
     }
 
     #[test]
@@ -324,19 +323,15 @@ mod tests {
         }
         let out = encode(&rgb, w, h, false, 90, 8).unwrap();
         assert_eq!(&out[4..12], b"ftypavif");
-        let avif_decode::Image::Rgb8(img) = decode(&out) else {
-            panic!("not 8-bit RGB");
+        let img = decode(&out);
+        assert_eq!((img.width, img.height, img.channels), (w, h, 3));
+        let Pixels::U8(back) = img.pixels else {
+            panic!("not 8-bit");
         };
-        assert_eq!((img.width() as u32, img.height() as u32), (w, h));
-        let diff: u64 = img
-            .buf()
+        let diff: u64 = back
             .iter()
-            .zip(rgb.as_chunks::<3>().0)
-            .map(|(p, c)| {
-                u64::from(p.r.abs_diff(c[0]))
-                    + u64::from(p.g.abs_diff(c[1]))
-                    + u64::from(p.b.abs_diff(c[2]))
-            })
+            .zip(&rgb)
+            .map(|(a, b)| u64::from(a.abs_diff(*b)))
             .sum();
         assert!(diff / u64::from(w * h * 3) < 4, "mean difference {diff}");
     }
@@ -346,12 +341,12 @@ mod tests {
         let (w, h) = (80u32, 120u32);
         let px: Vec<u8> = (0..w * h).map(|i| (i % w * 3) as u8).collect();
         let out = encode(&px, w, h, true, 70, 6).unwrap();
-        match decode(&out) {
-            avif_decode::Image::Gray8(img) => {
-                assert_eq!((img.width() as u32, img.height() as u32), (w, h));
-            }
-            _ => panic!("not gray"),
-        }
+        let img = decode(&out);
+        assert_eq!((img.width, img.height), (w, h));
+        let Pixels::U8(back) = img.pixels else {
+            panic!("not 8-bit");
+        };
+        assert!(back.as_chunks::<3>().0.iter().all(|p| p == &[p[0]; 3]));
     }
 
     #[test]
@@ -373,20 +368,16 @@ mod tests {
             tune_iq: true,
         };
         let out = encode_with(&px, w, h, true, &options).unwrap();
-        match decode(&out) {
-            avif_decode::Image::Gray16(img) => {
-                assert_eq!((img.width() as u32, img.height() as u32), (w, h));
-                // The left edge is black, the right nearly white.
-                let row = &img.buf()[..w as usize];
-                assert!(row[0].value() >> 8 < 8, "{:?}", row[0]);
-                assert!(
-                    row[w as usize - 1].value() >> 8 > 220,
-                    "{:?}",
-                    row[w as usize - 1]
-                );
-            }
-            _ => panic!("not 16-bit gray"),
-        }
+        let img = decode(&out);
+        assert_eq!((img.width, img.height, img.bit_depth), (w, h, 10));
+        let Pixels::U16(back) = img.pixels else {
+            panic!("not 10-bit");
+        };
+        let pixels = back.as_chunks::<3>().0;
+        assert!(pixels.iter().all(|p| p == &[p[0]; 3]), "not gray");
+        // The left edge is black, the right nearly white.
+        let (left, right) = (pixels[0][0], pixels[w as usize - 1][0]);
+        assert!(left >> 2 < 8 && right >> 2 > 220, "{left} {right}");
         let colour: Vec<u8> = px.iter().flat_map(|&v| [v, 40, 255 - v]).collect();
         assert!(encode_with(&colour, w, h, false, &options).is_ok());
     }
@@ -395,14 +386,12 @@ mod tests {
     fn ten_bits_with_alpha() {
         let px: Vec<u8> = [200u8, 60, 30, 128].repeat(40 * 30);
         let out = encode_rgba(&px, 40, 30, 10, 90, 8).unwrap();
-        match decode(&out) {
-            avif_decode::Image::Rgba16(img) => {
-                assert_eq!((img.width(), img.height()), (40, 30));
-                let p = img.buf()[0];
-                assert!((i32::from(p.a >> 8) - 128).abs() < 4, "{p:?}");
-            }
-            _ => panic!("not 16-bit RGBA"),
-        }
+        let img = decode(&out);
+        assert_eq!((img.width, img.height, img.channels), (40, 30, 4));
+        let Pixels::U16(back) = img.pixels else {
+            panic!("not 10-bit");
+        };
+        assert!((i32::from(back[3] >> 2) - 128).abs() < 4, "{}", back[3]);
         assert_eq!(encode_rgba(&px, 40, 30, 9, 90, 8), Err(Error::Settings));
     }
 

@@ -24,8 +24,6 @@ allow = [
     # libavif and libaom (AVIF encoding, koma-avif).
     "BSD-2-Clause",
     "BSD-3-Clause",
-    # to_method (rav1d, AVIF decoding): public domain.
-    "CC0-1.0",
     # webpki-roots (the root certificates HTTPS trusts, Mozilla's list): data,
     # to pass on with its licence, which `cargo xtask notices` does.
     "CDLA-Permissive-2.0",
@@ -36,9 +34,6 @@ allow = [
     # ring, rustls-webpki, untrusted (HTTPS).
     "ISC",
     "MIT",
-    # avif-parse (AVIF decoding: reads the file's boxes). Weak copyleft, per
-    # file: used unmodified from crates.io, where its source is.
-    "MPL-2.0",
     "Unicode-3.0",
     "Zlib",
 ]
@@ -59,6 +54,7 @@ unknown-registry = "deny"
 unknown-git = "deny"
 # The *-tracer decoders, which are not on crates.io.
 allow-git = [
+    "https://github.com/Xzpy909/av1-tracer",
     "https://github.com/Xzpy909/gif-tracer",
     "https://github.com/Xzpy909/heic-tracer",
     "https://github.com/Xzpy909/image-tracer",

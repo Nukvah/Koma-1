@@ -35,8 +35,8 @@ koma-jpegli = { path = "../koma-jpegli" }
 # sandbox). Pure Rust, no dependencies of their own, not on crates.io: each
 # held to one commit, so it changes only here (deny.toml allows their
 # sources). The same goes for every *-tracer below. None has `unsafe` code
-# but jpeg-tracer (src/avx2.rs) and png-tracer (src/x86.rs), for x86-64's
-# vector instructions.
+# but jpeg-tracer (src/avx2.rs), png-tracer (src/x86.rs) and av1-tracer
+# (src/simd, and two places for threads), for x86-64's vector instructions.
 jpeg-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/jpeg-tracer", rev = "44bf5213f64fbc96908e64631bfae2eccfa41106" }
 png-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/png-tracer", rev = "861a3f2aa5816e94b3151cc864fd9a00957dca52" }
 gif-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/gif-tracer", rev = "a92367d4357b94647661a777751306d2ec328ab3" }
@@ -48,9 +48,8 @@ jxl-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/jxl-tracer",
 webp-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/webp-tracer", rev = "e5184e67cca6f52fead90d083006c00b39a3648a" }
 # AVIF through libaom (the converter's Default preset), in koma-avif.
 koma-avif = { path = "../koma-avif" }
-# Video thumbnails: one AV1 frame, through rav1d on one thread (in the
-# sandbox's child), in koma-av1.
-koma-av1 = { path = "../koma-av1" }
+# AVIF pages and the AV1 key frames of videos decoded.
+av1-tracer = { version = "0.4.0", git = "https://github.com/Xzpy909/av1-tracer", rev = "726bb9241215f1363fc74858abb45ff03c0e5713" }
 # Videos: MP4, MOV, Matroska and WebM files read, and their H.264, HEVC, VP8
 # and VP9 key frames decoded.
 mp4-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/mp4-tracer", rev = "4c82a8b144ea8666bf3d112472134fcbf5cb1231" }
@@ -59,10 +58,6 @@ r264-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/r264-tracer
 # Without its `simd` feature, which is `unsafe` code.
 r265-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/r265-tracer", rev = "1c8e127a4c95f679faacb04462599464fc7b4256", default-features = false }
 vpx-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/vpx-tracer", rev = "70ffa1bb244c1b47840683aa57669d876ad68c27" }
-# AVIF pages decoded through rav1d (a Rust port of dav1d, its x86_64
-# assembly built with nasm); avif-parse reads a page's size first.
-avif-decode = { version = "3.0.0", default-features = false }
-avif-parse = "2.1"
 # HEIC pages decoded in pure Rust, without `unsafe` or dependencies of its
 # own. Not on crates.io: held to one commit, so it changes only here.
 heic-tracer = { version = "0.1.0", git = "https://github.com/Xzpy909/heic-tracer", rev = "fc7fef4412e5c31556b816839caf7171c36d86e9" }

@@ -251,8 +251,7 @@ fn a_videos_thumbnail_is_made_from_its_first_key_frame() {
     let _ = fs::remove_dir_all(&root);
 }
 
-/// Hostile frames are decoded in the sandbox's child (rav1d can abort the
-/// process it runs in; every codec alike): a frame with bytes changed is a picture or an
+/// Hostile frames are decoded in the sandbox's child, every codec alike: a frame with bytes changed is a picture or an
 /// error, never the end of the caller. Turned videos come out turned.
 #[test]
 fn frames_are_decoded_in_the_sandbox() {

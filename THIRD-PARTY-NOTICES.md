@@ -15,12 +15,10 @@ mp4-tracer, mkv-tracer, r264-tracer (H.264), r265-tracer (HEVC) and vpx-tracer
 elsewhere, under the BSD 3-Clause licence: some of webp-tracer's tables and its
 quality curve from libwebp, Copyright (c) 2010, Google Inc.; tables of vpx-tracer
 from libvpx, Copyright (c) 2010, The WebM Project authors; and parts of jxl-tracer
-from libjxl, Copyright (c) the JPEG XL Project Authors. AVIF pages are read with rav1d, Copyright (c) 2018-2024,
-VideoLAN, the dav1d authors and the Internet Security Research Group, under the
-BSD 2-Clause licence, and avif-decode, Copyright (c) 2021 its authors, under the
-BSD 3-Clause licence; avif-parse, which reads their boxes, is under the Mozilla
-Public License 2.0, its source unmodified on crates.io. The key frames of AV1
-videos are decoded with rav1d too. PDF pages are drawn with hayro, which includes the standard PDF
+from libjxl, Copyright (c) the JPEG XL Project Authors. AVIF pages and the key
+frames of AV1 videos are read with av1-tracer, under the MIT or Apache-2.0
+licence, its tables from the AV1 specification, Copyright 2018, The Alliance for
+Open Media. PDF pages are drawn with hayro, which includes the standard PDF
 fonts from PDFium, Copyright 2014 PDFium Authors (original code Copyright 2014
 Foxit Software Inc.), and Adobe's CMap resources, Copyright 1990-2023 Adobe,
 both under the BSD 3-Clause licence. Every other dependency is under the MIT,

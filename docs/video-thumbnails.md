@@ -30,8 +30,8 @@ A placeholder is never an error. The video still plays, if the browser can.
    (`index_fits`).
 2. **Decode it** (`crates/koma/src/video_frame.rs`), on one thread. A key frame
    needs no other picture. H.264 goes through `r264-tracer`, HEVC through
-   `r265-tracer`, VP8 and VP9 through `vpx-tracer`, and AV1 through rav1d
-   (`crates/koma-av1`), which AVIF pages need anyway.
+   `r265-tracer`, VP8 and VP9 through `vpx-tracer`, and AV1 through
+   `av1-tracer`, which reads AVIF pages too.
 3. **To RGB** (`to_rgb`): BT.601, 709, 2020, SMPTE 240, FCC or identity,
    limited or full range, 8 to 12 bits. Unspecified colours are taken as
    players take them: BT.709 from 720 lines up.

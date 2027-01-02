@@ -11,9 +11,8 @@
 //!
 //! Pages are hostile input: the size is checked against [`Limits`] before
 //! the pixels are decoded, and the decoder's allocations are capped too.
-//! JPEG, PNG, GIF (first frame), WebP, JPEG XL, HEIC and BMP pages are
-//! decoded through the *-tracer libraries (safe Rust), AVIF through rav1d
-//! ([`decode_avif`]).
+//! JPEG, PNG, GIF (first frame), WebP, AVIF, JPEG XL, HEIC and BMP pages
+//! are decoded through the *-tracer libraries (Rust).
 //!
 //! (The module is named for the page variants it made before schema 27:
 //! JPEG, WebP and AVIF copies at three widths, replaced by crate::copies.)
@@ -369,37 +368,71 @@ pub(crate) fn decode_webp(bytes: &[u8], limits: &Limits) -> Result<DynamicImage,
     .unwrap_or_else(|_| Err(Error::Decode("the WebP decoder failed".into())))
 }
 
-/// An AVIF page's pixels, through rav1d. Its size is read from the AV1
-/// sequence header first, so that a page over [`Limits`] is refused before
-/// anything is decoded. The image's rotation and mirroring boxes (`irot`,
-/// `imir`) are not applied: page scans and converted books do not use them.
+/// Most bytes av1-tracer takes for a pixel of an AVIF while it decodes:
+/// planes of 10 or 12 bits at full size, then RGB, each with transparency.
+/// (A page the file turns has its RGB twice for a moment.)
+const AVIF_BYTES_PER_PIXEL: u64 = 12;
+
+/// An AVIF page's pixels, through av1-tracer: its size read from the header
+/// first, a panic the page's error. The file's own rotation, mirroring and
+/// cropping are applied by the decoder, as browsers do; HDR gain maps are
+/// ignored, and an animation gives its still picture or first frame.
 fn decode_avif(bytes: &[u8], limits: &Limits) -> Result<Pixels, Error> {
-    // A panic in the parser or the decoder (avif-parse asserts in debug
-    // builds) is the page's error: covers are decoded outside `make_page`'s
-    // guard too.
-    let decoded = std::panic::catch_unwind(|| -> Result<avif_decode::Image, Error> {
-        let avif =
-            avif_parse::read_avif(&mut &bytes[..]).map_err(|e| Error::Decode(e.to_string()))?;
-        let meta = avif
-            .primary_item_metadata()
-            .map_err(|e| Error::Decode(e.to_string()))?;
-        let pixels = u64::from(meta.max_frame_width.get()) * u64::from(meta.max_frame_height.get());
-        if pixels > limits.max_pixels {
-            return Err(Error::Limit("too many pixels"));
-        }
-        // The decoder's planes (two bytes a sample above 8 bits), then RGBA
-        // in the same depth: about seven samples a pixel at most.
-        let sample = if meta.bit_depth > 8 { 2 } else { 1 };
-        if pixels * 7 * sample > limits.max_alloc {
-            return Err(Error::Limit("decoder memory"));
-        }
-        drop(avif);
-        avif_decode::Decoder::from_avif(bytes)
-            .and_then(avif_decode::Decoder::to_image)
-            .map_err(|e| Error::Decode(e.to_string()))
+    use av1_tracer::{DecodeError, avif};
+    // "Unsupported" ones too: files without a picture are among them.
+    let error = |e: DecodeError| Error::Decode(e.to_string());
+    let decoded = std::panic::catch_unwind(|| -> Result<DynamicImage, Error> {
+        let info = avif::read_info(bytes).map_err(error)?;
+        // The planes (two bytes a sample above 8 bits), then 8-bit RGB(A).
+        let channels = if info.has_alpha { 4 } else { 3 };
+        let sample = if info.bit_depth > 8 { 2 } else { 1 };
+        let per_pixel = channels * sample + channels;
+        check_size(info.width, info.height, per_pixel, limits)?;
+        let mut options = avif::Options::default();
+        // A picture inside may be larger than the size in the header.
+        let most = limits.max_pixels.min(limits.max_alloc / per_pixel);
+        options.max_pixels = usize::try_from(most).unwrap_or(usize::MAX);
+        options.eight_bit = true;
+        // The worker decodes a page per CPU already.
+        options.threads = 1;
+        let image = avif::decode_with(bytes, &options).map_err(error)?;
+        let avif::Pixels::U8(data) = image.pixels else {
+            return Err(Error::Decode("AVIF pixels of more than 8 bits".into()));
+        };
+        let premultiplied = image.premultiplied_alpha;
+        rgb_or_rgba(
+            image.width,
+            image.height,
+            data,
+            image.channels == 4,
+            premultiplied,
+        )
+        .ok_or_else(|| Error::Decode("AVIF pixels do not fit its size".into()))
     })
     .unwrap_or_else(|_| Err(Error::Decode("the AVIF decoder failed".into())))?;
-    Ok(flatten(avif_image(decoded)?))
+    Ok(flatten(decoded))
+}
+
+/// RGB, or RGBA with `alpha`, as `image`'s, for [`flatten`]; `None` if the
+/// bytes do not fit the size.
+fn rgb_or_rgba(
+    w: u32,
+    h: u32,
+    mut data: Vec<u8>,
+    alpha: bool,
+    premultiplied: bool,
+) -> Option<DynamicImage> {
+    if !alpha {
+        return RgbImage::from_raw(w, h, data).map(DynamicImage::ImageRgb8);
+    }
+    if premultiplied {
+        // Already multiplied: what is left to add is the white.
+        for p in data.as_chunks_mut::<4>().0 {
+            let white = 255 - p[3];
+            *p = [p[0], p[1], p[2], 255].map(|v| v.saturating_add(white));
+        }
+    }
+    RgbaImage::from_raw(w, h, data).map(DynamicImage::ImageRgba8)
 }
 
 /// A JPEG XL file: a bare codestream or the ISO BMFF container.
@@ -486,7 +519,6 @@ const HEIC_BYTES_PER_PIXEL: u64 = 10;
 /// its EXIF, which says the same again, is not. HDR gain maps are ignored.
 fn decode_heic(bytes: &[u8], limits: &Limits) -> Result<Pixels, Error> {
     use heic_tracer::Error as E;
-    use image::{RgbImage, RgbaImage};
     let error = |e| match e {
         E::TooLarge => Error::Limit("too many pixels"),
         E::Unsupported(_) => Error::Unsupported("this kind of HEIC"),
@@ -513,73 +545,13 @@ fn decode_heic(bytes: &[u8], limits: &Limits) -> Result<Pixels, Error> {
         let image = heic_tracer::decode_with(bytes, &options).map_err(error)?;
         let wrong = || Error::Decode("HEIC pixels do not fit its size".into());
         let (w, h) = (image.width, image.height);
-        let heic_tracer::Pixels::U8(mut data) = image.pixels else {
+        let heic_tracer::Pixels::U8(data) = image.pixels else {
             return Err(wrong());
         };
-        if image.channels == 3 {
-            return Ok(DynamicImage::ImageRgb8(
-                RgbImage::from_raw(w, h, data).ok_or_else(wrong)?,
-            ));
-        }
-        if image.premultiplied_alpha {
-            // Already multiplied: what is left to add is the white.
-            for p in data.as_chunks_mut::<4>().0 {
-                let white = 255 - p[3];
-                *p = [p[0], p[1], p[2], 255].map(|v| v.saturating_add(white));
-            }
-        }
-        Ok(DynamicImage::ImageRgba8(
-            RgbaImage::from_raw(w, h, data).ok_or_else(wrong)?,
-        ))
+        rgb_or_rgba(w, h, data, image.channels != 3, image.premultiplied_alpha).ok_or_else(wrong)
     })
     .unwrap_or_else(|_| Err(Error::Decode("the HEIC decoder failed".into())))?;
     Ok(flatten(decoded))
-}
-
-/// avif-decode's pixels as `image`'s, for [`flatten`].
-fn avif_image(image: avif_decode::Image) -> Result<DynamicImage, Error> {
-    use avif_decode::Image as A;
-    use image::{ImageBuffer, Luma, Rgb, Rgba};
-    fn buffer<P: image::Pixel, T, const N: usize>(
-        (buf, w, h): (Vec<T>, usize, usize),
-        channels: impl Fn(&T) -> [P::Subpixel; N],
-    ) -> Result<ImageBuffer<P, Vec<P::Subpixel>>, Error> {
-        let raw = buf.iter().flat_map(channels).collect();
-        ImageBuffer::from_raw(w as u32, h as u32, raw)
-            .ok_or_else(|| Error::Decode("AVIF pixels do not fit its size".into()))
-    }
-    Ok(match image {
-        A::Rgb8(i) => {
-            DynamicImage::ImageRgb8(buffer::<Rgb<u8>, _, 3>(i.into_contiguous_buf(), |p| {
-                [p.r, p.g, p.b]
-            })?)
-        }
-        A::Rgba8(i) => {
-            DynamicImage::ImageRgba8(buffer::<Rgba<u8>, _, 4>(i.into_contiguous_buf(), |p| {
-                [p.r, p.g, p.b, p.a]
-            })?)
-        }
-        A::Gray8(i) => {
-            DynamicImage::ImageLuma8(buffer::<Luma<u8>, _, 1>(i.into_contiguous_buf(), |p| {
-                [p.value()]
-            })?)
-        }
-        A::Rgb16(i) => {
-            DynamicImage::ImageRgb16(buffer::<Rgb<u16>, _, 3>(i.into_contiguous_buf(), |p| {
-                [p.r, p.g, p.b]
-            })?)
-        }
-        A::Rgba16(i) => {
-            DynamicImage::ImageRgba16(buffer::<Rgba<u16>, _, 4>(i.into_contiguous_buf(), |p| {
-                [p.r, p.g, p.b, p.a]
-            })?)
-        }
-        A::Gray16(i) => {
-            DynamicImage::ImageLuma16(buffer::<Luma<u16>, _, 1>(i.into_contiguous_buf(), |p| {
-                [p.value()]
-            })?)
-        }
-    })
 }
 
 /// Removes alpha (onto white) and picks gray or RGB.
@@ -683,10 +655,11 @@ pub fn workers() -> usize {
 
 /// What making a page in flight may cost in memory: twice its decoded
 /// pixels (the decoded page, and the resized copy and encoder buffers next
-/// to it), or for a HEIC or JPEG XL what its decoder takes, which is more. A page of
+/// to it), or for an AVIF, HEIC or JPEG XL what its decoder takes, which is more. A page of
 /// unknown size counts as the largest allowed.
 pub(crate) fn page_cost(pixels: Option<u64>, format: &str, limits: &Limits) -> u64 {
     let per_pixel = match format {
+        "avif" => AVIF_BYTES_PER_PIXEL,
         "heic" => HEIC_BYTES_PER_PIXEL,
         "jxl" => 3 * JXL_BYTES_PER_SAMPLE,
         _ => 3 * 2,
@@ -1270,7 +1243,7 @@ mod tests {
 
     #[test]
     fn avif_pages_in_ten_bits_gray_and_with_alpha() {
-        // Ten bits a sample: decoded to sixteen, brought back to eight.
+        // Ten bits a sample: brought down to eight.
         let ten = avif(200, 300, 10, |_, _| [200, 60, 30, 255]);
         let p = decode(&ten, &Limits::default()).unwrap();
         assert!(!p.gray);
@@ -1290,6 +1263,20 @@ mod tests {
         let clear = avif(200, 300, 8, |_, _| [0, 0, 0, 0]);
         let p = decode(&clear, &Limits::default()).unwrap();
         assert!(p.data.iter().all(|&v| v > 245), "not white");
+    }
+
+    /// An AVIF with any one byte changed is a page or an error, never the
+    /// decoder's panic.
+    #[test]
+    fn damaged_avif_pages_do_not_panic() {
+        let page = avif(64, 48, 10, |x, y| [(x * 4) as u8, (y * 5) as u8, 90, 200]);
+        let failed = Error::Decode("the AVIF decoder failed".into());
+        for i in 0..page.len() {
+            let mut damaged = page.clone();
+            damaged[i] ^= 0x5A;
+            let result = decode(&damaged, &Limits::default());
+            assert_ne!(result.err(), Some(failed.clone()), "byte {i}");
+        }
     }
 
     #[test]

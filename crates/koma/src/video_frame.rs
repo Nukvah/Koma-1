@@ -2,15 +2,13 @@
 //! (docs/video-thumbnails.md). [`crate::video::key_frame`] reads the
 //! frame's bytes; this decodes them alone, which needs no other frame.
 //!
-//! - AV1 goes through rav1d on one thread ([`koma_av1`]), from the frame's
-//!   OBUs after the track's sequence header.
-//! - H.264 goes through r264-tracer, HEVC through r265-tracer, VP8 and VP9
-//!   through vpx-tracer: safe Rust, on one thread.
+//! - AV1 goes through av1-tracer, from the frame's OBUs after the track's
+//!   sequence header; H.264 through r264-tracer, HEVC through r265-tracer,
+//!   VP8 and VP9 through vpx-tracer: Rust, on one thread.
 //! - Anything else is [`Error::Unsupported`] for good.
 //!
-//! Decoders of video are hostile-input code, and rav1d's C-style API
-//! aborts the process on a panic: frames are decoded only in the sandbox's
-//! child ([`in_sandbox`], `koma decode video-frame`), which sends back the
+//! Decoders of video are hostile-input code: frames are decoded only in the
+//! sandbox's child ([`in_sandbox`], `koma decode video-frame`), which sends back the
 //! frame brought down to its thumbnail's size, as a PNG. The worker reads
 //! the codec first in-process (the container readers are safe Rust), so a
 //! codec not decoded never starts a child.
@@ -53,21 +51,6 @@ pub struct Yuv {
     /// samples use the full range.
     pub matrix: u8,
     pub full_range: bool,
-}
-
-impl From<koma_av1::Yuv> for Yuv {
-    fn from(y: koma_av1::Yuv) -> Self {
-        Yuv {
-            width: y.width,
-            height: y.height,
-            depth: y.depth,
-            chroma: y.chroma,
-            planes: y.planes,
-            sizes: y.sizes,
-            matrix: y.matrix,
-            full_range: y.full_range,
-        }
-    }
 }
 
 /// The pixels of `frame`, turned as the video is shown
@@ -326,19 +309,53 @@ fn decode_vpx(frame: &KeyFrame, limits: &Limits) -> Result<Yuv, Error> {
 
 /// An AV1 key frame's planes.
 fn decode_av1(frame: &KeyFrame, limits: &Limits) -> Result<Yuv, Error> {
+    use av1_tracer::ChromaLayout;
+    let bad = |what: &str| Error::Decode(format!("AV1 frame: {what}"));
     let obus = av1_obus(&frame.config, &frame.data)?;
     // Its size from the sequence header, before anything is decoded.
-    let header = avif_parse::AV1Metadata::parse_av1_bitstream(&obus)
-        .map_err(|e| Error::Decode(format!("AV1 sequence header: {e}")))?;
-    let pixels = u64::from(header.max_frame_width.get()) * u64::from(header.max_frame_height.get());
-    if pixels > limits.max_pixels {
+    let header = av1_tracer::read_info(&obus).map_err(|e| bad(&e.to_string()))?;
+    if u64::from(header.max_width) * u64::from(header.max_height) > limits.max_pixels {
         return Err(Error::Limit("too many pixels"));
     }
-    let yuv = koma_av1::decode(&obus, limits.max_pixels).map_err(|e| match e {
-        koma_av1::Error::TooBig => Error::Limit("too many pixels"),
-        e => Error::Decode(format!("AV1 frame: {e}")),
-    })?;
-    Ok(yuv.into())
+    let mut decoder = av1_tracer::Decoder::new();
+    decoder.set_threads(1);
+    decoder.set_max_samples(usize::try_from(limits.max_pixels).unwrap_or(usize::MAX));
+    let pictures = decoder.decode(&obus).map_err(|e| bad(&e.to_string()))?;
+    let picture = pictures
+        .into_iter()
+        .next()
+        .ok_or_else(|| bad("no picture"))?;
+    drop(decoder);
+    let mut planes: [Vec<u16>; 3] = Default::default();
+    let mut sizes = [(0, 0); 3];
+    for (n, plane) in picture.planes().take(3).enumerate() {
+        let mut samples = Vec::with_capacity(plane.width() * plane.height());
+        // 8-bit samples as the bytes they are: `rows` would keep a second,
+        // wider copy of the plane.
+        if let Some(rows) = plane.rows_of_bytes() {
+            rows.for_each(|row| samples.extend(row.iter().map(|&b| u16::from(b))));
+        } else {
+            plane.rows().for_each(|row| samples.extend_from_slice(row));
+        }
+        sizes[n] = (plane.width() as u32, plane.height() as u32);
+        planes[n] = samples;
+    }
+    let color = picture.color();
+    Ok(Yuv {
+        width: picture.width() as u32,
+        height: picture.height() as u32,
+        depth: picture.bit_depth(),
+        chroma: match picture.layout() {
+            ChromaLayout::Monochrome => None,
+            ChromaLayout::Yuv420 => Some((1, 1)),
+            ChromaLayout::Yuv422 => Some((1, 0)),
+            ChromaLayout::Yuv444 => Some((0, 0)),
+        },
+        planes,
+        sizes,
+        matrix: color.matrix,
+        full_range: color.full_range,
+    })
 }
 
 /// Limits of the sandbox's child for one frame: a 4K frame decodes in
@@ -820,14 +837,16 @@ mod tests {
         assert!(matches!(decode(&f, &limits), Err(Error::Limit(_))));
     }
 
-    /// Frames cut short are errors. Frames with bytes changed are tried
-    /// through the sandbox (tests/videos.rs): rav1d can panic inside its
-    /// C-style API, which aborts the process it runs in.
+    /// Frames cut short or with a byte changed are a picture or an error,
+    /// never a panic.
     #[test]
-    fn cut_av1_frames_are_errors() {
+    fn cut_and_damaged_av1_frames_do_not_panic() {
         let f = frame_of(include_bytes!("../tests/clips/av1.webm"));
         for n in 0..f.data.len() {
             let _ = decode(&cut(&f, n), &Limits::default());
+            let mut damaged = f.clone();
+            damaged.data[n] ^= 0x5A;
+            let _ = decode(&damaged, &Limits::default());
         }
         let no_config = KeyFrame {
             config: Vec::new(),

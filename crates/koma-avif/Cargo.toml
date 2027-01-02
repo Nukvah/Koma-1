@@ -10,13 +10,13 @@ license.workspace = true
 [dependencies]
 # libavif 1.4 and libaom 3.15 (encoder), built from their C source with
 # CMake (and nasm on x86_64): nothing at runtime. No other codec: AVIF
-# pages are decoded with rav1d (avif-decode) in koma.
+# pages are decoded with av1-tracer in koma.
 libavif-sys = { version = "0.18.0", default-features = false, features = ["codec-aom"] }
 
 [dev-dependencies]
-avif-decode = { version = "3.0.0", default-features = false }
+av1-tracer = { version = "0.4.0", git = "https://github.com/Xzpy909/av1-tracer", rev = "726bb9241215f1363fc74858abb45ff03c0e5713" }
 
-# One of the four crates in the workspace allowed `unsafe` (with koma-av1,
+# One of the three crates in the workspace allowed `unsafe` (with
 # koma-windows and koma-tray): the calls into libavif. Every other lint of
 # the workspace applies.
 [lints.rust]
